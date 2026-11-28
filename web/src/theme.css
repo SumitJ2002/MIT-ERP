@@ -1,0 +1,31 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --mit-orange: #ef8722;
+  --mit-orange-hover: #dc7414;
+  --mit-orange-tint: #fff1df;
+  --mit-charcoal: #292a2c;
+  --mit-charcoal-soft: #414244;
+  --mit-ink: #25282b;
+  --mit-muted: #7c8287;
+  --mit-line: #e7e5e1;
+  --mit-canvas: #f6f5f2;
+  --mit-surface: #ffffff;
+  --mit-success: #2f8a5f;
+  --mit-radius-sm: 8px;
+  --mit-radius: 14px;
+  --mit-radius-lg: 20px;
+  --mit-shadow: 0 10px 28px rgb(37 40 43 / 7%);
+  --mit-shadow-raised: 0 18px 48px rgb(37 40 43 / 14%);
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  color: var(--mit-ink);
+  background: var(--mit-canvas);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--mit-canvas); }
+button, input, select, textarea { font: inherit; }
+h1, h2, h3, h4 { font-family: 'Manrope', 'Segoe UI', sans-serif; }
+
