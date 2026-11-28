@@ -1,9 +1,13 @@
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.utils.text import slugify
 import secrets
+import re
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie, csrf_protect
 from django.utils.decorators import method_decorator
@@ -17,6 +21,18 @@ from .permissions import AdminOrReadOnly
 from .serializers import AttendanceSerializer, BatchSerializer, ClassSessionSerializer, CourseModulePackageSerializer, CourseModuleSerializer, CourseSerializer, DepartmentSerializer, EnrollmentSerializer, FacultySerializer, FeeRecordSerializer, PaymentSerializer, StudentSerializer
 
 User = get_user_model()
+
+def authenticated_user_payload(user):
+    student = getattr(user, "student_profile", None)
+    faculty = getattr(user, "faculty_profile", None)
+    profile = student or faculty
+    display_name = (profile.name if profile else "") or user.get_full_name().strip() or user.username
+    details = {"mobile": "", "admission_number": "", "department": "", "admission_date": None, "admission_recorded_at": None, "profile_status": "Active" if user.is_active else "Inactive"}
+    if student:
+        details.update({"mobile": student.mobile, "admission_number": student.admission_number, "department": student.department.name if student.department else "", "admission_date": student.admission_date, "admission_recorded_at": student.created_at, "profile_status": student.status.title()})
+    elif faculty:
+        details.update({"mobile": faculty.mobile, "department": faculty.department, "profile_status": "Active" if faculty.is_active else "Inactive"})
+    return {"id":user.pk,"username":user.username,"display_name":display_name,"email":user.email,"role":user.role,"profile_picture":user.profile_picture.url if user.profile_picture else "",**details}
 
 def reset_profile_credentials(profile, role, preferred_username):
     password = secrets.token_urlsafe(12) + "A1!"
@@ -64,7 +80,119 @@ class SafeAcademicDeleteMixin:
 
 class WhoAmIView(APIView):
     def get(self, request):
-        return Response({"id":request.user.pk,"email":request.user.email,"role":request.user.role})
+        return Response(authenticated_user_payload(request.user))
+
+    def patch(self, request):
+        user = request.user
+        name = str(request.data.get("name", "")).strip()
+        email = str(request.data.get("email", "")).strip()
+        if not name:
+            return Response({"name": ["Enter your name."]}, status=status.HTTP_400_BAD_REQUEST)
+        if len(name) > 200:
+            return Response({"name": ["Name must be 200 characters or fewer."]}, status=status.HTTP_400_BAD_REQUEST)
+        mobile = str(request.data.get("mobile", "")).strip()
+        if user.role in ("STUDENT", "FACULTY"):
+            if len(mobile) > 30:
+                return Response({"mobile": ["Mobile number must be 30 characters or fewer."]}, status=status.HTTP_400_BAD_REQUEST)
+            if mobile and (not re.fullmatch(r"\+?[0-9\s().-]+", mobile) or not 7 <= len(re.findall(r"[0-9]", mobile)) <= 15):
+                return Response({"mobile": ["Enter a valid phone number with 7 to 15 digits. A leading +, spaces, parentheses, periods, and hyphens are allowed."]}, status=status.HTTP_400_BAD_REQUEST)
+        if not email or len(email) > 254:
+            return Response({"email": ["Enter an email address of 254 characters or fewer."]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_email(email)
+        except ValidationError:
+            return Response({"email": ["Enter a valid email address."]}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
+            return Response({"email": ["This email is already in use by another account."]}, status=status.HTTP_400_BAD_REQUEST)
+
+        picture = request.FILES.get("profile_picture")
+        if picture:
+            if picture.size > 5 * 1024 * 1024:
+                return Response({"profile_picture": ["Choose an image smaller than 5 MB."]}, status=status.HTTP_400_BAD_REQUEST)
+            header = picture.read(12)
+            picture.seek(0)
+            is_image = header.startswith(b"\x89PNG\r\n\x1a\n") or header.startswith(b"\xff\xd8\xff") or header.startswith((b"GIF87a", b"GIF89a")) or (header.startswith(b"RIFF") and header[8:12] == b"WEBP")
+            if not is_image:
+                return Response({"profile_picture": ["Upload a PNG, JPG, GIF, or WebP image."]}, status=status.HTTP_400_BAD_REQUEST)
+
+        student = getattr(user, "student_profile", None)
+        faculty = getattr(user, "faculty_profile", None)
+        first_name, _, last_name = name.partition(" ")
+        old_picture = user.profile_picture
+        with transaction.atomic():
+            user.email = email
+            if student:
+                student.name = name
+                student.email = email
+                fields = ["name", "email"]
+                if user.role == "STUDENT":
+                    student.mobile = mobile
+                    fields.append("mobile")
+                student.save(update_fields=fields)
+            elif faculty:
+                faculty.name = name
+                faculty.email = email
+                fields = ["name", "email"]
+                if user.role == "FACULTY":
+                    faculty.mobile = mobile
+                    fields.append("mobile")
+                faculty.save(update_fields=fields)
+            else:
+                user.first_name = first_name[:150]
+                user.last_name = last_name[:150]
+            fields = ["email"]
+            if not student and not faculty:
+                fields.extend(["first_name", "last_name"])
+            if picture:
+                user.profile_picture.save(picture.name, picture, save=False)
+                fields.append("profile_picture")
+            elif str(request.data.get("clear_profile_picture", "")).lower() == "true" and user.profile_picture:
+                user.profile_picture.delete(save=False)
+                fields.append("profile_picture")
+            user.save(update_fields=fields)
+        if old_picture and old_picture.name != user.profile_picture.name:
+            old_picture.storage.delete(old_picture.name)
+        return Response(authenticated_user_payload(user))
+
+class MyCredentialsView(APIView):
+    def post(self, request):
+        user = request.user
+        if user.role not in ("STUDENT", "FACULTY"):
+            return Response({"detail": "Only student and faculty accounts can change credentials here."}, status=status.HTTP_403_FORBIDDEN)
+        current_password = str(request.data.get("current_password", ""))
+        new_password = str(request.data.get("new_password", ""))
+        confirm_password = str(request.data.get("confirm_password", ""))
+        if not user.check_password(current_password):
+            return Response({"current_password": ["The current password is incorrect."]}, status=status.HTTP_400_BAD_REQUEST)
+        if not new_password:
+            return Response({"new_password": ["Enter a new password."]}, status=status.HTTP_400_BAD_REQUEST)
+        if new_password != confirm_password:
+            return Response({"confirm_password": ["The new password and confirmation do not match."]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_password(new_password, user)
+        except ValidationError as error:
+            return Response({"new_password": error.messages}, status=status.HTTP_400_BAD_REQUEST)
+
+        fields = ["password"]
+        if user.role == "FACULTY":
+            username = str(request.data.get("new_username", "")).strip()
+            if not username:
+                return Response({"new_username": ["Enter a username."]}, status=status.HTTP_400_BAD_REQUEST)
+            if len(username) > 150:
+                return Response({"new_username": ["Username must be 150 characters or fewer."]}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                User._meta.get_field("username").run_validators(username)
+            except ValidationError as error:
+                return Response({"new_username": error.messages}, status=status.HTTP_400_BAD_REQUEST)
+            if User.objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
+                return Response({"new_username": ["That username is already in use. Choose another one."]}, status=status.HTTP_400_BAD_REQUEST)
+            user.username = username
+            fields.append("username")
+
+        user.set_password(new_password)
+        user.save(update_fields=fields)
+        update_session_auth_hash(request, user)
+        return Response(authenticated_user_payload(user))
 
 class CsrfView(APIView):
     authentication_classes=[]
@@ -82,7 +210,7 @@ class SessionLoginView(APIView):
         if user is None or not user.is_active:
             return Response({"detail":"Invalid username or password."},status=status.HTTP_400_BAD_REQUEST)
         login(request,user)
-        return Response({"id":user.pk,"email":user.email,"role":user.role})
+        return Response(authenticated_user_payload(user))
 
 class SessionLogoutView(APIView):
     def post(self, request):
@@ -92,14 +220,40 @@ class SessionLogoutView(APIView):
 class StudentViewSet(SafeProfileDeleteMixin, viewsets.ModelViewSet):
     serializer_class=StudentSerializer
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
-    search_fields=["admission_number","name","mobile","email"]
-    filterset_fields=["status"]
+    search_fields=["admission_number","name","mobile","email","department__name"]
+    filterset_fields=["status","department"]
     ordering_fields=["name","admission_number","admission_date"]
     def get_queryset(self):
-        qs=Student.objects.select_related("user")
+        qs=Student.objects.select_related("user","department")
+        if self.request.user.role == "ADMIN":
+            if self.action == "list" and self.request.query_params.get("status") != Student.Status.ARCHIVED:
+                qs=qs.exclude(status=Student.Status.ARCHIVED)
+            return qs
+        qs=qs.exclude(status=Student.Status.ARCHIVED)
         if self.request.user.role=="STUDENT": return qs.filter(user=self.request.user)
         if self.request.user.role=="FACULTY": return qs.filter(enrollments__selected_modules__batch__faculty__user=self.request.user).distinct()
         return qs
+    def destroy(self, request, *args, **kwargs):
+        student=self.get_object()
+        with transaction.atomic():
+            student.status=Student.Status.ARCHIVED
+            student.save(update_fields=["status"])
+            if student.user_id:
+                student.user.is_active=False
+                student.user.save(update_fields=["is_active"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, AdminOrReadOnly], url_path="restore")
+    def restore(self, request, pk=None):
+        student=self.get_object()
+        if student.status != Student.Status.ARCHIVED:
+            return Response({"detail":"Only archived students can be restored."},status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            student.status=Student.Status.ACTIVE
+            student.save(update_fields=["status"])
+            if student.user_id:
+                student.user.is_active=True
+                student.user.save(update_fields=["is_active"])
+        return Response(self.get_serializer(student).data,status=status.HTTP_200_OK)
     @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, AdminOrReadOnly], url_path="credentials")
     def credentials(self, request, pk=None):
         student = self.get_object()

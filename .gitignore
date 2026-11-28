@@ -11,3 +11,4 @@ dist/
 .expo/
 .pytest_cache/
 coverage/
+.vscode/

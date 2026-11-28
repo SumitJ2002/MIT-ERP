@@ -12,18 +12,48 @@ class AccountProvisioningSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def create(self, validated_data):
-        username = validated_data.pop("account_username")
+        requested_username = validated_data.pop("account_username")
+        username = validated_data.get("admission_number") if self.account_role == "STUDENT" else requested_username
+        if self.account_role == "STUDENT" and User.objects.filter(username=username).exists():
+            raise serializers.ValidationError({"admission_number":"This admission number has already been used. Enter a different admission number."})
+        if self.account_role != "STUDENT":
+            suffix = 1
+            while User.objects.filter(username=username).exists():
+                suffix_text = f"-{suffix}"
+                username = f"{requested_username[:150-len(suffix_text)]}{suffix_text}"
+                suffix += 1
         password = validated_data.pop("account_password")
-        email = validated_data.get("email") or f"{username}@{self.account_role.lower()}.local"
+        email = (validated_data.get("email") or "").strip() or f"{username}@{self.account_role.lower()}.local"
+        if User.objects.filter(email=email).exists():
+            raise serializers.ValidationError({"email":"An account with this email already exists."})
         user = User.objects.create_user(username=username, email=email, password=password, role=self.account_role)
         return super().create({**validated_data, "user": user})
 
 class StudentSerializer(AccountProvisioningSerializer):
     account_role = "STUDENT"
+    username=serializers.CharField(source="user.username",read_only=True,allow_null=True)
+    admission_number=serializers.CharField(max_length=40,validators=[])
+    department=serializers.PrimaryKeyRelatedField(queryset=Department.objects.all(),required=True)
+    department_name=serializers.SerializerMethodField()
     class Meta:
         model=Student
-        fields="__all__"
+        fields=["id","user","username","admission_number","name","department","department_name","status","mobile","email","admission_date","created_at","account_username","account_password"]
         read_only_fields=["created_at", "user"]
+    def validate_admission_number(self, value):
+        if self.instance and value != self.instance.admission_number:
+            raise serializers.ValidationError("Admission numbers cannot be changed after they are assigned.")
+        existing_students=Student.objects.filter(admission_number=value)
+        if self.instance: existing_students=existing_students.exclude(pk=self.instance.pk)
+        if existing_students.exists():
+            raise serializers.ValidationError("This admission number is already assigned. Enter a different admission number.")
+        existing_users=User.objects.filter(username=value)
+        if self.instance and self.instance.user_id:
+            existing_users=existing_users.exclude(pk=self.instance.user_id)
+        if existing_users.exists():
+            raise serializers.ValidationError("This admission number has already been used. Enter a different admission number.")
+        return value
+    def get_department_name(self, student):
+        return student.department.name if student.department_id else "Unassigned"
     def validate_user(self, user):
         if user and user.role != "STUDENT":
             raise serializers.ValidationError("Linked account must have the Student role.")
@@ -52,6 +82,15 @@ class CourseSerializer(serializers.ModelSerializer):
     class Meta:
         model=Course
         fields=["id","name","department","department_name","description","duration_months","duration_weeks","standard_fee","is_active"]
+        validators=[]
+    def validate(self, attrs):
+        department=attrs.get("department",getattr(self.instance,"department",None))
+        name=attrs.get("name",getattr(self.instance,"name",None))
+        existing=Course.objects.filter(department=department,name=name)
+        if self.instance: existing=existing.exclude(pk=self.instance.pk)
+        if name and existing.exists():
+            raise serializers.ValidationError({"name":"A course with this name already exists in this department."})
+        return attrs
     def get_department_name(self, course):
         return course.department.name if course.department_id else "Unassigned"
     def get_duration_weeks(self, course):

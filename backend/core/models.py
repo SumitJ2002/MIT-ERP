@@ -12,6 +12,7 @@ class User(AbstractUser):
         STUDENT = "STUDENT", "Student"
     email = models.EmailField(unique=True)
     role = models.CharField(max_length=10, choices=Role.choices)
+    profile_picture = models.FileField(upload_to="profile_pictures/", blank=True)
     def save(self, *args, **kwargs):
         if self.is_superuser: self.role = self.Role.ADMIN
         super().save(*args, **kwargs)
@@ -21,6 +22,7 @@ class Student(models.Model):
         ACTIVE="ACTIVE","Active"; INACTIVE="INACTIVE","Inactive"; ARCHIVED="ARCHIVED","Archived"
     user=models.OneToOneField(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.SET_NULL,related_name="student_profile")
     admission_number=models.CharField(max_length=40,unique=True)
+    department=models.ForeignKey("Department",null=True,blank=True,on_delete=models.PROTECT,related_name="students")
     name=models.CharField(max_length=200); mobile=models.CharField(max_length=30,blank=True); email=models.EmailField(blank=True)
     admission_date=models.DateField(default=timezone.localdate); status=models.CharField(max_length=12,choices=Status.choices,default=Status.ACTIVE)
     created_at=models.DateTimeField(auto_now_add=True)
@@ -37,12 +39,14 @@ class Department(models.Model):
     def __str__(self): return self.name
 
 class Course(models.Model):
-    name=models.CharField(max_length=200,unique=True); description=models.TextField(blank=True)
+    name=models.CharField(max_length=200); description=models.TextField(blank=True)
     department=models.ForeignKey("Department",null=True,blank=True,on_delete=models.PROTECT,related_name="courses")
     duration_weeks=models.PositiveSmallIntegerField(null=True,blank=True)
     duration_months=models.PositiveSmallIntegerField(null=True,blank=True)
     standard_fee=models.DecimalField(max_digits=10,decimal_places=2,default=0,validators=[MinValueValidator(0)])
     is_active=models.BooleanField(default=True)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=["department","name"],name="unique_course_name_per_department")]
     def __str__(self): return self.name
 
 class CourseModule(models.Model):
