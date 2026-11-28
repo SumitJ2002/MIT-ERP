@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "MIT Student ERP",
+    "slug": "mit-student-erp",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": { "backgroundColor": "#292a2c" },
+    "android": { "package": "com.mit.studenterp", "usesCleartextTraffic": true },
+    "ios": { "bundleIdentifier": "com.mit.studenterp" }
+  }
+}

@@ -44,19 +44,33 @@ npm run dev
 
 The website uses `VITE_API_URL` to reach the API. Current screens include login, role-aware workspace shell, navigation, and paginated list views for core resources.
 
+## Attendance, fees, and mobile
+
+The API exposes course-level enrollments, fixed module packages, module-specific batches, sessions, attendance, and course-level fee records. Students choose a course and either a fixed module package or custom modules. Admins then assign each selected module enrollment to a teaching batch. Faculty mark attendance for assigned batch sessions; each roster starts Present, and faculty save only the Absent, Late, or Leave exceptions. Admins have every faculty capability without faculty assignment limits.
+
+The Expo client is in `mobile/`. Copy `mobile/.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_URL` to the API URL reachable from the device. For a physical Android phone, use the development computer's LAN IP address and run Django bound to all interfaces:
+
+```powershell
+cd mobile
+npm install
+npm start
+```
+
+For example, set the API URL to `http://192.168.1.10:8000/api/v1` and run the backend with `manage.py runserver 0.0.0.0:8000`. Use HTTPS and an appropriate production host configuration outside local development.
+
 ## Data rules
 
 - Admission number is required and unique.
-- A student may enroll in different batches over time without duplicating the Student profile; duplicate enrollment in the same batch is blocked.
-- Attendance has a unique constraint per class session and enrollment. Present earns 1 point, Late 0.5, Absent and Leave 0; percentage divides earned points by recorded sessions.
+- A course enrollment stores the student's fixed package or custom module selection. Module enrollments are assigned to batches separately.
+- Each new batch is attached to exactly one course module; only students who selected that module can be assigned to its batch.
+- Attendance has a unique constraint per class session and module enrollment. Present earns 1 point, Late 0.5, Absent and Leave 0; percentage divides earned points by recorded sessions.
 - Fee balance is derived from payment transactions. Reversal fields preserve payment history.
 - Faculty querysets are scoped to assigned batches; student querysets are scoped to the account’s own records.
 - Use synthetic data only during development.
 
 ## Planned work
 
-1. Complete Phase 1 forms, admin-managed account setup, migrations, audit hooks, and permission coverage.
-2. Add session and attendance workflows, fee/payment APIs, student self-service, and the Expo Android app.
-3. Add syllabus progress, faculty tasks/reports, dashboards, status/audit workflows, and validated Excel imports/exports.
+1. Add syllabus progress, faculty tasks and reports, and validated Excel imports/exports.
+2. Expand reporting and dashboard summaries, payment reversals, and account administration workflows.
 
 Biometrics, GPS, payment gateways, messaging reminders, and parent accounts are outside the first release.

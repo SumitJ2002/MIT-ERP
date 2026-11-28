@@ -32,29 +32,68 @@ class Faculty(models.Model):
     department=models.CharField(max_length=120,blank=True); is_active=models.BooleanField(default=True)
     def __str__(self): return self.name
 
+class Department(models.Model):
+    name=models.CharField(max_length=120,unique=True); description=models.TextField(blank=True); is_active=models.BooleanField(default=True)
+    def __str__(self): return self.name
+
 class Course(models.Model):
     name=models.CharField(max_length=200,unique=True); description=models.TextField(blank=True)
+    department=models.ForeignKey("Department",null=True,blank=True,on_delete=models.PROTECT,related_name="courses")
     duration_weeks=models.PositiveSmallIntegerField(null=True,blank=True)
+    duration_months=models.PositiveSmallIntegerField(null=True,blank=True)
     standard_fee=models.DecimalField(max_digits=10,decimal_places=2,default=0,validators=[MinValueValidator(0)])
     is_active=models.BooleanField(default=True)
     def __str__(self): return self.name
 
+class CourseModule(models.Model):
+    course=models.ForeignKey(Course,on_delete=models.CASCADE,related_name="modules")
+    name=models.CharField(max_length=160)
+    position=models.PositiveSmallIntegerField(default=0)
+    description=models.TextField(blank=True)
+    class Meta:
+        ordering=["course_id","position","id"]
+        constraints=[models.UniqueConstraint(fields=["course","name"],name="unique_module_name_per_course")]
+    def __str__(self): return f"{self.course.name} — {self.name}"
+
 class Batch(models.Model):
     class Status(models.TextChoices):
         PLANNED="PLANNED","Planned"; ACTIVE="ACTIVE","Active"; COMPLETED="COMPLETED","Completed"; CANCELLED="CANCELLED","Cancelled"
-    course=models.ForeignKey(Course,on_delete=models.PROTECT,related_name="batches"); name=models.CharField(max_length=120)
+    course=models.ForeignKey(Course,on_delete=models.PROTECT,related_name="batches"); module=models.ForeignKey(CourseModule,null=True,blank=True,on_delete=models.PROTECT,related_name="batches"); name=models.CharField(max_length=120)
     start_date=models.DateField(); end_date=models.DateField(null=True,blank=True); schedule=models.JSONField(default=list,blank=True)
     faculty=models.ManyToManyField(Faculty,blank=True,related_name="batches"); status=models.CharField(max_length=10,choices=Status.choices,default=Status.PLANNED)
-    class Meta: constraints=[models.UniqueConstraint(fields=["course","name"],name="unique_batch_name_per_course")]
+    class Meta: constraints=[models.UniqueConstraint(fields=["module","name"],name="unique_batch_name_per_module")]
+    def __str__(self): return f"{self.course.name} — {self.name}"
+
+class CourseModulePackage(models.Model):
+    course=models.ForeignKey(Course,on_delete=models.CASCADE,related_name="module_packages")
+    name=models.CharField(max_length=160)
+    modules=models.ManyToManyField(CourseModule,related_name="packages")
+    is_default=models.BooleanField(default=False)
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=["course","name"],name="unique_package_name_per_course")]
     def __str__(self): return f"{self.course.name} — {self.name}"
 
 class Enrollment(models.Model):
     class Status(models.TextChoices):
         ACTIVE="ACTIVE","Active"; COMPLETED="COMPLETED","Completed"; CANCELLED="CANCELLED","Cancelled"; PAUSED="PAUSED","Paused"
-    student=models.ForeignKey(Student,on_delete=models.PROTECT,related_name="enrollments"); batch=models.ForeignKey(Batch,on_delete=models.PROTECT,related_name="enrollments")
+    class SelectionType(models.TextChoices):
+        FIXED="FIXED","Fixed package"; CUSTOM="CUSTOM","Custom modules"
+    student=models.ForeignKey(Student,on_delete=models.PROTECT,related_name="enrollments")
+    course=models.ForeignKey(Course,null=True,blank=True,on_delete=models.PROTECT,related_name="enrollments")
+    package=models.ForeignKey(CourseModulePackage,null=True,blank=True,on_delete=models.PROTECT,related_name="enrollments")
+    selection_type=models.CharField(max_length=8,choices=SelectionType.choices,default=SelectionType.CUSTOM)
+    batch=models.ForeignKey(Batch,null=True,blank=True,on_delete=models.PROTECT,related_name="legacy_enrollments")
     enrolled_on=models.DateField(default=timezone.localdate); agreed_fee=models.DecimalField(max_digits=10,decimal_places=2,validators=[MinValueValidator(0)])
     status=models.CharField(max_length=10,choices=Status.choices,default=Status.ACTIVE)
     class Meta: constraints=[models.UniqueConstraint(fields=["student","batch"],name="unique_student_batch_enrollment")]
+
+class EnrollmentModule(models.Model):
+    enrollment=models.ForeignKey(Enrollment,on_delete=models.CASCADE,related_name="selected_modules")
+    module=models.ForeignKey(CourseModule,on_delete=models.PROTECT,related_name="enrollments")
+    batch=models.ForeignKey(Batch,null=True,blank=True,on_delete=models.PROTECT,related_name="module_enrollments")
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=["enrollment","module"],name="unique_module_per_course_enrollment")]
+    def __str__(self): return f"{self.enrollment.student.name} — {self.module.name}"
 
 class ClassSession(models.Model):
     batch=models.ForeignKey(Batch,on_delete=models.PROTECT,related_name="sessions"); date=models.DateField(); starts_at=models.TimeField(); ends_at=models.TimeField()
@@ -64,10 +103,12 @@ class ClassSession(models.Model):
 class Attendance(models.Model):
     class Status(models.TextChoices):
         PRESENT="PRESENT","Present"; ABSENT="ABSENT","Absent"; LATE="LATE","Late"; LEAVE="LEAVE","Leave"
-    session=models.ForeignKey(ClassSession,on_delete=models.PROTECT,related_name="attendance"); enrollment=models.ForeignKey(Enrollment,on_delete=models.PROTECT,related_name="attendance")
-    status=models.CharField(max_length=10,choices=Status.choices); marked_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
+    session=models.ForeignKey(ClassSession,on_delete=models.PROTECT,related_name="attendance")
+    enrollment=models.ForeignKey(Enrollment,null=True,blank=True,on_delete=models.PROTECT,related_name="legacy_attendance")
+    enrollment_module=models.ForeignKey(EnrollmentModule,null=True,blank=True,on_delete=models.PROTECT,related_name="attendance")
+    status=models.CharField(max_length=10,choices=Status.choices,default=Status.PRESENT); marked_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
     marked_at=models.DateTimeField(auto_now=True); remarks=models.CharField(max_length=500,blank=True)
-    class Meta: constraints=[models.UniqueConstraint(fields=["session","enrollment"],name="unique_attendance_per_session_enrollment")]
+    class Meta: constraints=[models.UniqueConstraint(fields=["session","enrollment"],name="unique_attendance_per_session_enrollment"),models.UniqueConstraint(fields=["session","enrollment_module"],name="unique_attendance_per_session_module_enrollment")]
     @staticmethod
     def percentage(records):
         records=list(records)
