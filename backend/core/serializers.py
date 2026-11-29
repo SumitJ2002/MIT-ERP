@@ -222,6 +222,10 @@ class AttendanceSerializer(serializers.ModelSerializer):
     student_name=serializers.CharField(source="enrollment_module.enrollment.student.name",read_only=True)
     module_name=serializers.CharField(source="enrollment_module.module.name",read_only=True)
     batch_name=serializers.CharField(source="enrollment_module.batch.name",read_only=True)
+    session_date=serializers.DateField(source="session.date",read_only=True)
+    session_starts_at=serializers.TimeField(source="session.starts_at",read_only=True)
+    session_ends_at=serializers.TimeField(source="session.ends_at",read_only=True)
+    session_topic=serializers.CharField(source="session.topic",read_only=True)
     class Meta:
         model=Attendance
         fields="__all__"
