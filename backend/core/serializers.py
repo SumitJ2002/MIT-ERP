@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -14,11 +15,11 @@ class AccountProvisioningSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         requested_username = validated_data.pop("account_username")
         username = validated_data.get("admission_number") if self.account_role == "STUDENT" else requested_username
-        if self.account_role == "STUDENT" and User.objects.filter(username=username).exists():
+        if self.account_role == "STUDENT" and User.objects.filter(username__iexact=username).exists():
             raise serializers.ValidationError({"admission_number":"This admission number has already been used. Enter a different admission number."})
         if self.account_role != "STUDENT":
             suffix = 1
-            while User.objects.filter(username=username).exists():
+            while User.objects.filter(username__iexact=username).exists():
                 suffix_text = f"-{suffix}"
                 username = f"{requested_username[:150-len(suffix_text)]}{suffix_text}"
                 suffix += 1
@@ -35,9 +36,18 @@ class StudentSerializer(AccountProvisioningSerializer):
     admission_number=serializers.CharField(max_length=40,validators=[])
     department=serializers.PrimaryKeyRelatedField(queryset=Department.objects.all(),required=True)
     department_name=serializers.SerializerMethodField()
+    fee_summary=serializers.SerializerMethodField()
+    total_fee=serializers.DecimalField(max_digits=10,decimal_places=2,min_value=0,required=False,write_only=True)
+    fee_due_date=serializers.DateField(required=False,allow_null=True,write_only=True)
+    payment_amount=serializers.DecimalField(max_digits=10,decimal_places=2,min_value=Decimal("0.01"),required=False,write_only=True)
+    payment_method=serializers.ChoiceField(choices=["CASH","BANK","CARD","OTHER"],required=False,write_only=True,default="CASH")
+    payment_reference=serializers.CharField(max_length=120,required=False,allow_blank=True,write_only=True)
+    course=serializers.PrimaryKeyRelatedField(queryset=Course.objects.all(),required=False,allow_null=True,write_only=True)
+    selection_type=serializers.ChoiceField(choices=Enrollment.SelectionType.choices,required=False,write_only=True,default=Enrollment.SelectionType.FIXED)
+    module_ids=serializers.ListField(child=serializers.IntegerField(),required=False,write_only=True)
     class Meta:
         model=Student
-        fields=["id","user","username","admission_number","name","department","department_name","status","mobile","email","admission_date","created_at","account_username","account_password"]
+        fields=["id","user","username","admission_number","name","department","department_name","status","mobile","email","admission_date","created_at","account_username","account_password","fee_summary","total_fee","fee_due_date","payment_amount","payment_method","payment_reference","course","selection_type","module_ids"]
         read_only_fields=["created_at", "user"]
     def validate_admission_number(self, value):
         if self.instance and value != self.instance.admission_number:
@@ -46,7 +56,7 @@ class StudentSerializer(AccountProvisioningSerializer):
         if self.instance: existing_students=existing_students.exclude(pk=self.instance.pk)
         if existing_students.exists():
             raise serializers.ValidationError("This admission number is already assigned. Enter a different admission number.")
-        existing_users=User.objects.filter(username=value)
+        existing_users=User.objects.filter(username__iexact=value)
         if self.instance and self.instance.user_id:
             existing_users=existing_users.exclude(pk=self.instance.user_id)
         if existing_users.exists():
@@ -54,6 +64,123 @@ class StudentSerializer(AccountProvisioningSerializer):
         return value
     def get_department_name(self, student):
         return student.department.name if student.department_id else "Unassigned"
+    def get_fee_summary(self, student):
+        enr = student.enrollments.order_by("-enrolled_on", "-id").first()
+        if not enr:
+            return None
+        try:
+            fee = enr.fee_record
+            return {
+                "enrollment_id": enr.id,
+                "course_name": enr.course.name if enr.course_id else None,
+                "total_fee": str(fee.total_fee),
+                "total_paid": str(fee.total_paid),
+                "balance": str(fee.balance),
+                "status": fee.status,
+                "due_date": fee.due_date,
+            }
+        except FeeRecord.DoesNotExist:
+            return {
+                "enrollment_id": enr.id,
+                "course_name": enr.course.name if enr.course_id else None,
+                "total_fee": str(enr.agreed_fee),
+                "total_paid": "0.00",
+                "balance": str(enr.agreed_fee),
+                "status": "OPEN",
+                "due_date": None,
+            }
+    @transaction.atomic
+    def create(self, validated_data):
+        course = validated_data.pop("course", None)
+        selection_type = validated_data.pop("selection_type", Enrollment.SelectionType.FIXED)
+        module_ids = validated_data.pop("module_ids", [])
+        has_total_fee = "total_fee" in validated_data
+        total_fee = validated_data.pop("total_fee", None)
+        fee_due_date = validated_data.pop("fee_due_date", None)
+        payment_amount = validated_data.pop("payment_amount", None)
+        payment_method = validated_data.pop("payment_method", "CASH")
+        payment_reference = validated_data.pop("payment_reference", "")
+
+        selected_mod_ids = []
+        if course:
+            if selection_type == Enrollment.SelectionType.FIXED:
+                selected_mod_ids = list(CourseModule.objects.filter(course=course).values_list("id", flat=True))
+                if not selected_mod_ids:
+                    raise serializers.ValidationError({"course": "This course has no modules yet. Add modules to the course first."})
+            else:
+                if not module_ids:
+                    raise serializers.ValidationError({"module_ids": "Choose at least one course module."})
+                mods = CourseModule.objects.filter(id__in=module_ids, course=course)
+                if mods.count() != len(set(module_ids)):
+                    raise serializers.ValidationError({"module_ids": "All selected modules must belong to this course."})
+                selected_mod_ids = list(mods.values_list("id", flat=True))
+
+        student = super().create(validated_data)
+
+        if course:
+            agreed = total_fee if (has_total_fee and total_fee is not None) else course.standard_fee
+            enr = Enrollment.objects.create(
+                student=student,
+                course=course,
+                selection_type=selection_type,
+                enrolled_on=student.admission_date,
+                agreed_fee=agreed,
+                status=Enrollment.Status.ACTIVE,
+            )
+            EnrollmentModule.objects.bulk_create([EnrollmentModule(enrollment=enr, module_id=mid) for mid in selected_mod_ids])
+            fee = FeeRecord.objects.create(enrollment=enr, total_fee=agreed, due_date=fee_due_date)
+            if payment_amount is not None:
+                req = self.context.get("request")
+                Payment.objects.create(
+                    fee_record=fee,
+                    amount=payment_amount,
+                    method=payment_method,
+                    reference=payment_reference,
+                    recorded_by=req.user if req and req.user.is_authenticated else student.user,
+                )
+            fee.status = "PAID" if fee.total_paid >= fee.total_fee else "OPEN"
+            fee.save()
+        return student
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        validated_data.pop("course", None)
+        validated_data.pop("selection_type", None)
+        validated_data.pop("module_ids", None)
+        has_total_fee = "total_fee" in validated_data
+        total_fee = validated_data.pop("total_fee", None)
+        has_due_date = "fee_due_date" in validated_data
+        fee_due_date = validated_data.pop("fee_due_date", None)
+        payment_amount = validated_data.pop("payment_amount", None)
+        payment_method = validated_data.pop("payment_method", "CASH")
+        payment_reference = validated_data.pop("payment_reference", "")
+        student = super().update(instance, validated_data)
+        if has_total_fee or has_due_date or payment_amount is not None:
+            enr = student.enrollments.order_by("-enrolled_on", "-id").first()
+            if not enr:
+                raise serializers.ValidationError({"total_fee": "Enroll this student in a course before managing fees."})
+            fee, _ = FeeRecord.objects.get_or_create(
+                enrollment=enr,
+                defaults={"total_fee": total_fee if has_total_fee else enr.agreed_fee, "due_date": fee_due_date if has_due_date else None},
+            )
+            if has_total_fee and total_fee is not None:
+                fee.total_fee = total_fee
+                enr.agreed_fee = total_fee
+                enr.save(update_fields=["agreed_fee"])
+            if has_due_date:
+                fee.due_date = fee_due_date
+            if payment_amount is not None:
+                req = self.context.get("request")
+                Payment.objects.create(
+                    fee_record=fee,
+                    amount=payment_amount,
+                    method=payment_method,
+                    reference=payment_reference,
+                    recorded_by=req.user if req and req.user.is_authenticated else student.user,
+                )
+            fee.status = "PAID" if fee.total_paid >= fee.total_fee else "OPEN"
+            fee.save()
+        return student
     def validate_user(self, user):
         if user and user.role != "STUDENT":
             raise serializers.ValidationError("Linked account must have the Student role.")
@@ -119,9 +246,12 @@ class CourseModuleSerializer(serializers.ModelSerializer):
 class CourseModulePackageSerializer(serializers.ModelSerializer):
     course_name=serializers.CharField(source="course.name",read_only=True)
     modules=serializers.PrimaryKeyRelatedField(queryset=CourseModule.objects.all(),many=True)
+    module_names=serializers.SerializerMethodField()
     class Meta:
         model=CourseModulePackage
-        fields=["id","course","course_name","name","modules","is_default"]
+        fields=["id","course","course_name","name","modules","module_names","is_default"]
+    def get_module_names(self, package):
+        return [module.name for module in package.modules.all()]
     def validate(self, attrs):
         course=attrs.get("course",getattr(self.instance,"course",None))
         modules=attrs.get("modules",self.instance.modules.all() if self.instance else [])
@@ -134,9 +264,18 @@ class BatchSerializer(serializers.ModelSerializer):
     module_name=serializers.CharField(source="module.name",read_only=True)
     course=serializers.PrimaryKeyRelatedField(read_only=True)
     enrollment_modules=serializers.ListField(child=serializers.IntegerField(),write_only=True,required=False)
+    students=serializers.SerializerMethodField()
+    faculty_names=serializers.SerializerMethodField()
+    enrollment_module_ids=serializers.SerializerMethodField()
     class Meta:
         model=Batch
-        fields=["id","course","module","module_name","name","start_date","end_date","schedule","faculty","status","enrollment_modules"]
+        fields=["id","course","module","module_name","name","start_date","end_date","schedule","faculty","faculty_names","students","enrollment_module_ids","status","enrollment_modules"]
+    def get_students(self, batch):
+        return [em.enrollment.student.name for em in batch.module_enrollments.select_related("enrollment__student").all()]
+    def get_faculty_names(self, batch):
+        return [fac.name for fac in batch.faculty.all()]
+    def get_enrollment_module_ids(self, batch):
+        return [em.id for em in batch.module_enrollments.all()]
     def validate(self, attrs):
         module=attrs.get("module",getattr(self.instance,"module",None))
         if self.instance and module != self.instance.module and self.instance.module_enrollments.exists():
@@ -166,31 +305,41 @@ class BatchSerializer(serializers.ModelSerializer):
 
 class EnrollmentSerializer(serializers.ModelSerializer):
     student=serializers.PrimaryKeyRelatedField(queryset=Student.objects.all(),required=False)
+    student_name=serializers.CharField(source="student.name",read_only=True)
     agreed_fee=serializers.DecimalField(max_digits=10,decimal_places=2,min_value=0,required=False)
     module_ids=serializers.ListField(child=serializers.IntegerField(),write_only=True,required=False)
     modules=serializers.SerializerMethodField()
     course_name=serializers.CharField(source="course.name",read_only=True)
+    department_name=serializers.SerializerMethodField()
     package_name=serializers.SerializerMethodField()
+    fee_summary=serializers.SerializerMethodField()
     class Meta:
         model=Enrollment
-        fields=["id","student","course","course_name","selection_type","package","package_name","module_ids","modules","enrolled_on","agreed_fee","status"]
+        fields=["id","student","student_name","course","course_name","department_name","selection_type","package","package_name","module_ids","modules","enrolled_on","agreed_fee","fee_summary","status"]
         read_only_fields=["package"]
     def validate(self, attrs):
         if self.instance and any(field in attrs for field in ("student","course","selection_type","package")):
             raise serializers.ValidationError("Student, course, and module selection are fixed after enrollment.")
         if not attrs.get("student") and not (self.context.get("request") and self.context["request"].user.role=="STUDENT"):
             raise serializers.ValidationError({"student":"Select a student."})
-        if attrs.get("agreed_fee") is None and not (self.context.get("request") and self.context["request"].user.role=="STUDENT"):
-            raise serializers.ValidationError({"agreed_fee":"Enter the agreed course fee."})
         course=attrs.get("course",getattr(self.instance,"course",None))
+        if attrs.get("agreed_fee") is None:
+            attrs["agreed_fee"]=course.standard_fee if course else 0
         selection=attrs.get("selection_type",getattr(self.instance,"selection_type",Enrollment.SelectionType.CUSTOM))
         module_ids=self.initial_data.get("module_ids",[])
         if selection==Enrollment.SelectionType.FIXED:
             package_id=self.initial_data.get("package")
-            try: package=CourseModulePackage.objects.get(pk=package_id,course=course)
-            except CourseModulePackage.DoesNotExist: raise serializers.ValidationError({"package":"Choose a fixed package for this course."})
-            attrs["package"]=package
-            attrs["selected_module_ids"]=[module.id for module in package.modules.all()]
+            if package_id:
+                try: package=CourseModulePackage.objects.get(pk=package_id,course=course)
+                except CourseModulePackage.DoesNotExist: raise serializers.ValidationError({"package":"Choose a fixed package for this course."})
+                attrs["package"]=package
+                attrs["selected_module_ids"]=[module.id for module in package.modules.all()]
+            else:
+                all_module_ids=list(CourseModule.objects.filter(course=course).values_list("id",flat=True))
+                if not all_module_ids:
+                    raise serializers.ValidationError({"course":"This course has no modules yet. Add modules to the course first."})
+                attrs["package"]=None
+                attrs["selected_module_ids"]=all_module_ids
         else:
             if not module_ids: raise serializers.ValidationError({"module_ids":"Choose at least one course module."})
             modules=CourseModule.objects.filter(id__in=module_ids,course=course)
@@ -204,17 +353,47 @@ class EnrollmentSerializer(serializers.ModelSerializer):
         module_ids=validated_data.pop("selected_module_ids")
         enrollment=super().create(validated_data)
         EnrollmentModule.objects.bulk_create([EnrollmentModule(enrollment=enrollment,module_id=module_id) for module_id in module_ids])
+        FeeRecord.objects.get_or_create(enrollment=enrollment,defaults={"total_fee":enrollment.agreed_fee})
         return enrollment
     def get_modules(self, enrollment):
-        return [{"id":row.id,"module":row.module_id,"module_name":row.module.name,"department":row.module.course.department.name if row.module.course.department_id else "Unassigned","batch":row.batch_id,"batch_name":row.batch.name if row.batch_id else None} for row in enrollment.selected_modules.select_related("module__course__department","batch")]
+        return [{"id":row.id,"module":row.module_id,"module_name":row.module.name,"department":row.module.course.department.name if row.module.course.department_id else "Unassigned","batch":row.batch_id,"batch_name":row.batch.name if row.batch_id else None,"batch_status":row.batch.status if row.batch_id else None} for row in enrollment.selected_modules.select_related("module__course__department","batch")]
+    def get_department_name(self, enrollment):
+        if enrollment.course_id and enrollment.course.department_id:
+            return enrollment.course.department.name
+        return "Unassigned"
     def get_package_name(self, enrollment):
-        return enrollment.package.name if enrollment.package_id else "Custom modules"
+        if enrollment.package_id:
+            return enrollment.package.name
+        return "All course modules" if enrollment.selection_type == Enrollment.SelectionType.FIXED else "Custom modules"
+    def get_fee_summary(self, enrollment):
+        try:
+            fee = enrollment.fee_record
+            return {
+                "total_fee": str(fee.total_fee),
+                "total_paid": str(fee.total_paid),
+                "balance": str(fee.balance),
+                "status": fee.status,
+                "due_date": fee.due_date,
+            }
+        except FeeRecord.DoesNotExist:
+            return {
+                "total_fee": str(enrollment.agreed_fee),
+                "total_paid": "0.00",
+                "balance": str(enrollment.agreed_fee),
+                "status": "OPEN",
+                "due_date": None,
+            }
 
 class ClassSessionSerializer(serializers.ModelSerializer):
+    batch_name=serializers.CharField(source="batch.name",read_only=True)
+    module_name=serializers.CharField(source="batch.module.name",read_only=True)
+    faculty_names=serializers.SerializerMethodField()
     class Meta:
         model=ClassSession
         fields="__all__"
         read_only_fields=["created_by"]
+    def get_faculty_names(self, session):
+        return [fac.name for fac in session.batch.faculty.all()]
 
 class AttendanceSerializer(serializers.ModelSerializer):
     enrollment_module=serializers.PrimaryKeyRelatedField(queryset=EnrollmentModule.objects.select_related("batch").all(),required=False,allow_null=True)

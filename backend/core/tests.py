@@ -53,6 +53,6 @@ class CoreIntegrityTests(TestCase):
         response = client.post("/api/v1/faculty/", {"name": "Blocked Profile"}, format="json")
         self.assertEqual(response.status_code, 403)
         client.force_authenticate(self.admin)
-        response = client.post("/api/v1/faculty/", {"name": "New Instructor", "department": "Science"}, format="json")
+        response = client.post("/api/v1/faculty/", {"name": "New Instructor", "department": "Science", "account_username": "new-instructor", "account_password": "safe-test-password"}, format="json")
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["name"], "New Instructor")

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <style>
+    .ring {
+      transform-origin: 32px 32px;
+      animation: mit-spin 7s linear infinite;
+    }
+    .letters {
+      transform-origin: 32px 32px;
+      animation: mit-pulse 3.2s ease-in-out infinite;
+    }
+    @keyframes mit-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes mit-pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ring, .letters { animation: none; }
+    }
+  </style>
+
+  <!-- Crisp white badge background for light & dark browser tabs -->
+  <circle cx="32" cy="32" r="30" fill="#ffffff"/>
+
+  <!-- Animated two-tone MIT outer ring (orange top arc + charcoal bottom arc) -->
+  <g class="ring" fill="none" stroke-width="4.2" stroke-linecap="round">
+    <path d="M 6 32 A 26 26 0 0 1 58 32" stroke="#ea6a08"/>
+    <path d="M 58 32 A 26 26 0 0 1 6 32" stroke="#636466"/>
+  </g>
+
+  <!-- Stationary MIT monogram matching mit-mark-logo -->
+  <g class="letters">
+    <!-- M (orange) -->
+    <path d="M 12.5 41 V 23.5 H 16.5 L 21.5 34.2 L 26.5 23.5 H 30.5 V 41 H 26.8 V 30.2 L 22.8 39 H 20.2 L 16.2 30.2 V 41 Z" fill="#ea6a08"/>
+    <!-- I (charcoal tall pillar) -->
+    <rect x="32.6" y="21.5" width="4.6" height="20.5" rx="0.8" fill="#636466"/>
+    <!-- T (orange with notched stem) -->
+    <path d="M 39.2 23.5 H 51.5 V 27.1 H 47.2 V 41 H 43.3 V 27.1 H 39.2 Z" fill="#ea6a08"/>
+  </g>
+</svg>
