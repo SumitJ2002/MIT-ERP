@@ -17,7 +17,9 @@ from rest_framework import permissions, status, viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
 from .permissions import AdminOrReadOnly
 from .serializers import AttendanceSerializer, BatchSerializer, ClassSessionSerializer, CourseModulePackageSerializer, CourseModuleSerializer, CourseSerializer, DepartmentSerializer, EnrollmentSerializer, FacultySerializer, FeeRecordSerializer, PaymentSerializer, StudentSerializer
@@ -184,6 +186,8 @@ class WhoAmIView(APIView):
         return Response(authenticated_user_payload(user))
 
 class MyCredentialsView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_credentials"
     def post(self, request):
         user = request.user
         if user.role not in ("STUDENT", "FACULTY"):
@@ -233,6 +237,8 @@ class CsrfView(APIView):
 class SessionLoginView(APIView):
     authentication_classes=[]
     permission_classes=[permissions.AllowAny]
+    throttle_classes=[ScopedRateThrottle]
+    throttle_scope="auth_login"
     @method_decorator(csrf_protect)
     def post(self, request):
         user=authenticate(request,username=request.data.get("username", ""),password=request.data.get("password", ""))
@@ -240,6 +246,14 @@ class SessionLoginView(APIView):
             return Response({"detail":"Invalid username or password."},status=status.HTTP_400_BAD_REQUEST)
         login(request,user)
         return Response(authenticated_user_payload(user))
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
+
+class ThrottledTokenRefreshView(TokenRefreshView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
 
 class SessionLogoutView(APIView):
     def post(self, request):
@@ -283,7 +297,11 @@ class StudentViewSet(SafeProfileDeleteMixin, viewsets.ModelViewSet):
                 student.user.is_active=True
                 student.user.save(update_fields=["is_active"])
         return Response(self.get_serializer(student).data,status=status.HTTP_200_OK)
-    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, AdminOrReadOnly], url_path="credentials")
+    @property
+    def throttle_scope(self):
+        return "auth_credentials" if self.action == "credentials" else None
+
+    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, AdminOrReadOnly], throttle_classes=[ScopedRateThrottle], url_path="credentials")
     def credentials(self, request, pk=None):
         student = self.get_object()
         return reset_profile_credentials(student, "STUDENT", student.admission_number)
@@ -299,7 +317,11 @@ class FacultyViewSet(SafeProfileDeleteMixin, viewsets.ModelViewSet):
         if self.request.user.role=="FACULTY": return qs.filter(user=self.request.user)
         if self.request.user.role=="STUDENT": return qs.filter(batches__module_enrollments__enrollment__student__user=self.request.user).distinct()
         return qs
-    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, AdminOrReadOnly], url_path="credentials")
+    @property
+    def throttle_scope(self):
+        return "auth_credentials" if self.action == "credentials" else None
+
+    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, AdminOrReadOnly], throttle_classes=[ScopedRateThrottle], url_path="credentials")
     def credentials(self, request, pk=None):
         faculty = self.get_object()
         base = slugify(faculty.email.split("@")[0] if faculty.email else faculty.name) or "faculty"
@@ -328,7 +350,7 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
     permission_classes=[AssignedTeachingPermission]
     filterset_fields=["batch","date"]
     def get_queryset(self):
-        qs=ClassSession.objects.select_related("batch","batch__course","batch__module").prefetch_related("batch__faculty")
+        qs=ClassSession.objects.select_related("batch","batch__course","batch__course__department","batch__module").prefetch_related("batch__faculty")
         if self.request.user.role=="STUDENT": return qs.filter(batch__module_enrollments__enrollment__student__user=self.request.user).distinct()
         if self.request.user.role=="FACULTY": return qs.filter(batch__faculty__user=self.request.user).distinct()
         return qs
@@ -388,7 +410,16 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 records.append(record)
         bump_cache("attendance")
         return Response(AttendanceSerializer(records,many=True).data,status=status.HTTP_200_OK)
-    @action(detail=False, methods=["get"])
+    @property
+    def throttle_scope(self):
+        return "report" if self.action == "report" else None
+
+    def get_throttles(self):
+        if self.action == "report":
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
+
+    @action(detail=False, methods=["get"], throttle_classes=[ScopedRateThrottle])
     def report(self, request):
         key = f"att_report:v{cache_ver('attendance')}:{request.user.role}:{request.user.id}"
         cached = cache.get(key)
@@ -476,7 +507,7 @@ class BatchViewSet(SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     search_fields=["name","course__name"]
     filterset_fields=["course","module","status"]
     def get_queryset(self):
-        qs=Batch.objects.select_related("course","module").prefetch_related("faculty","module_enrollments__enrollment__student").order_by("-start_date","name","id")
+        qs=Batch.objects.select_related("course","course__department","module").prefetch_related("faculty","module_enrollments__enrollment__student").order_by("-start_date","name","id")
         if self.request.user.role=="FACULTY": return qs.filter(faculty__user=self.request.user).distinct()
         if self.request.user.role=="STUDENT": return qs.filter(module_enrollments__enrollment__student__user=self.request.user).distinct()
         return qs

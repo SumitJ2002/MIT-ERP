@@ -1,9 +1,12 @@
 from datetime import date, time
 from decimal import Decimal
+from unittest.mock import patch
 
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from rest_framework.test import APIClient
+from rest_framework.throttling import ScopedRateThrottle
 
 from .models import Attendance, Batch, ClassSession, Course, Enrollment, Faculty, FeeRecord, Payment, Student, User
 
@@ -56,3 +59,28 @@ class CoreIntegrityTests(TestCase):
         response = client.post("/api/v1/faculty/", {"name": "New Instructor", "department": "Science", "account_username": "new-instructor", "account_password": "safe-test-password"}, format="json")
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["name"], "New Instructor")
+
+
+class ThrottleTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_login_endpoint_is_rate_limited(self):
+        client = APIClient()
+        with patch.dict(ScopedRateThrottle.THROTTLE_RATES, {"auth_login": "2/minute"}):
+            for _ in range(2):
+                res = client.post("/api/v1/auth/session/", {"username": "nope", "password": "wrong"}, format="json")
+                self.assertEqual(res.status_code, 400)
+            throttled = client.post("/api/v1/auth/session/", {"username": "nope", "password": "wrong"}, format="json")
+            self.assertEqual(throttled.status_code, 429)
+
+    def test_attendance_report_is_rate_limited(self):
+        admin = User.objects.create_user(username="throttle_admin", email="tadmin@example.test", password="safe-test-password", role=User.Role.ADMIN)
+        client = APIClient()
+        client.force_authenticate(admin)
+        with patch.dict(ScopedRateThrottle.THROTTLE_RATES, {"report": "2/minute"}):
+            for _ in range(2):
+                res = client.get("/api/v1/attendance/report/")
+                self.assertEqual(res.status_code, 200)
+            throttled = client.get("/api/v1/attendance/report/")
+            self.assertEqual(throttled.status_code, 429)

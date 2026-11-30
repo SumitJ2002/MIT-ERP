@@ -263,13 +263,19 @@ class BatchSerializer(serializers.ModelSerializer):
     module=serializers.PrimaryKeyRelatedField(queryset=CourseModule.objects.all(),required=True)
     module_name=serializers.CharField(source="module.name",read_only=True)
     course=serializers.PrimaryKeyRelatedField(read_only=True)
+    course_name=serializers.CharField(source="course.name",read_only=True)
+    department_name=serializers.SerializerMethodField()
     enrollment_modules=serializers.ListField(child=serializers.IntegerField(),write_only=True,required=False)
     students=serializers.SerializerMethodField()
     faculty_names=serializers.SerializerMethodField()
     enrollment_module_ids=serializers.SerializerMethodField()
     class Meta:
         model=Batch
-        fields=["id","course","module","module_name","name","start_date","end_date","schedule","faculty","faculty_names","students","enrollment_module_ids","status","enrollment_modules"]
+        fields=["id","course","course_name","department_name","module","module_name","name","start_date","end_date","schedule","faculty","faculty_names","students","enrollment_module_ids","status","enrollment_modules"]
+    def get_department_name(self, batch):
+        if batch.course_id and batch.course.department_id:
+            return batch.course.department.name
+        return "Unassigned"
     def get_students(self, batch):
         return [em.enrollment.student.name for em in batch.module_enrollments.select_related("enrollment__student").all()]
     def get_faculty_names(self, batch):
@@ -387,11 +393,17 @@ class EnrollmentSerializer(serializers.ModelSerializer):
 class ClassSessionSerializer(serializers.ModelSerializer):
     batch_name=serializers.CharField(source="batch.name",read_only=True)
     module_name=serializers.CharField(source="batch.module.name",read_only=True)
+    course_name=serializers.CharField(source="batch.course.name",read_only=True)
+    department_name=serializers.SerializerMethodField()
     faculty_names=serializers.SerializerMethodField()
     class Meta:
         model=ClassSession
         fields="__all__"
         read_only_fields=["created_by"]
+    def get_department_name(self, session):
+        if session.batch_id and session.batch.course_id and session.batch.course.department_id:
+            return session.batch.course.department.name
+        return "Unassigned"
     def get_faculty_names(self, session):
         return [fac.name for fac in session.batch.faculty.all()]
 

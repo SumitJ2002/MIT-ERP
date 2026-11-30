@@ -36,7 +36,14 @@ function validationMessage(field, value) {
   return message;
 }
 
-function formatApiError(body, statusCode) {
+function formatApiError(body, statusCode, retryAfter) {
+  if (statusCode === 429) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return `Too many requests. Please wait ${Math.ceil(seconds)} second${Math.ceil(seconds) === 1 ? '' : 's'} before trying again.`;
+    }
+    return body?.detail || 'Too many requests. Please wait a moment before trying again.';
+  }
   if (body?.detail) {
     const detail = String(body.detail);
     if (detail.startsWith('CSRF Failed:')) {
@@ -74,11 +81,12 @@ export async function api(path, { token, ...options } = {}) {
       credentials: 'include',
       headers: { ...(!isFormData ? { 'Content-Type': 'application/json' } : {}), ...(csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-CSRFToken': decodeURIComponent(csrf) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options?.headers },
     });
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     throw new Error('Could not reach the ERP server. Check that the API is running, then refresh the page and retry.');
   }
 
   const body = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw new Error(formatApiError(body, response.status));
+  if (!response.ok) throw new Error(formatApiError(body, response.status, response.headers.get('Retry-After')));
   return body;
 }

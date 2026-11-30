@@ -51,8 +51,7 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - SQLite was used temporarily during the initial startup, then removed. The project is now configured and migrated for MySQL; no SQLite database should be used for the running app.
 - One web server should be live on port 5174. Port 5175 was stopped as a duplicate. Django API runs on port 8000.
 - The local web admin account was set to username `admin`, email `datascience.milestone@gmail.com`, and password `admin` at the user's request. This is for local development only. Recreate/reset it if using a different database.
-- The configured MySQL database was cleared at the user's request; only the active `admin` superuser remains. ERP records, other user accounts, groups, admin logs, and sessions were removed. Schema, migration history, Django content types, and permissions remain intact.
-- Recreate departments, courses, modules, packages, faculty, and students before enrolling students.
+- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0011` applied. At the user's request, non-admin records were cleared (preserving the active `admin` superuser) and replaced with fresh synthetic dummy data across departments, courses, modules, packages, faculty, students (8 active + 1 archived), enrollments, batches, sessions, attendance, fees, and payments.
 
 ## Recent changes
 
@@ -78,8 +77,13 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - OTP ownership verification for email/mobile is pending provider selection. No SMTP or SMS delivery settings exist in `.env.example`; never expose provider secrets in the UI or source control. The profile phone-format helper hint was removed; invalid values show an error only on submit.
 - The login page uses a separate square MIT mark on mobile and the wide wordmark on desktop to avoid browser-dependent logo cropping.
 - `backend/config/settings.py` and root `.env`: trusted local web origins for browser login.
+- **API Rate Limiting (DRF Throttling)**: `backend/config/settings.py`, `backend/core/views.py`, and `backend/config/urls.py` configure `AnonRateThrottle` (`60/minute`), `UserRateThrottle` (`300/minute`), and `ScopedRateThrottle` (`auth_login: 10/minute` on `SessionLoginView`, `ThrottledTokenObtainPairView`, `ThrottledTokenRefreshView`; `auth_credentials: 10/minute` on `MyCredentialsView` and student/faculty credential reset actions; `report: 30/minute` on `AttendanceViewSet.report`). `backend/core/tests.py` adds `ThrottleTests` (`7/7` tests passing).
+- **Frontend Debouncing & Throttling**: `web/src/timing.js` (`useDebouncedValue`, `useDebouncedCallback`, `useRafThrottle`), `web/src/api.js` (HTTP `429` `Retry-After` error formatting + `AbortError` passthrough), and `web/src/App.jsx` add debounced search (`220ms`), debounced + `AbortController`-guarded section loading, `requestAnimationFrame`-throttled sidebar resizing and crop panning, debounced keyboard sidebar persistence, and `runLockedAction` single-flight submission/mutation locking.
+- **Merged `Batches & Sessions` Workspace**: `backend/core/serializers.py` and `backend/core/views.py` expose `department_name` and `course_name` on `BatchSerializer` and `ClassSessionSerializer` (with `select_related("batch__course__department")` / `select_related("course__department")`). `web/src/App.jsx` merges `Batches` and `Sessions` into a single `Batches & Sessions` sidebar section with `By batch` (department-wise batch cards, inline expandable batch sessions via `/sessions/?batch=<id>`, `+ Session` quick action, status tabs `All | Active | Planned | Completed`, and `Filter & sort batches` popover) and `All sessions` (department-wise → batch-wise → year → month → week view with `Ongoing | Completed` tabs and Department/Batch/Faculty/Date-order filters).
+- **Session Form Batch Details**: Selecting a batch in the Add/Edit Session modal fetches `/batches/<id>/` to display module, status, assigned faculty, student count and names, and schedule/date range while auto-filling `Starts` and `Ends` times.
+- **UI/UX Animations**: `web/src/App.jsx` and `web/src/style.css` add a reusable `AnimatedTabs` component with a sliding `.ses-tab-indicator` pill, `.ses-tab-panel` and `.page-stage` transitions, `.ui-reveal-down` accordion/inline reveals, modal/backdrop entrance animations, and tactile micro-interactions honoring `prefers-reduced-motion: reduce`.
 
-The last implementation pass completed `npm run build`, `python manage.py check`, and the MySQL migration successfully. No test suite was run.
+The last implementation pass completed `manage.py test core --verbosity 2` (7/7 tests passing), `npm run build`, and live browser verification cleanly.
 
 ## Run locally
 
@@ -108,6 +112,8 @@ On a new device, install Python, Node.js, and MySQL, install backend requirement
 The user asked for a project review, to run the project, to use MySQL instead of SQLite, to set the local admin account, and to fix login. Login initially displayed `null` because the actual browser origin was not trusted by Django; adding ports 5174/5175 fixed the browser-style login request. The user also requested Departments above Faculty in the sidebar.
 
 The user then asked how to model students who have a home department while choosing courses/modules in other departments. The agreed approach is to keep home department independent from each course enrollment and permit cross-department course selection, with custom modules constrained to one selected course.
+
+In the latest pass, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, and animate status tab selections and page/panel transitions.
 
 ## Known follow-up considerations
 
