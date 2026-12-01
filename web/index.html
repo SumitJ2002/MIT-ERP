@@ -1,2 +1,189 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#292a2c"/><link rel="icon" type="image/svg+xml" href="/mit-favicon.svg"/><link rel="alternate icon" type="image/webp" href="/mit-mark-logo.webp"/><link rel="apple-touch-icon" href="/mit-mark-logo.webp"/><title>MIT Student ERP</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#292a2c" />
+    <meta name="description" content="Milestone Institute of Technology — Student, Faculty, Batch & Attendance Management Portal" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="MIT ERP" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" href="/mit-favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png" />
+    <title>MIT Student ERP</title>
+    <style>
+      html, body {
+        margin: 0;
+        background: #f6f5f2;
+      }
+      #app-launch-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: none;
+        place-items: center;
+        padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+        background:
+          radial-gradient(circle at 50% 42%, rgba(239, 135, 34, 0.14), transparent 54%),
+          linear-gradient(180deg, #faf8f5 0%, #f6f5f2 100%);
+        color: #25282b;
+        font-family: 'Manrope', 'DM Sans', 'Segoe UI', sans-serif;
+        transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s;
+      }
+      @media (display-mode: standalone) {
+        #app-launch-splash {
+          display: grid;
+        }
+      }
+      html.is-pwa-standalone #app-launch-splash {
+        display: grid;
+      }
+      #app-launch-splash.is-leaving {
+        opacity: 0;
+        transform: scale(1.03);
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .splash-inner {
+        display: grid;
+        justify-items: center;
+        text-align: center;
+        gap: 14px;
+        animation: splash-card-in 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+      }
+      .splash-emblem {
+        position: relative;
+        width: 96px;
+        height: 96px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 18px 42px rgba(37, 40, 43, 0.1), 0 0 0 8px rgba(239, 135, 34, 0.08);
+      }
+      .splash-emblem::before {
+        content: '';
+        position: absolute;
+        inset: -8px;
+        border-radius: 50%;
+        border: 1.5px dashed rgba(239, 135, 34, 0.32);
+        animation: splash-halo 6s linear infinite;
+      }
+      .splash-svg {
+        width: 82px;
+        height: 82px;
+        display: block;
+      }
+      .splash-ring {
+        transform-origin: 32px 32px;
+        animation: splash-spin 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+      }
+      .splash-letters {
+        transform-origin: 32px 32px;
+        animation: splash-pop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .splash-eyebrow {
+        margin: 4px 0 0;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+        color: #ef8722;
+      }
+      .splash-title {
+        margin: -6px 0 0;
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #292a2c;
+      }
+      .splash-bar {
+        width: 124px;
+        height: 3px;
+        border-radius: 999px;
+        background: #e7e5e1;
+        overflow: hidden;
+        margin-top: 4px;
+      }
+      .splash-bar > span {
+        display: block;
+        width: 46%;
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #ef8722, #f5a65b);
+        animation: splash-progress 1.15s ease-in-out infinite;
+      }
+      @keyframes splash-card-in {
+        from { opacity: 0; transform: translateY(10px) scale(0.95); }
+        to { opacity: 1; transform: none; }
+      }
+      @keyframes splash-pop {
+        from { opacity: 0; transform: scale(0.84); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      @keyframes splash-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes splash-halo {
+        from { transform: rotate(360deg); }
+        to { transform: rotate(0deg); }
+      }
+      @keyframes splash-progress {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(250%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-inner, .splash-emblem::before, .splash-ring, .splash-letters, .splash-bar > span {
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app-launch-splash" role="status" aria-label="Loading MIT Student ERP">
+      <div class="splash-inner">
+        <div class="splash-emblem" aria-hidden="true">
+          <svg class="splash-svg" viewBox="0 0 64 64">
+            <g class="splash-ring" fill="none" stroke-width="4.2" stroke-linecap="round">
+              <path d="M 6 32 A 26 26 0 0 1 58 32" stroke="#ef8722" />
+              <path d="M 58 32 A 26 26 0 0 1 6 32" stroke="#414244" />
+            </g>
+            <g class="splash-letters">
+              <path d="M 12.5 41 V 23.5 H 16.5 L 21.5 34.2 L 26.5 23.5 H 30.5 V 41 H 26.8 V 30.2 L 22.8 39 H 20.2 L 16.2 30.2 V 41 Z" fill="#ef8722" />
+              <rect x="32.6" y="21.5" width="4.6" height="20.5" rx="0.8" fill="#414244" />
+              <path d="M 39.2 23.5 H 51.5 V 27.1 H 47.2 V 41 H 43.3 V 27.1 H 39.2 Z" fill="#ef8722" />
+            </g>
+          </svg>
+        </div>
+        <p class="splash-eyebrow">MILESTONE INSTITUTE OF TECHNOLOGY</p>
+        <h2 class="splash-title">Student ERP</h2>
+        <div class="splash-bar" aria-hidden="true"><span></span></div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var isPwa =
+          (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+          window.navigator.standalone === true;
+        var el = document.getElementById('app-launch-splash');
+        if (!isPwa) {
+          if (el) el.remove();
+          return;
+        }
+        document.documentElement.classList.add('is-pwa-standalone');
+        window.__mitSplashStartedAt = Date.now();
+        window.__mitSplashSafetyTimer = setTimeout(function () {
+          var splash = document.getElementById('app-launch-splash');
+          if (splash) {
+            splash.classList.add('is-leaving');
+            setTimeout(function () { splash.remove(); }, 380);
+          }
+        }, 3000);
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

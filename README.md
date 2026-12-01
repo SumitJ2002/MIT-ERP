@@ -1,6 +1,6 @@
 # MIT Student ERP
 
-Shared student and training management system. The React website and future Expo client use the same Django REST API and database.
+Shared student and training management system. The responsive React/Vite Progressive Web App (PWA) and Django REST API share one backend and database across desktop and mobile devices.
 
 ## Phase 1 foundation
 
@@ -44,19 +44,11 @@ npm run dev
 
 The website uses `VITE_API_URL` to reach the API. Current screens include login, role-aware workspace shell, navigation, and paginated list views for core resources.
 
-## Attendance, fees, and mobile
+## Attendance, fees, and PWA mobile access
 
 The API exposes course-level enrollments, fixed module packages, module-specific batches, sessions, attendance, and course-level fee records. Students choose a course and either a fixed module package or custom modules. Admins then assign each selected module enrollment to a teaching batch. Faculty mark attendance for assigned batch sessions; each roster starts Present, and faculty save only the Absent, Late, or Leave exceptions. Admins have every faculty capability without faculty assignment limits.
 
-The Expo client is in `mobile/`. Copy `mobile/.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_URL` to the API URL reachable from the device. For a physical Android phone, use the development computer's LAN IP address and run Django bound to all interfaces:
-
-```powershell
-cd mobile
-npm install
-npm start
-```
-
-For example, set the API URL to `http://192.168.1.10:8000/api/v1` and run the backend with `manage.py runserver 0.0.0.0:8000`. Use HTTPS and an appropriate production host configuration outside local development.
+The frontend in `web/` is an installable Progressive Web App (`vite-plugin-pwa`) with PNG app icons, home-screen shortcuts, offline shell support, update notifications, and `Install app` support on desktop and mobile browsers (over `localhost` or HTTPS). Use HTTPS and an appropriate production host configuration outside local development.
 
 ## Data rules
 

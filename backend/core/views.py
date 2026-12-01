@@ -21,8 +21,9 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
+from .batch_sync import ensure_session_attendance_defaults, student_edit_window_state, sync_due_batches
 from .permissions import AdminOrReadOnly
-from .serializers import AttendanceSerializer, BatchSerializer, ClassSessionSerializer, CourseModulePackageSerializer, CourseModuleSerializer, CourseSerializer, DepartmentSerializer, EnrollmentSerializer, FacultySerializer, FeeRecordSerializer, PaymentSerializer, StudentSerializer
+from .serializers import AttendanceSerializer, BatchSerializer, ClassSessionSerializer, CourseModulePackageSerializer, CourseModuleSerializer, CourseSerializer, DepartmentSerializer, EnrollmentSerializer, FacultySerializer, FeeRecordSerializer, PaymentSerializer, StudentSerializer, sync_fee_record_status
 
 User = get_user_model()
 
@@ -345,11 +346,43 @@ class AssignedTeachingPermission(permissions.BasePermission):
         batch = getattr(obj, "batch", None) or getattr(getattr(obj, "session", None), "batch", None)
         return bool(batch and batch.faculty.filter(user=request.user).exists())
 
+class AttendancePermission(permissions.BasePermission):
+    def has_permission(self, request, view):
+        if not request.user.is_authenticated:
+            return False
+        if request.method in permissions.SAFE_METHODS or request.user.role in ("ADMIN", "FACULTY"):
+            return True
+        if request.user.role == "STUDENT" and view.action in ("update", "partial_update"):
+            return True
+        return False
+
+    def has_object_permission(self, request, view, obj):
+        if request.user.role == "ADMIN":
+            return True
+        batch = getattr(obj, "batch", None) or getattr(getattr(obj, "session", None), "batch", None)
+        if request.user.role == "FACULTY":
+            return bool(batch and batch.faculty.filter(user=request.user).exists())
+        if request.user.role == "STUDENT":
+            own_user_id = None
+            if obj.enrollment_module_id and obj.enrollment_module.enrollment_id and obj.enrollment_module.enrollment.student_id:
+                own_user_id = obj.enrollment_module.enrollment.student.user_id
+            elif obj.enrollment_id and obj.enrollment.student_id:
+                own_user_id = obj.enrollment.student.user_id
+            if request.method in permissions.SAFE_METHODS:
+                if own_user_id == request.user.id:
+                    return True
+                return bool(batch and batch.module_enrollments.filter(enrollment__student__user=request.user).exists())
+            if request.method in ("PUT", "PATCH"):
+                return own_user_id == request.user.id
+        return False
+
 class ClassSessionViewSet(viewsets.ModelViewSet):
     serializer_class=ClassSessionSerializer
     permission_classes=[AssignedTeachingPermission]
     filterset_fields=["batch","date"]
     def get_queryset(self):
+        if getattr(self, "action", None) in ("list", "retrieve"):
+            sync_due_batches(actor=self.request.user)
         qs=ClassSession.objects.select_related("batch","batch__course","batch__course__department","batch__module").prefetch_related("batch__faculty")
         if self.request.user.role=="STUDENT": return qs.filter(batch__module_enrollments__enrollment__student__user=self.request.user).distinct()
         if self.request.user.role=="FACULTY": return qs.filter(batch__faculty__user=self.request.user).distinct()
@@ -357,26 +390,37 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         batch=serializer.validated_data["batch"]
         if self.request.user.role == "FACULTY" and not batch.faculty.filter(user=self.request.user).exists(): raise PermissionDenied("You can only add sessions to your assigned batches.")
-        serializer.save(created_by=self.request.user)
+        session=serializer.save(created_by=self.request.user)
+        ensure_session_attendance_defaults(session, self.request.user)
+        bump_cache("attendance")
     def perform_update(self, serializer):
         batch=serializer.validated_data.get("batch", serializer.instance.batch)
         if self.request.user.role == "FACULTY" and not batch.faculty.filter(user=self.request.user).exists(): raise PermissionDenied("You can only update sessions for your assigned batches.")
-        serializer.save()
+        session=serializer.save()
+        ensure_session_attendance_defaults(session, self.request.user)
+        bump_cache("attendance")
 
 class AttendanceViewSet(viewsets.ModelViewSet):
     serializer_class=AttendanceSerializer
-    permission_classes=[AssignedTeachingPermission]
+    permission_classes=[AttendancePermission]
     filterset_fields=["session","enrollment_module","status"]
     def get_queryset(self):
+        if getattr(self, "action", None) in ("list", "retrieve", "report"):
+            sync_due_batches(actor=self.request.user)
         qs=Attendance.objects.select_related(
             "session__batch__module",
             "session__batch__course__department",
-            "enrollment_module__enrollment__student",
+            "enrollment_module__enrollment__student__user",
             "enrollment_module__module",
             "enrollment_module__batch",
-            "enrollment__student",
-        ).order_by("-session__date","-id")
-        if self.request.user.role=="STUDENT": return qs.filter(enrollment_module__enrollment__student__user=self.request.user)
+            "enrollment__student__user",
+        ).prefetch_related("session__batch__faculty").order_by("-session__date","-id")
+        if self.request.user.role=="STUDENT":
+            return qs.filter(
+                Q(session__batch__module_enrollments__enrollment__student__user=self.request.user)
+                | Q(enrollment_module__enrollment__student__user=self.request.user)
+                | Q(enrollment__student__user=self.request.user)
+            ).distinct()
         if self.request.user.role=="FACULTY": return qs.filter(session__batch__faculty__user=self.request.user).distinct()
         return qs
     def perform_create(self, serializer):
@@ -387,20 +431,24 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         serializer.save(marked_by=self.request.user)
         bump_cache("attendance")
     def perform_update(self, serializer):
-        super().perform_update(serializer)
+        serializer.save(marked_by=self.request.user)
         bump_cache("attendance")
     def perform_destroy(self, instance):
         super().perform_destroy(instance)
         bump_cache("attendance")
     @action(detail=False, methods=["post"], url_path="mark-session")
     def mark_session(self, request):
+        if request.user.role not in ("ADMIN", "FACULTY"):
+            raise PermissionDenied("Only faculty or admins can mark attendance for an entire session.")
         session_id=request.data.get("session")
         try: session=ClassSession.objects.select_related("batch","batch__module").get(pk=session_id)
         except (ClassSession.DoesNotExist,TypeError,ValueError): return Response({"session":"Choose a valid class session."},status=status.HTTP_400_BAD_REQUEST)
         if request.user.role=="FACULTY" and not session.batch.faculty.filter(user=request.user).exists(): raise PermissionDenied("You can only mark attendance for your assigned batches.")
+        if student_edit_window_state(session) == "UPCOMING":
+            raise PermissionDenied("Attendance cannot be marked for a future planned session before it starts.")
         roster=list(EnrollmentModule.objects.filter(batch=session.batch,enrollment__status="ACTIVE").select_related("enrollment__student"))
         exceptions={}
-        for key, state in (("absent","ABSENT"),("late","LATE"),("leave","LEAVE")):
+        for key, state in (("present","PRESENT"),("late","LATE"),("leave","LEAVE"),("absent","ABSENT")):
             raw_ids=request.data.get(key,[])
             if not isinstance(raw_ids,list): return Response({key:"Provide a list of module enrollment IDs."},status=status.HTTP_400_BAD_REQUEST)
             for membership_id in raw_ids:
@@ -413,10 +461,10 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         records=[]
         with transaction.atomic():
             for membership in roster:
-                record,_=Attendance.objects.update_or_create(session=session,enrollment_module=membership,defaults={"status":exceptions.get(membership.id,"PRESENT"),"marked_by":request.user})
+                record,_=Attendance.objects.update_or_create(session=session,enrollment_module=membership,defaults={"status":exceptions.get(membership.id,Attendance.Status.ABSENT),"marked_by":request.user})
                 records.append(record)
         bump_cache("attendance")
-        return Response(AttendanceSerializer(records,many=True).data,status=status.HTTP_200_OK)
+        return Response(AttendanceSerializer(records,many=True,context={"request":request}).data,status=status.HTTP_200_OK)
     @property
     def throttle_scope(self):
         return "report" if self.action == "report" else None
@@ -433,7 +481,10 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         if cached is not None:
             return Response(cached)
         grouped={}
-        for record in self.get_queryset().select_related("enrollment_module__enrollment__student","enrollment_module__module","session__batch"):
+        records_qs = self.get_queryset().select_related("enrollment_module__enrollment__student","enrollment_module__module","session__batch")
+        if request.user.role == "STUDENT":
+            records_qs = records_qs.filter(Q(enrollment_module__enrollment__student__user=request.user) | Q(enrollment__student__user=request.user))
+        for record in records_qs:
             membership=record.enrollment_module
             if not membership: continue
             row=grouped.setdefault(membership.id, {"module_enrollment":membership.id,"student":membership.enrollment.student.name,"module":membership.module.name,"batch":membership.batch.name if membership.batch else record.session.batch.name,"records":[]})
@@ -452,7 +503,7 @@ class FeeRecordViewSet(viewsets.ModelViewSet):
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     filterset_fields=["status","enrollment"]
     def get_queryset(self):
-        qs=FeeRecord.objects.select_related("enrollment","enrollment__student","enrollment__course").order_by("-id")
+        qs=FeeRecord.objects.select_related("enrollment","enrollment__student","enrollment__student__department","enrollment__course","enrollment__course__department").prefetch_related("payments").order_by("-id")
         if self.request.user.role=="STUDENT": return qs.filter(enrollment__student__user=self.request.user)
         if self.request.user.role=="FACULTY": return qs.filter(enrollment__selected_modules__batch__faculty__user=self.request.user).distinct()
         return qs
@@ -462,11 +513,15 @@ class PaymentViewSet(viewsets.ModelViewSet):
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     filterset_fields=["fee_record","method"]
     def get_queryset(self):
-        qs=Payment.objects.select_related("fee_record","fee_record__enrollment","fee_record__enrollment__student").order_by("-paid_at","-id")
+        qs=Payment.objects.select_related("fee_record","fee_record__enrollment","fee_record__enrollment__student","fee_record__enrollment__course").order_by("-paid_at","-id")
         if self.request.user.role=="STUDENT": return qs.filter(fee_record__enrollment__student__user=self.request.user)
         if self.request.user.role=="FACULTY": return qs.filter(fee_record__enrollment__selected_modules__batch__faculty__user=self.request.user).distinct()
         return qs
     def perform_create(self, serializer): serializer.save(recorded_by=self.request.user)
+    def perform_destroy(self, instance):
+        fee = instance.fee_record
+        super().perform_destroy(instance)
+        sync_fee_record_status(fee)
 
 class CourseViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     cache_namespace="courses"
@@ -480,7 +535,7 @@ class CourseViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelV
 class CourseModuleViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     cache_namespace="modules"
     protected_record_label="This module"
-    queryset=CourseModule.objects.select_related("course").all()
+    queryset=CourseModule.objects.select_related("course__department").all()
     serializer_class=CourseModuleSerializer
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     filterset_fields=["course"]
@@ -493,7 +548,7 @@ class CourseModuleViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.
 
 class CourseModulePackageViewSet(CachedCatalogMixin, viewsets.ModelViewSet):
     cache_namespace="module_packages"
-    queryset=CourseModulePackage.objects.prefetch_related("modules").select_related("course").all().order_by("course_id","name","id")
+    queryset=CourseModulePackage.objects.prefetch_related("modules","courses").select_related("course").all().order_by("course_id","name","id")
     serializer_class=CourseModulePackageSerializer
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     filterset_fields=["course","is_default"]
@@ -514,6 +569,8 @@ class BatchViewSet(SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     search_fields=["name","course__name"]
     filterset_fields=["course","module","status"]
     def get_queryset(self):
+        if getattr(self, "action", None) in ("list", "retrieve"):
+            sync_due_batches(actor=self.request.user)
         qs=Batch.objects.select_related("course","course__department","module").prefetch_related("faculty","module_enrollments__enrollment__student").order_by("-start_date","name","id")
         if self.request.user.role=="FACULTY": return qs.filter(faculty__user=self.request.user).distinct()
         if self.request.user.role=="STUDENT": return qs.filter(module_enrollments__enrollment__student__user=self.request.user).distinct()
@@ -523,16 +580,18 @@ class BatchViewSet(SafeAcademicDeleteMixin, viewsets.ModelViewSet):
         if self.request.user.role == "FACULTY":
             fac=Faculty.objects.filter(user=self.request.user).first()
             if fac: batch.faculty.add(fac)
+        sync_due_batches(actor=self.request.user, batch_id=batch.id, force=True)
     def perform_update(self, serializer):
         batch=serializer.save()
         if self.request.user.role == "FACULTY":
             fac=Faculty.objects.filter(user=self.request.user).first()
             if fac and not batch.faculty.filter(pk=fac.pk).exists(): batch.faculty.add(fac)
+        sync_due_batches(actor=self.request.user, batch_id=batch.id, force=True)
 
 class EnrollmentViewSet(viewsets.ModelViewSet):
     serializer_class=EnrollmentSerializer
     permission_classes=[permissions.IsAuthenticated]
-    filterset_fields=["course","status"]
+    filterset_fields=["student","course","status"]
     search_fields=["student__name","student__admission_number"]
     def get_queryset(self):
         qs=Enrollment.objects.select_related("student","course","course__department","package","fee_record").prefetch_related("selected_modules__module","selected_modules__batch","fee_record__payments").order_by("-enrolled_on","-id")
@@ -541,19 +600,14 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
         return qs
     def check_permissions(self, request):
         super().check_permissions(request)
-        if request.method not in permissions.SAFE_METHODS and (request.user.role!="ADMIN" and not (request.user.role=="STUDENT" and request.method=="POST")):
-            raise PermissionDenied("Only admins and students can enroll in a course.")
+        if request.method not in permissions.SAFE_METHODS and request.user.role!="ADMIN":
+            raise PermissionDenied("Only admins can create or manage course enrollments. Please inform your admin to enroll in a course.")
     def check_object_permissions(self, request, obj):
         super().check_object_permissions(request,obj)
         if request.user.role=="STUDENT":
             if request.method not in permissions.SAFE_METHODS:
-                raise PermissionDenied("Students can create enrollments; admins manage existing enrollments.")
+                raise PermissionDenied("Students cannot modify enrollments. Please inform your admin.")
             if obj.student.user_id!=request.user.id:
                 raise PermissionDenied("You can only access your own course enrollments.")
     def perform_create(self, serializer):
-        if self.request.user.role=="STUDENT":
-            student=Student.objects.filter(user=self.request.user).first()
-            if not student: raise PermissionDenied("Your account is not linked to a student profile.")
-            serializer.save(student=student,agreed_fee=serializer.validated_data["course"].standard_fee,status=Enrollment.Status.ACTIVE)
-        else:
-            serializer.save()
+        serializer.save()

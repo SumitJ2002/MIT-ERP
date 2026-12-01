@@ -8,7 +8,6 @@ staticfiles/
 media/
 node_modules/
 dist/
-.expo/
 .pytest_cache/
 coverage/
 .vscode/

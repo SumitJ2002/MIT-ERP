@@ -7,11 +7,10 @@ This file captures the project and conversation context needed to continue work 
 MIT Student ERP is a student and training management system with:
 
 - Django and Django REST Framework API in `backend/`
-- React/Vite web app in `web/`
-- Expo mobile client in `mobile/`
+- React/Vite Progressive Web App (PWA) in `web/`
 - MySQL as the configured database
 
-The web and mobile clients use the same API. Roles are Admin, Faculty, and Student.
+The desktop browser view and installed mobile PWA use the same API. Roles are Admin, Faculty, and Student.
 
 ## Agreed academic model
 
@@ -51,7 +50,7 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - SQLite was used temporarily during the initial startup, then removed. The project is now configured and migrated for MySQL; no SQLite database should be used for the running app.
 - One web server should be live on port 5174. Port 5175 was stopped as a duplicate. Django API runs on port 8000.
 - The local web admin account was set to username `admin`, email `datascience.milestone@gmail.com`, and password `admin` at the user's request. This is for local development only. Recreate/reset it if using a different database.
-- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0011` applied. At the user's request, non-admin records were cleared (preserving the active `admin` superuser) and replaced with fresh synthetic dummy data across departments, courses, modules, packages, faculty, students (8 active + 1 archived), enrollments, batches, sessions, attendance, fees, and payments.
+- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0019` applied. `backend/core/management/commands/seed_demo_data.py` wipes non-admin records (preserving the active `admin` superuser) and seeds realistic synthetic demo data (departments, faculty, courses, modules, packages, batches, students, enrollments, fees, payments, sessions, and attendance).
 
 ## Recent changes
 
@@ -88,7 +87,17 @@ The existing enrollment model supports one course per enrollment. Selecting modu
   - `AttendanceCalendar` adds a Batch filter, two-line batch summary chips directly on calendar day tiles, and collapsible batch cards inside the selected date details panel showing each batch's students and attendance status badges.
   - `AttendanceTableView` groups attendance **Department → Batch** with search, animated status filter tabs (`All | Present | Absent | Late | Leave`), a `Filter & sort attendance` popover (cascading Department → Batch filters and session column date sort order), and an expandable **student × session attendance register table** inside each batch.
 
-The last implementation pass completed `manage.py test core --verbosity 2` (`8/8` tests passing), `npm --prefix web run build`, and live browser verification cleanly (all 3 departments, 6 batches, and 31 attendance records verified with 0 console/network errors).
+- **Installable PWA & Mobile Consolidation**: Removed the unused Expo scaffold in `mobile/` and upgraded `web/` into a full Vite PWA (`vite-plugin-pwa`, `web/vite.config.js`, `web/src/pwa.js`, icons in `web/public/`) with prompt-based SW updates (`"App update ready"` banner), offline detection, home-screen shortcuts, and install banners across desktop and mobile.
+- **Automated Session Sync & Attendance Windows**: Added `backend/core/batch_sync.py` (`sync_due_batches`, `session_window_bounds`, `student_edit_window_state`, `ensure_session_attendance_defaults`) and `manage.py sync_sessions`, plus migrations `0012`–`0014` (`Attendance.status`, `Batch.status`, `ClassSession.remarks`) so due batch sessions auto-generate, default attendance initializes cleanly, and students can update their own attendance only within the active session edit window.
+- **Course Packages, Discounts & Fees UI**: Migrations `0015`–`0017` move pricing to course/module packages (`CourseModulePackage.courses`, fees, and occasion discounts); `backend/core/serializers.py` and `backend/core/tests.py` cover multi-course packages, deferred student enrollments, and course-level payment status updates.
+- **Database & Query Optimization**: Migrations `0018_optimize_model_indexes_and_ordering` and `0019_optimize_ordering_indexes_and_constraints` add model indexes, constraints, and ordering optimizations alongside query preloading in `backend/core/views.py`.
+- **Attendance Report Dashboard**: Added `AttendanceReportView` (`web/src/App.jsx`) with KPI cards, SVG charts/progress rings, period tabs, department/batch filters, and drilldown rows.
+- **Mobile App-Style Responsive UI (`web/src/App.jsx`, `web/src/style.css`, `web/src/modal.css`, `web/src/theme.css`)**:
+  - Viewport-scaled typography and SVG `iconPaths` (`--ui-icon-scale`) with icons across stats, cards, filters, forms, and actions.
+  - Frosted single-row mobile topbar (`<= 768px`) with working `.workspace-dropdown` switcher next to the menu button and a fixed 5-tab `.mobile-bottom-nav`.
+  - Swipe-down-to-close mobile modal sheets (`SwipeModalBackdrop`) covering `.topbar` down to `.mobile-bottom-nav`, overflow-safe Calendar/Table/Report/Badges grids, rim-locked `60x60px` profile avatar + badge, and unified `100dvh` / dark-canvas `.login-screen` rules eliminating any bottom white strip on narrow mobile screens.
+
+Verified `.\.venv\Scripts\python.exe backend\manage.py test core --verbosity 2` (`19/19` tests passing) and `npm --prefix web run build`.
 
 ## Run locally
 
@@ -118,9 +127,9 @@ The user asked for a project review, to run the project, to use MySQL instead of
 
 The user then asked how to model students who have a home department while choosing courses/modules in other departments. The agreed approach is to keep home department independent from each course enrollment and permit cross-department course selection, with custom modules constrained to one selected course.
 
-In earlier passes, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, and animate status tab selections and page/panel transitions.
+In earlier passes, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, animate status tab selections and page/panel transitions, and update **Attendance** so both **Calendar** and **Table** views display **batches** and batch student registers.
 
-In the latest pass, the user asked to run the project locally and update **Attendance** so both **Calendar** and **Table** views display **batches** and show each **batch's students' attendance** inside them.
+In the latest passes, the project consolidated mobile support into the installable `web/` PWA (removing `mobile/`), added `batch_sync` session automation, multi-course packages/discounts and optimized DB indexes (`0012`–`0019`), added an Attendance Report dashboard and `seed_demo_data` management command, and overhauled the mobile responsive UI (adaptive icon/font scaling, frosted topbar + workspace dropdown, 5-tab bottom bar, swipe-down full-top modal sheets, overflow-free Calendar/Table/Report/Badges/Profile views, and full-height `100dvh` login framing).
 
 ## Known follow-up considerations
 

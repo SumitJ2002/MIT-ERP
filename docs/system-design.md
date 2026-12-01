@@ -30,7 +30,7 @@ Student ── Course enrollment ── Selected modules ── Module batches �
 | FeeAccount | Course-level fees for a CourseEnrollment. |
 | PaymentTransaction | An immutable payment or reversal linked to a FeeAccount. The balance is derived from active transactions. |
 
-Course, module, batch, and enrollment identifiers remain explicit in API responses so the website and mobile client can share the same records.
+Course, module, batch, and enrollment identifiers remain explicit in API responses so desktop and installed mobile PWA screens share the same records.
 
 ## Enrollment flow
 

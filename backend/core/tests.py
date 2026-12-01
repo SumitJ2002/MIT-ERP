@@ -1,14 +1,16 @@
-from datetime import date, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
-from .models import Attendance, Batch, ClassSession, Course, Department, Enrollment, Faculty, FeeRecord, Payment, Student, User
+from .batch_sync import sync_due_batches
+from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student, User
 from .serializers import AttendanceSerializer
 
 
@@ -97,3 +99,564 @@ class ThrottleTests(TestCase):
                 self.assertEqual(res.status_code, 200)
             throttled = client.get("/api/v1/attendance/report/")
             self.assertEqual(throttled.status_code, 429)
+
+
+class AttendanceWorkflowTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(username="att_admin", email="att_admin@example.test", password="safe-test-password", role=User.Role.ADMIN)
+        self.faculty_user = User.objects.create_user(username="att_faculty", email="att_fac@example.test", password="safe-test-password", role=User.Role.FACULTY)
+        self.student1_user = User.objects.create_user(username="MIT-5001", email="stu1@example.test", password="safe-test-password", role=User.Role.STUDENT)
+        self.student2_user = User.objects.create_user(username="MIT-5002", email="stu2@example.test", password="safe-test-password", role=User.Role.STUDENT)
+        self.outsider_user = User.objects.create_user(username="MIT-5003", email="stu3@example.test", password="safe-test-password", role=User.Role.STUDENT)
+
+        self.dept = Department.objects.create(name="AI & Data")
+        self.course = Course.objects.create(name="Python Bootcamp", department=self.dept, standard_fee=Decimal("1000.00"))
+        self.module = CourseModule.objects.create(course=self.course, name="Python Core")
+        self.other_module = CourseModule.objects.create(course=self.course, name="SQL Core")
+        self.faculty = Faculty.objects.create(user=self.faculty_user, name="Prof. Ada", department="AI & Data")
+
+        self.batch = Batch.objects.create(course=self.course, module=self.module, name="Batch A", start_date=date(2026, 1, 1))
+        self.batch.faculty.add(self.faculty)
+        self.other_batch = Batch.objects.create(course=self.course, module=self.other_module, name="Batch B", start_date=date(2026, 1, 1))
+
+        self.stu1 = Student.objects.create(user=self.student1_user, admission_number="MIT-5001", name="Alice", department=self.dept)
+        self.stu2 = Student.objects.create(user=self.student2_user, admission_number="MIT-5002", name="Bob", department=self.dept)
+        self.stu3 = Student.objects.create(user=self.outsider_user, admission_number="MIT-5003", name="Charlie", department=self.dept)
+
+        enr1 = Enrollment.objects.create(student=self.stu1, course=self.course, agreed_fee=Decimal("1000.00"))
+        enr2 = Enrollment.objects.create(student=self.stu2, course=self.course, agreed_fee=Decimal("1000.00"))
+        enr3 = Enrollment.objects.create(student=self.stu3, course=self.course, agreed_fee=Decimal("1000.00"))
+        self.em1 = EnrollmentModule.objects.create(enrollment=enr1, module=self.module, batch=self.batch)
+        self.em2 = EnrollmentModule.objects.create(enrollment=enr2, module=self.module, batch=self.batch)
+        self.em3 = EnrollmentModule.objects.create(enrollment=enr3, module=self.other_module, batch=self.other_batch)
+
+    def test_session_creation_and_mark_session_default_to_absent(self):
+        client = APIClient()
+        client.force_authenticate(self.faculty_user)
+        res = client.post("/api/v1/sessions/", {"batch": self.batch.id, "date": "2026-06-01", "starts_at": "10:00:00", "ends_at": "11:00:00", "topic": "Intro"}, format="json")
+        self.assertEqual(res.status_code, 201)
+        session_id = res.data["id"]
+
+        rows = Attendance.objects.filter(session_id=session_id).order_by("enrollment_module_id")
+        self.assertEqual(rows.count(), 2)
+        self.assertTrue(all(r.status == Attendance.Status.ABSENT for r in rows))
+
+        mark_res = client.post("/api/v1/attendance/mark-session/", {"session": session_id, "present": [self.em1.id]}, format="json")
+        self.assertEqual(mark_res.status_code, 200)
+        self.assertEqual(Attendance.objects.get(session_id=session_id, enrollment_module=self.em1).status, Attendance.Status.PRESENT)
+        self.assertEqual(Attendance.objects.get(session_id=session_id, enrollment_module=self.em2).status, Attendance.Status.ABSENT)
+
+    def test_student_views_batchmates_and_updates_own_only_during_active_session(self):
+        tz = timezone.get_current_timezone()
+        active_now = timezone.make_aware(datetime(2026, 6, 15, 10, 30), tz)
+        before_start = timezone.make_aware(datetime(2026, 6, 15, 9, 45), tz)
+        after_end = timezone.make_aware(datetime(2026, 6, 15, 11, 15), tz)
+
+        session = ClassSession.objects.create(batch=self.batch, date=date(2026, 6, 15), starts_at=time(10, 0), ends_at=time(11, 0), created_by=self.admin)
+        other_session = ClassSession.objects.create(batch=self.other_batch, date=date(2026, 6, 15), starts_at=time(10, 0), ends_at=time(11, 0), created_by=self.admin)
+        att1 = Attendance.objects.create(session=session, enrollment_module=self.em1, status=Attendance.Status.ABSENT, marked_by=self.admin)
+        att2 = Attendance.objects.create(session=session, enrollment_module=self.em2, status=Attendance.Status.ABSENT, marked_by=self.admin)
+        att3 = Attendance.objects.create(session=other_session, enrollment_module=self.em3, status=Attendance.Status.ABSENT, marked_by=self.admin)
+
+        stu_client = APIClient()
+        stu_client.force_authenticate(self.student1_user)
+
+        with patch("core.batch_sync.timezone.now", return_value=active_now):
+            list_res = stu_client.get("/api/v1/attendance/")
+            self.assertEqual(list_res.status_code, 200)
+            results = list_res.data["results"]
+            self.assertEqual({r["id"] for r in results}, {att1.id, att2.id})
+            self.assertNotIn(att3.id, {r["id"] for r in results})
+            own_row = next(r for r in results if r["id"] == att1.id)
+            peer_row = next(r for r in results if r["id"] == att2.id)
+            self.assertTrue(own_row["is_own"])
+            self.assertTrue(own_row["can_student_edit"])
+            self.assertFalse(peer_row["is_own"])
+            self.assertFalse(peer_row["can_student_edit"])
+
+            # Own update succeeds during active window
+            ok_res = stu_client.patch(f"/api/v1/attendance/{att1.id}/", {"status": "PRESENT"}, format="json")
+            self.assertEqual(ok_res.status_code, 200)
+            self.assertEqual(ok_res.data["status"], "PRESENT")
+
+            # Cannot update classmate attendance
+            peer_res = stu_client.patch(f"/api/v1/attendance/{att2.id}/", {"status": "PRESENT"}, format="json")
+            self.assertEqual(peer_res.status_code, 403)
+
+            # Student cannot set LATE directly
+            late_res = stu_client.patch(f"/api/v1/attendance/{att1.id}/", {"status": "LATE"}, format="json")
+            self.assertEqual(late_res.status_code, 400)
+
+        # Blocked before session starts
+        with patch("core.batch_sync.timezone.now", return_value=before_start):
+            early_res = stu_client.patch(f"/api/v1/attendance/{att1.id}/", {"status": "ABSENT"}, format="json")
+            self.assertEqual(early_res.status_code, 403)
+
+        # Blocked after session ends, while Faculty/Admin can still update
+        with patch("core.batch_sync.timezone.now", return_value=after_end):
+            late_window_res = stu_client.patch(f"/api/v1/attendance/{att1.id}/", {"status": "ABSENT"}, format="json")
+            self.assertEqual(late_window_res.status_code, 403)
+
+            fac_client = APIClient()
+            fac_client.force_authenticate(self.faculty_user)
+            fac_res = fac_client.patch(f"/api/v1/attendance/{att2.id}/", {"status": "LATE"}, format="json")
+            self.assertEqual(fac_res.status_code, 200)
+            self.assertEqual(fac_res.data["status"], "LATE")
+
+
+class BatchAutoSessionAndValidationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(username="sync_admin", email="sync_admin@example.test", password="safe-test-password", role=User.Role.ADMIN)
+        self.faculty_user = User.objects.create_user(username="sync_fac", email="sync_fac@example.test", password="safe-test-password", role=User.Role.FACULTY)
+        self.student_user = User.objects.create_user(username="MIT-6001", email="sync_stu@example.test", password="safe-test-password", role=User.Role.STUDENT)
+
+        self.dept = Department.objects.create(name="Cloud")
+        self.course = Course.objects.create(name="AWS", department=self.dept, standard_fee=Decimal("1500.00"))
+        self.module = CourseModule.objects.create(course=self.course, name="EC2 & IAM")
+        self.faculty = Faculty.objects.create(user=self.faculty_user, name="Prof. Linus", department="Cloud")
+        self.student = Student.objects.create(user=self.student_user, admission_number="MIT-6001", name="Grace", department=self.dept)
+
+        # Mon, Wed, Fri schedule from Mon 2026-12-07 to Fri 2026-12-11
+        self.batch = Batch.objects.create(
+            course=self.course,
+            module=self.module,
+            name="EC2 MWF Morning",
+            start_date=date(2026, 12, 7),
+            end_date=date(2026, 12, 11),
+            schedule=[{"days": ["Mon", "Wed", "Fri"], "starts_at": "10:00", "ends_at": "11:30"}],
+            status=Batch.Status.ACTIVE,
+        )
+        self.batch.faculty.add(self.faculty)
+        enr = Enrollment.objects.create(student=self.student, course=self.course, agreed_fee=Decimal("1500.00"))
+        self.em = EnrollmentModule.objects.create(enrollment=enr, module=self.module, batch=self.batch)
+
+    def test_auto_creates_sessions_at_start_time_without_duplicating_manual_sessions(self):
+        tz = timezone.get_current_timezone()
+        # Admin pre-creates Wednesday session manually with a custom topic
+        ClassSession.objects.create(
+            batch=self.batch,
+            date=date(2026, 12, 9),
+            starts_at=time(10, 0),
+            ends_at=time(11, 30),
+            topic="IAM Deep Dive",
+            created_by=self.faculty_user,
+        )
+
+        # Before Monday's 10:00 start -> nothing auto-created yet
+        before_first = timezone.make_aware(datetime(2026, 12, 7, 9, 55), tz)
+        sync_due_batches(now=before_first, force=True)
+        self.assertEqual(ClassSession.objects.filter(batch=self.batch).count(), 1)
+
+        # At Monday 10:05 -> Monday auto-session ("Session 2 ..." or chronological) created with default ABSENT attendance
+        monday_active = timezone.make_aware(datetime(2026, 12, 7, 10, 5), tz)
+        sync_due_batches(now=monday_active, force=True)
+        mon_session = ClassSession.objects.get(batch=self.batch, date=date(2026, 12, 7))
+        self.assertIn("EC2 MWF Morning", mon_session.topic)
+        self.assertTrue(mon_session.topic.startswith("Session "))
+        self.assertEqual(
+            Attendance.objects.get(session=mon_session, enrollment_module=self.em).status,
+            Attendance.Status.ABSENT,
+        )
+
+        # Wednesday at 10:15 -> manual "IAM Deep Dive" preserved, NOT duplicated
+        wed_active = timezone.make_aware(datetime(2026, 12, 9, 10, 15), tz)
+        sync_due_batches(now=wed_active, force=True)
+        self.assertEqual(ClassSession.objects.filter(batch=self.batch, date=date(2026, 12, 9)).count(), 1)
+        self.assertEqual(ClassSession.objects.get(batch=self.batch, date=date(2026, 12, 9)).topic, "IAM Deep Dive")
+
+    def test_marks_batch_crosses_validation_date_unless_completed_or_cancelled(self):
+        tz = timezone.get_current_timezone()
+        after_end_date = timezone.make_aware(datetime(2026, 12, 12, 9, 0), tz)
+
+        completed_batch = Batch.objects.create(
+            course=self.course,
+            module=self.module,
+            name="Already Completed Batch",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 5),
+            status=Batch.Status.COMPLETED,
+        )
+
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        with patch("core.batch_sync.timezone.now", return_value=after_end_date):
+            res = client.get("/api/v1/batches/")
+            self.assertEqual(res.status_code, 200)
+
+        self.batch.refresh_from_db()
+        completed_batch.refresh_from_db()
+        self.assertEqual(self.batch.status, Batch.Status.CROSSES_VALIDATION)
+        self.assertEqual(completed_batch.status, Batch.Status.COMPLETED)
+        # Fri 2026-12-11 session was also created automatically before stopping at end_date
+        self.assertTrue(ClassSession.objects.filter(batch=self.batch, date=date(2026, 12, 11)).exists())
+
+    def test_admin_and_faculty_can_update_session_with_remarks(self):
+        session = ClassSession.objects.create(
+            batch=self.batch,
+            date=date(2026, 12, 7),
+            starts_at=time(10, 0),
+            ends_at=time(11, 30),
+            topic="Session 1 - EC2 MWF Morning",
+            created_by=self.admin,
+        )
+        stu_client = APIClient()
+        stu_client.force_authenticate(self.student_user)
+        self.assertEqual(
+            stu_client.patch(f"/api/v1/sessions/{session.id}/", {"remarks": "Blocked"}, format="json").status_code,
+            403,
+        )
+
+        fac_client = APIClient()
+        fac_client.force_authenticate(self.faculty_user)
+        fac_res = fac_client.patch(
+            f"/api/v1/sessions/{session.id}/",
+            {"topic": "EC2 Instances Lab", "remarks": "Completed hands-on lab"},
+            format="json",
+        )
+        self.assertEqual(fac_res.status_code, 200)
+        self.assertEqual(fac_res.data["remarks"], "Completed hands-on lab")
+
+        adm_client = APIClient()
+        adm_client.force_authenticate(self.admin)
+        adm_res = adm_client.patch(
+            f"/api/v1/sessions/{session.id}/",
+            {"remarks": "Verified lab notes"},
+            format="json",
+        )
+        self.assertEqual(adm_res.status_code, 200)
+        self.assertEqual(adm_res.data["remarks"], "Verified lab notes")
+
+    def test_future_planned_session_blocks_attendance_for_everyone(self):
+        tz = timezone.get_current_timezone()
+        before_session = timezone.make_aware(datetime(2026, 12, 10, 9, 0), tz)
+        client = APIClient()
+        client.force_authenticate(self.faculty_user)
+
+        with patch("core.batch_sync.timezone.now", return_value=before_session):
+            ses_res = client.post(
+                "/api/v1/sessions/",
+                {"batch": self.batch.id, "date": "2026-12-10", "starts_at": "10:00:00", "ends_at": "11:30:00", "topic": "Future Topic"},
+                format="json",
+            )
+            self.assertEqual(ses_res.status_code, 201)
+            self.assertEqual(ses_res.data["session_status"], "PLANNED")
+            future_session_id = ses_res.data["id"]
+
+            # No default attendance rows created for future planned session
+            self.assertEqual(Attendance.objects.filter(session_id=future_session_id).count(), 0)
+
+            # Admin and Faculty cannot mark attendance on future planned session
+            mark_res = client.post(
+                "/api/v1/attendance/mark-session/",
+                {"session": future_session_id, "present": [self.em.id]},
+                format="json",
+            )
+            self.assertEqual(mark_res.status_code, 403)
+
+            client.force_authenticate(self.admin)
+            create_res = client.post(
+                "/api/v1/attendance/",
+                {"session": future_session_id, "enrollment_module": self.em.id, "status": "PRESENT"},
+                format="json",
+            )
+            self.assertEqual(create_res.status_code, 403)
+
+
+class CoursePricingAndDiscountTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(username="fee_admin", email="fee_admin@example.test", password="safe-test-password", role=User.Role.ADMIN)
+        self.student_user = User.objects.create_user(username="MIT-7001", email="fee_stu@example.test", password="safe-test-password", role=User.Role.STUDENT)
+        self.dept = Department.objects.create(name="Engineering")
+        self.course = Course.objects.create(name="Full Stack Dev", department=self.dept, standard_fee=Decimal("24000.00"))
+        self.m1 = CourseModule.objects.create(course=self.course, name="Frontend")
+        self.m2 = CourseModule.objects.create(course=self.course, name="Backend")
+        self.m3 = CourseModule.objects.create(course=self.course, name="DevOps")
+        self.default_pkg = CourseModulePackage.objects.create(course=self.course, name="Full Program", fee=Decimal("24000.00"), is_default=True)
+        self.default_pkg.modules.set([self.m1, self.m2, self.m3])
+        self.custom_pkg = CourseModulePackage.objects.create(course=self.course, name="Core Web Bundle", fee=Decimal("16000.00"), is_default=False)
+        self.custom_pkg.modules.set([self.m1, self.m2])
+        self.student = Student.objects.create(user=self.student_user, admission_number="MIT-7001", name="Priya", department=self.dept)
+
+    def test_default_and_custom_package_pricing_and_occasion_discount(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        # Creating a default package via API takes course.standard_fee automatically
+        pkg_res = adm.post(
+            "/api/v1/module-packages/",
+            {
+                "course": self.course.id,
+                "name": "Standard Track",
+                "modules": [self.m1.id, self.m2.id, self.m3.id],
+                "is_default": True,
+            },
+            format="json",
+        )
+        self.assertEqual(pkg_res.status_code, 201)
+        self.assertEqual(Decimal(pkg_res.data["effective_fee"]), Decimal("24000.00"))
+
+        # Customized package requires fee input
+        missing_fee_pkg = adm.post(
+            "/api/v1/module-packages/",
+            {
+                "course": self.course.id,
+                "name": "Weekend Custom Track",
+                "modules": [self.m1.id, self.m3.id],
+                "is_default": False,
+            },
+            format="json",
+        )
+        self.assertEqual(missing_fee_pkg.status_code, 400)
+
+        # Student admission with default package + occasion discount uses course standard_fee minus discount
+        stu_res = adm.post(
+            "/api/v1/students/",
+            {
+                "admission_number": "MIT-7002",
+                "name": "Rohan",
+                "department": self.dept.id,
+                "account_username": "MIT-7002",
+                "account_password": "safe-test-password",
+                "course": self.course.id,
+                "selection_type": "FIXED",
+                "package": self.default_pkg.id,
+                "discount_amount": "2000.00",
+                "discount_reason": "Diwali Offer",
+            },
+            format="json",
+        )
+        self.assertEqual(stu_res.status_code, 201)
+        summary = stu_res.data["fee_summary"]
+        self.assertEqual(summary["base_fee"], "24000.00")
+        self.assertEqual(summary["discount_amount"], "2000.00")
+        self.assertEqual(summary["discount_reason"], "Diwali Offer")
+        self.assertEqual(summary["total_fee"], "22000.00")
+
+        # Customized package enrollment uses custom package fee minus scholarship discount
+        pkg_enr = adm.post(
+            "/api/v1/enrollments/",
+            {
+                "student": self.student.id,
+                "course": self.course.id,
+                "selection_type": "FIXED",
+                "package": self.custom_pkg.id,
+                "discount_amount": "1500.00",
+                "discount_reason": "Merit Scholarship",
+            },
+            format="json",
+        )
+        self.assertEqual(pkg_enr.status_code, 201)
+        self.assertEqual(pkg_enr.data["fee_summary"]["base_fee"], "16000.00")
+        self.assertEqual(pkg_enr.data["fee_summary"]["total_fee"], "14500.00")
+        self.assertEqual(pkg_enr.data["fee_summary"]["discount_reason"], "Merit Scholarship")
+
+        # Updating discount via fee endpoint recomputes net payable and rejects excessive discount
+        fee_id = pkg_enr.data["fee_summary"]["id"]
+        bad_patch = adm.patch(f"/api/v1/fee-records/{fee_id}/", {"discount_amount": "20000.00"}, format="json")
+        self.assertEqual(bad_patch.status_code, 400)
+        ok_patch = adm.patch(
+            f"/api/v1/fee-records/{fee_id}/",
+            {"discount_amount": "3000.00", "discount_reason": "Founder's Day Concession"},
+            format="json",
+        )
+        self.assertEqual(ok_patch.status_code, 200)
+        self.assertEqual(Decimal(ok_patch.data["total_fee"]), Decimal("13000.00"))
+        self.assertEqual(ok_patch.data["discount_reason"], "Founder's Day Concession")
+
+    def test_student_self_enrollment_is_blocked(self):
+        stu = APIClient()
+        stu.force_authenticate(self.student_user)
+
+        blocked = stu.post(
+            "/api/v1/enrollments/",
+            {
+                "course": self.course.id,
+                "selection_type": "CUSTOM",
+                "module_ids": [self.m1.id, self.m2.id],
+            },
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, 403)
+
+    def test_multi_course_package_validates_modules_and_pricing(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        course2 = Course.objects.create(name="Cloud Track", department=self.dept, standard_fee=Decimal("16000.00"))
+        c2_mod = CourseModule.objects.create(course=course2, name="Kubernetes")
+        other_course = Course.objects.create(name="Security Track", department=self.dept, standard_fee=Decimal("10000.00"))
+        other_mod = CourseModule.objects.create(course=other_course, name="AppSec")
+
+        bad = adm.post(
+            "/api/v1/module-packages/",
+            {
+                "courses": [self.course.id, course2.id],
+                "name": "Invalid Cross-Course Bundle",
+                "modules": [self.m1.id, other_mod.id],
+                "fee": "30000.00",
+                "is_default": False,
+            },
+            format="json",
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        custom_bundle = adm.post(
+            "/api/v1/module-packages/",
+            {
+                "courses": [self.course.id, course2.id],
+                "name": "Full Stack + Cloud Bundle",
+                "modules": [self.m1.id, c2_mod.id],
+                "fee": "31000.00",
+                "is_default": False,
+            },
+            format="json",
+        )
+        self.assertEqual(custom_bundle.status_code, 201)
+        self.assertEqual(set(custom_bundle.data["courses"]), {self.course.id, course2.id})
+        self.assertEqual(Decimal(custom_bundle.data["effective_fee"]), Decimal("31000.00"))
+
+        default_bundle = adm.post(
+            "/api/v1/module-packages/",
+            {
+                "courses": [self.course.id, course2.id],
+                "name": "Combined Default Bundle",
+                "modules": [self.m1.id, c2_mod.id],
+                "is_default": True,
+            },
+            format="json",
+        )
+        self.assertEqual(default_bundle.status_code, 201)
+        self.assertEqual(Decimal(default_bundle.data["effective_fee"]), Decimal("40000.00"))
+
+    def test_existing_student_enroll_later_and_additional_cross_department_course(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        other_dept = Department.objects.create(name="Design")
+        other_course = Course.objects.create(name="UI/UX Studio", department=other_dept, standard_fee=Decimal("18000.00"))
+        CourseModule.objects.create(course=other_course, name="Figma Systems")
+
+        # 1. Admit student with no course yet ("Enroll later")
+        stu_res = adm.post(
+            "/api/v1/students/",
+            {
+                "admission_number": "MIT-7010",
+                "name": "Neha",
+                "department": self.dept.id,
+                "account_username": "MIT-7010",
+                "account_password": "safe-test-password",
+            },
+            format="json",
+        )
+        self.assertEqual(stu_res.status_code, 201)
+        student_id = stu_res.data["id"]
+        self.assertIsNone(stu_res.data["fee_summary"])
+
+        # 2. Enroll existing student in first course via PATCH /students/{id}/
+        first_enroll = adm.patch(
+            f"/api/v1/students/{student_id}/",
+            {
+                "name": "Neha",
+                "department": self.dept.id,
+                "course": self.course.id,
+                "selection_type": "FIXED",
+                "package": self.default_pkg.id,
+                "discount_amount": "2000.00",
+                "discount_reason": "Early Bird",
+            },
+            format="json",
+        )
+        self.assertEqual(first_enroll.status_code, 200)
+        first_enr_id = first_enroll.data["fee_summary"]["enrollment_id"]
+        self.assertEqual(first_enroll.data["fee_summary"]["total_fee"], "22000.00")
+
+        # 3. Enroll same student in an additional course from a different department
+        second_enroll = adm.patch(
+            f"/api/v1/students/{student_id}/",
+            {
+                "name": "Neha",
+                "department": self.dept.id,
+                "course": other_course.id,
+                "selection_type": "FIXED",
+                "discount_amount": "1000.00",
+                "discount_reason": "Sibling Discount",
+            },
+            format="json",
+        )
+        self.assertEqual(second_enroll.status_code, 200)
+        enr_list = adm.get(f"/api/v1/enrollments/?student={student_id}")
+        self.assertEqual(enr_list.status_code, 200)
+        self.assertEqual(len(enr_list.data["results"]), 2)
+
+        # 4. Update fee specifically on first enrollment without touching second enrollment
+        fee_update = adm.patch(
+            f"/api/v1/students/{student_id}/",
+            {
+                "name": "Neha",
+                "department": self.dept.id,
+                "enrollment_id": first_enr_id,
+                "discount_amount": "4000.00",
+                "discount_reason": "Merit Scholarship",
+            },
+            format="json",
+        )
+        self.assertEqual(fee_update.status_code, 200)
+        enr_1 = Enrollment.objects.get(pk=first_enr_id)
+        self.assertEqual(enr_1.fee_record.total_fee, Decimal("20000.00"))
+        self.assertEqual(enr_1.fee_record.discount_reason, "Merit Scholarship")
+
+    def test_payment_updates_fee_record_status_and_exposes_department_fields(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        enr = Enrollment.objects.create(
+            student=self.student,
+            course=self.course,
+            selection_type=Enrollment.SelectionType.FIXED,
+            agreed_fee=Decimal("20000.00"),
+            status="ACTIVE",
+        )
+        fee = FeeRecord.objects.create(enrollment=enr, total_fee=Decimal("20000.00"))
+
+        fee_res = adm.get(f"/api/v1/fee-records/{fee.id}/")
+        self.assertEqual(fee_res.status_code, 200)
+        self.assertEqual(fee_res.data["department_name"], self.dept.name)
+        self.assertEqual(fee_res.data["student_id"], self.student.id)
+        self.assertEqual(fee_res.data["status"], "OPEN")
+
+        # Full payment automatically switches FeeRecord status to PAID
+        pay_res = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": fee.id, "amount": "20000.00", "method": "CASH", "reference": "RCPT-101"},
+            format="json",
+        )
+        self.assertEqual(pay_res.status_code, 201)
+        fee.refresh_from_db()
+        self.assertEqual(fee.status, "PAID")
+        self.assertEqual(fee.balance, Decimal("0.00"))
+
+        fee_after_pay = adm.get(f"/api/v1/fee-records/{fee.id}/")
+        self.assertEqual(fee_after_pay.status_code, 200)
+        self.assertEqual(fee_after_pay.data["payment_count"], 1)
+        self.assertEqual(len(fee_after_pay.data["payments"]), 1)
+        self.assertEqual(fee_after_pay.data["payments"][0]["reference"], "RCPT-101")
+
+        # Editing a mistaken payment amount automatically syncs balance & FeeRecord status
+        edit_pay = adm.patch(
+            f"/api/v1/payments/{pay_res.data['id']}/",
+            {"amount": "15000.00"},
+            format="json",
+        )
+        self.assertEqual(edit_pay.status_code, 200)
+        fee.refresh_from_db()
+        self.assertEqual(fee.status, "OPEN")
+        self.assertEqual(fee.balance, Decimal("5000.00"))
+
+        # Deleting the payment automatically reverts status to OPEN
+        del_res = adm.delete(f"/api/v1/payments/{pay_res.data['id']}/")
+        self.assertEqual(del_res.status_code, 204)
+        fee.refresh_from_db()
+        self.assertEqual(fee.status, "OPEN")
+        self.assertEqual(fee.balance, Decimal("20000.00"))

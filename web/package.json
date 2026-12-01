@@ -3,7 +3,19 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "scripts": {"dev": "npm run build && vite --configLoader runner preview --host 0.0.0.0 --port 5174", "build": "vite --configLoader runner build", "preview": "vite --configLoader runner preview --host 0.0.0.0 --port 5174"},
-  "dependencies": {"bootstrap": "^5.3.3", "react": "^19.0.0", "react-dom": "^19.0.0"},
-  "devDependencies": {"@vitejs/plugin-react": "^4.3.4", "vite": "^6.0.0"}
+  "scripts": {
+    "dev": "npm run build && vite --configLoader runner preview --host 0.0.0.0 --port 5174",
+    "build": "vite --configLoader runner build",
+    "preview": "vite --configLoader runner preview --host 0.0.0.0 --port 5174"
+  },
+  "dependencies": {
+    "bootstrap": "^5.3.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.0",
+    "vite-plugin-pwa": "^2.0.0"
+  }
 }
