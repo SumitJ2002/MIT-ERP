@@ -82,8 +82,13 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - **Merged `Batches & Sessions` Workspace**: `backend/core/serializers.py` and `backend/core/views.py` expose `department_name` and `course_name` on `BatchSerializer` and `ClassSessionSerializer` (with `select_related("batch__course__department")` / `select_related("course__department")`). `web/src/App.jsx` merges `Batches` and `Sessions` into a single `Batches & Sessions` sidebar section with `By batch` (department-wise batch cards, inline expandable batch sessions via `/sessions/?batch=<id>`, `+ Session` quick action, status tabs `All | Active | Planned | Completed`, and `Filter & sort batches` popover) and `All sessions` (department-wise → batch-wise → year → month → week view with `Ongoing | Completed` tabs and Department/Batch/Faculty/Date-order filters).
 - **Session Form Batch Details**: Selecting a batch in the Add/Edit Session modal fetches `/batches/<id>/` to display module, status, assigned faculty, student count and names, and schedule/date range while auto-filling `Starts` and `Ends` times.
 - **UI/UX Animations**: `web/src/App.jsx` and `web/src/style.css` add a reusable `AnimatedTabs` component with a sliding `.ses-tab-indicator` pill, `.ses-tab-panel` and `.page-stage` transitions, `.ui-reveal-down` accordion/inline reveals, modal/backdrop entrance animations, and tactile micro-interactions honoring `prefers-reduced-motion: reduce`.
+- **Batch-wise Attendance (Calendar & Table)**:
+  - `backend/core/serializers.py` and `backend/core/views.py` update `AttendanceSerializer` (`batch_id`, `batch_name`, `course_name`, `department_name`, `module_name`, `student_name` sourced cleanly from `session.batch` with fallbacks) and `AttendanceViewSet.get_queryset()` `select_related` preloading; `backend/core/tests.py` adds `test_attendance_serializer_exposes_batch_and_department`.
+  - `web/src/App.jsx` adds `fetchAllPages()` so the Attendance section loads all paginated `/attendance/` and `/batches/` records cleanly beyond DRF's 25-item page size.
+  - `AttendanceCalendar` adds a Batch filter, two-line batch summary chips directly on calendar day tiles, and collapsible batch cards inside the selected date details panel showing each batch's students and attendance status badges.
+  - `AttendanceTableView` groups attendance **Department → Batch** with search, animated status filter tabs (`All | Present | Absent | Late | Leave`), a `Filter & sort attendance` popover (cascading Department → Batch filters and session column date sort order), and an expandable **student × session attendance register table** inside each batch.
 
-The last implementation pass completed `manage.py test core --verbosity 2` (7/7 tests passing), `npm run build`, and live browser verification cleanly.
+The last implementation pass completed `manage.py test core --verbosity 2` (`8/8` tests passing), `npm --prefix web run build`, and live browser verification cleanly (all 3 departments, 6 batches, and 31 attendance records verified with 0 console/network errors).
 
 ## Run locally
 
@@ -113,7 +118,9 @@ The user asked for a project review, to run the project, to use MySQL instead of
 
 The user then asked how to model students who have a home department while choosing courses/modules in other departments. The agreed approach is to keep home department independent from each course enrollment and permit cross-department course selection, with custom modules constrained to one selected course.
 
-In the latest pass, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, and animate status tab selections and page/panel transitions.
+In earlier passes, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, and animate status tab selections and page/panel transitions.
+
+In the latest pass, the user asked to run the project locally and update **Attendance** so both **Calendar** and **Table** views display **batches** and show each **batch's students' attendance** inside them.
 
 ## Known follow-up considerations
 

@@ -8,7 +8,8 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
-from .models import Attendance, Batch, ClassSession, Course, Enrollment, Faculty, FeeRecord, Payment, Student, User
+from .models import Attendance, Batch, ClassSession, Course, Department, Enrollment, Faculty, FeeRecord, Payment, Student, User
+from .serializers import AttendanceSerializer
 
 
 class CoreIntegrityTests(TestCase):
@@ -32,6 +33,18 @@ class CoreIntegrityTests(TestCase):
         Attendance.objects.create(session=session, enrollment=self.enrollment, status=Attendance.Status.PRESENT, marked_by=self.faculty_user)
         with self.assertRaises(IntegrityError), transaction.atomic():
             Attendance.objects.create(session=session, enrollment=self.enrollment, status=Attendance.Status.ABSENT, marked_by=self.admin)
+
+    def test_attendance_serializer_exposes_batch_and_department(self):
+        dept = Department.objects.create(name="Data Science")
+        self.course.department = dept
+        self.course.save(update_fields=["department"])
+        session = ClassSession.objects.create(batch=self.batch, date=date(2026, 1, 3), starts_at=time(9), ends_at=time(10), created_by=self.admin)
+        att = Attendance.objects.create(session=session, enrollment=self.enrollment, status=Attendance.Status.PRESENT, marked_by=self.faculty_user)
+        payload = AttendanceSerializer(att).data
+        self.assertEqual(payload["batch_id"], self.batch.id)
+        self.assertEqual(payload["batch_name"], self.batch.name)
+        self.assertEqual(payload["course_name"], self.course.name)
+        self.assertEqual(payload["department_name"], "Data Science")
 
     def test_fee_balance_is_derived_from_payment_transactions(self):
         fee = FeeRecord.objects.create(enrollment=self.enrollment, total_fee=Decimal("1000.00"))

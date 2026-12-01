@@ -368,7 +368,14 @@ class AttendanceViewSet(viewsets.ModelViewSet):
     permission_classes=[AssignedTeachingPermission]
     filterset_fields=["session","enrollment_module","status"]
     def get_queryset(self):
-        qs=Attendance.objects.select_related("session","enrollment_module__enrollment__student","enrollment_module__module","enrollment_module__batch").order_by("-session__date","-id")
+        qs=Attendance.objects.select_related(
+            "session__batch__module",
+            "session__batch__course__department",
+            "enrollment_module__enrollment__student",
+            "enrollment_module__module",
+            "enrollment_module__batch",
+            "enrollment__student",
+        ).order_by("-session__date","-id")
         if self.request.user.role=="STUDENT": return qs.filter(enrollment_module__enrollment__student__user=self.request.user)
         if self.request.user.role=="FACULTY": return qs.filter(session__batch__faculty__user=self.request.user).distinct()
         return qs

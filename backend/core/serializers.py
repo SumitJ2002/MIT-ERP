@@ -410,9 +410,12 @@ class ClassSessionSerializer(serializers.ModelSerializer):
 class AttendanceSerializer(serializers.ModelSerializer):
     enrollment_module=serializers.PrimaryKeyRelatedField(queryset=EnrollmentModule.objects.select_related("batch").all(),required=False,allow_null=True)
     enrollment=serializers.PrimaryKeyRelatedField(read_only=True)
-    student_name=serializers.CharField(source="enrollment_module.enrollment.student.name",read_only=True)
-    module_name=serializers.CharField(source="enrollment_module.module.name",read_only=True)
-    batch_name=serializers.CharField(source="enrollment_module.batch.name",read_only=True)
+    student_name=serializers.SerializerMethodField()
+    module_name=serializers.SerializerMethodField()
+    batch_id=serializers.IntegerField(source="session.batch_id",read_only=True)
+    batch_name=serializers.SerializerMethodField()
+    course_name=serializers.SerializerMethodField()
+    department_name=serializers.SerializerMethodField()
     session_date=serializers.DateField(source="session.date",read_only=True)
     session_starts_at=serializers.TimeField(source="session.starts_at",read_only=True)
     session_ends_at=serializers.TimeField(source="session.ends_at",read_only=True)
@@ -421,6 +424,32 @@ class AttendanceSerializer(serializers.ModelSerializer):
         model=Attendance
         fields="__all__"
         read_only_fields=["marked_by","marked_at","enrollment"]
+    def get_student_name(self, obj):
+        if obj.enrollment_module_id and obj.enrollment_module.enrollment_id and obj.enrollment_module.enrollment.student_id:
+            return obj.enrollment_module.enrollment.student.name
+        if obj.enrollment_id and obj.enrollment.student_id:
+            return obj.enrollment.student.name
+        return "Student"
+    def get_module_name(self, obj):
+        if obj.enrollment_module_id and obj.enrollment_module.module_id:
+            return obj.enrollment_module.module.name
+        if obj.session_id and obj.session.batch_id and obj.session.batch.module_id:
+            return obj.session.batch.module.name
+        return ""
+    def get_batch_name(self, obj):
+        if obj.session_id and obj.session.batch_id:
+            return obj.session.batch.name
+        if obj.enrollment_module_id and obj.enrollment_module.batch_id:
+            return obj.enrollment_module.batch.name
+        return "Unassigned batch"
+    def get_course_name(self, obj):
+        if obj.session_id and obj.session.batch_id and obj.session.batch.course_id:
+            return obj.session.batch.course.name
+        return ""
+    def get_department_name(self, obj):
+        if obj.session_id and obj.session.batch_id and obj.session.batch.course_id and obj.session.batch.course.department_id:
+            return obj.session.batch.course.department.name
+        return "Unassigned"
     def validate(self, attrs):
         session = attrs.get("session", getattr(self.instance, "session", None))
         membership = attrs.get("enrollment_module", getattr(self.instance, "enrollment_module", None))
