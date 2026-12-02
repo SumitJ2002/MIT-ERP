@@ -32,8 +32,180 @@ from core.models import (
 from core.serializers import sync_fee_record_status
 
 
+MILESTONE_CATALOG = [
+    (
+        "Master Diploma",
+        "Career-oriented 20–36 week Master Diploma tracks from milestone.ac.in with live projects, Govt./Autodesk/MIT certification, and placement support.",
+        [
+            (
+                "Masters In Data Analysis and Data Science with AI",
+                36,
+                Decimal("58000.00"),
+                "AI-integrated analytics, BI dashboards, Python data science, and machine learning master track.",
+                ["Advance Excel", "SQL", "Power BI & Tableau", "Python for Data Science", "Machine Learning & AI"],
+            ),
+            (
+                "Masters in Python Full Stack Development",
+                24,
+                Decimal("48000.00"),
+                "Comprehensive frontend and Python backend engineering master diploma.",
+                ["HTML5, CSS3 & JavaScript", "React UI", "Core Python & OOP", "Django & REST APIs", "PostgreSQL & Deployment"],
+            ),
+            (
+                "Masters in Java Full Stack Development",
+                24,
+                Decimal("48000.00"),
+                "Enterprise Java and modern web frontend development master diploma.",
+                ["Frontend Web Design", "Core & Advanced Java", "Spring Boot & Microservices", "MySQL & REST Integration"],
+            ),
+            (
+                "Masters In Product Design & Analysis",
+                24,
+                Decimal("52000.00"),
+                "100% job-oriented CAD/CAM/CAE mechanical product design & FEA master diploma.",
+                ["AutoCAD Mechanical", "SolidWorks", "CATIA V5", "Siemens NX / Creo", "ANSYS Workbench & Fluent"],
+            ),
+            (
+                "Masters in Civil Design",
+                32,
+                Decimal("50000.00"),
+                "Infrastructure planning, structural modeling, and BIM analysis master diploma.",
+                ["AutoCAD Civil 3D", "Revit Structure", "STAAD.Pro", "ETABS", "Tekla Structures"],
+            ),
+            (
+                "Masters in Interior Design",
+                32,
+                Decimal("46000.00"),
+                "Space planning, CAD interior detailing, 3D modeling, and V-Ray rendering master diploma.",
+                ["AutoCAD Interior", "SketchUp", "3ds Max", "V-Ray Rendering", "Interior Portfolio Project"],
+            ),
+            (
+                "Masters in Industrial Automation",
+                20,
+                Decimal("45000.00"),
+                "Electrical schematic engineering, PLC/SCADA programming, HMI, and MCC & VFD control systems.",
+                ["Electrical AutoCAD", "PLC Programming", "SCADA Systems", "HMI & E-Plan", "MCC & VFD Panels"],
+            ),
+            (
+                "Masters in Architectural BIM",
+                32,
+                Decimal("50000.00"),
+                "End-to-end architectural BIM modeling, Navisworks coordination, lighting, and photorealistic visualization.",
+                ["AutoCAD Architecture", "Revit Architecture", "Navisworks", "3ds Max & V-Ray", "Lighting Design"],
+            ),
+        ],
+    ),
+    (
+        "Data Science / IT",
+        "Data analytics, business intelligence, AI/ML postgraduate programs, and full stack web development courses from milestone.ac.in.",
+        [
+            ("PG in Data Science with AI & ML", 24, Decimal("46000.00"), "Postgraduate training in statistics, machine learning, deep learning, and GenAI.", ["Python & Statistics", "Supervised & Unsupervised ML", "Deep Learning & NLP"]),
+            ("PG in Data Analytics", 24, Decimal("42000.00"), "Decision-oriented analytics with Excel, SQL, Power BI, and Tableau.", ["Advance Excel", "SQL Querying", "Power BI & Tableau"]),
+            ("Python Full Stack Development", 16, Decimal("38000.00"), "Full stack engineering with React, Python, Django, and REST APIs.", ["Frontend UI (HTML/CSS/React)", "Python & Django", "REST APIs & Database"]),
+            ("Java Full Stack Development", 16, Decimal("38000.00"), "Full stack enterprise engineering with Java, Spring Boot, and modern JS.", ["Web UI Foundations", "Java & Spring Boot", "REST & SQL Integration"]),
+            ("MERN Stack Development", 16, Decimal("36000.00"), "JavaScript full stack using MongoDB, Express, React, and Node.js.", ["MongoDB & Express", "React Frontend", "Node.js APIs"]),
+            ("MEAN Stack Development", 16, Decimal("36000.00"), "Enterprise JS web stack using MongoDB, Express, Angular, and Node.js.", ["MongoDB & Express", "Angular Framework", "Node.js Services"]),
+            ("Python Programming with Data Science", 8, Decimal("18000.00"), "Applied Python programming with NumPy, Pandas, and exploratory data analysis.", ["Core Python", "NumPy & Pandas", "Data Visualization"]),
+            ("Python Programming", 6, Decimal("12000.00"), "Foundation Python syntax, OOP, data structures, and scripting.", ["Python Fundamentals", "Data Structures & OOP"]),
+            ("Power BI", 6, Decimal("14000.00"), "Microsoft Power BI modeling, Power Query, DAX, and executive dashboards.", ["Power Query & Data Modeling", "DAX & Interactive Dashboards"]),
+            ("Tableau", 6, Decimal("14000.00"), "Visual data storytelling, calculated fields, and interactive Tableau stories.", ["Visual Analytics & Charts", "Calculated Fields & Dashboards"]),
+            ("Advance Excel", 6, Decimal("9500.00"), "Advanced formulas, lookups, pivot analytics, and reporting automation.", ["Formulas, Lookups & Pivots", "Dashboards & Macros"]),
+            ("SQL", 6, Decimal("10500.00"), "Relational database design, complex joins, subqueries, and performance.", ["Relational Queries & Joins", "Views, Procedures & Tuning"]),
+        ],
+    ),
+    (
+        "Mechanical",
+        "Mechanical CAD/CAM/CAE, SolidWorks, NX, CATIA, Creo, ANSYS, Revit MEP BIM, HVAC, and GD&T training from milestone.ac.in.",
+        [
+            ("Mechanical Draughtsman", 12, Decimal("22000.00"), "Engineering projections, sectional views, and mechanical drafting standards.", ["Engineering Projections", "Mechanical Detailing & BOM"]),
+            ("AutoCAD Mechanical", 8, Decimal("14000.00"), "Precision 2D mechanical drafting, tolerances, and assembly plotting.", ["2D Mechanical Drafting", "Assemblies & Plotting"]),
+            ("Solidworks", 8, Decimal("18000.00"), "Parametric 3D part modeling, sheet metal, weldments, and assemblies.", ["Part & Sheet Metal Modeling", "Assembly & Surface Design"]),
+            ("NX", 8, Decimal("20000.00"), "Siemens NX parametric design, surfacing, and production drafting.", ["Siemens NX Modeling", "Assemblies & Drafting"]),
+            ("Catia", 8, Decimal("20000.00"), "CATIA V5 automotive/aerospace solid and generative surface design.", ["CATIA V5 Sketcher & Part Design", "Generative Shape & Assembly"]),
+            ("Creo", 8, Decimal("18000.00"), "PTC Creo parametric modeling, assemblies, and sheet metal detailing.", ["PTC Creo Part & Assembly", "Sheet Metal & Detailing"]),
+            ("Inventor", 8, Decimal("17000.00"), "Autodesk Inventor 3D mechanical design and dynamic simulation.", ["Parametric Parts & Assemblies", "Simulation & Drawings"]),
+            ("Fusion360", 8, Decimal("16000.00"), "Cloud CAD/CAM product design, generative modeling, and CNC toolpaths.", ["Cloud CAD/CAM Modeling", "Toolpaths & Prototyping"]),
+            ("Revit MEP BIM", 8, Decimal("20000.00"), "Mechanical, electrical, and plumbing BIM modeling and clash checks.", ["HVAC & Plumbing Modeling", "Electrical MEP & Coordination"]),
+            ("Ansys", 8, Decimal("21000.00"), "FEA structural stress analysis and CFD thermal/fluid simulation in ANSYS.", ["ANSYS Structural FEA", "CFD Fluent & Thermal"]),
+            ("HVAC", 12, Decimal("24000.00"), "Heat load calculations, duct sizing, chilled water design, and drafting.", ["Heat Load & Ducting", "Chilled Water & MEP Layouts"]),
+            ("GD&T", 12, Decimal("16000.00"), "ASME Y14.5 geometric dimensioning, datums, and tolerance stack-up.", ["Datums & Feature Controls", "Tolerance Stack-Up Analysis"]),
+        ],
+    ),
+    (
+        "Architectural BIM",
+        "Architectural drafting, AutoCAD Architecture, SketchUp, Revit Architecture, 3ds Max, V-Ray, Lighting Design, and Navisworks from milestone.ac.in.",
+        [
+            ("Architectural Draughtsman", 12, Decimal("22000.00"), "Architectural plans, elevations, sections, and municipal submission drawings.", ["Plans, Elevations & Sections", "Working Drawings"]),
+            ("AutoCAD Architecture", 8, Decimal("14000.00"), "2D/3D architectural CAD drafting, layers, blocks, and schedules.", ["Architectural 2D Layouts", "Schedules & Plotting"]),
+            ("Sketchup", 4, Decimal("11000.00"), "Fast 3D architectural massing, components, and presentation scenes.", ["3D Massing & Modeling", "Materials & Presentation Scenes"]),
+            ("Revit Architecture", 8, Decimal("20000.00"), "BIM architectural modeling, custom families, schedules, and sheet sets.", ["BIM Walls, Roofs & Families", "Schedules & Sheets"]),
+            ("3Ds Max", 8, Decimal("18000.00"), "Architectural visualization, poly modeling, cameras, and walkthroughs.", ["Architectural Modeling", "Lighting & Camera Staging"]),
+            ("Vray", 2, Decimal("9000.00"), "Photorealistic material shaders, natural lighting, and render passes.", ["Materials & Shaders", "Interior/Exterior Renders"]),
+            ("Lighting Design", 6, Decimal("15000.00"), "Interior and facade lighting concepts, lux planning, and fixture schedules.", ["Architectural Lighting Principles", "Lux Simulation & Layouts"]),
+            ("Navisworks", 4, Decimal("14000.00"), "BIM coordination, clash detection reports, and 4D time-liner simulation.", ["Clash Detection", "4D Construction Timeliner"]),
+        ],
+    ),
+    (
+        "Civil BIM",
+        "Civil drafting, AutoCAD Civil 3D, Revit Structure, Tekla, STAAD.Pro, and ETABS courses from milestone.ac.in.",
+        [
+            ("Civil Draughtsman", 12, Decimal("21000.00"), "Civil site plans, surveying drafting, and structural reinforcement drawings.", ["Surveying & Civil Drafting", "RCC Detailing Drawings"]),
+            ("AutoCAD Civil", 8, Decimal("16000.00"), "Terrain surfaces, road alignments, grading, and corridor design.", ["Surfaces & Alignments", "Corridors & Grading"]),
+            ("Revit Structure", 8, Decimal("19000.00"), "Structural BIM beams, columns, foundations, and rebar detailing.", ["Structural Framing & Foundations", "Rebar & Schedules"]),
+            ("Tekla", 8, Decimal("22000.00"), "Steel connection detailing, precast concrete BIM, and fabrication drawings.", ["Steel Modeling & Connections", "Fabrication & GA Drawings"]),
+            ("Staad Pro", 8, Decimal("18000.00"), "Structural frame modeling, wind/seismic load cases, and RCC/steel design.", ["Frame Modeling & Load Cases", "RCC & Steel Code Design"]),
+            ("Etabs", 4, Decimal("16000.00"), "Multi-storey building modeling, response spectrum seismic analysis, and shear walls.", ["Multi-Storey Modeling", "Seismic & Shear Wall Analysis"]),
+        ],
+    ),
+    (
+        "Interior Design",
+        "Interior planning, AutoCAD Interior, SketchUp, 3ds Max, and V-Ray rendering courses from milestone.ac.in.",
+        [
+            ("Interior Draughtsman", 12, Decimal("22000.00"), "Residential and commercial space planning, false ceiling, and joinery plans.", ["Space Planning & Furniture", "Services & Ceiling Layouts"]),
+            ("AutoCAD Interior", 8, Decimal("14000.00"), "Precision 2D interior elevations, millwork details, and working drawings.", ["Interior Elevations & Joinery", "Working Drawing Sets"]),
+            ("Sketchup", 4, Decimal("11000.00"), "Rapid interior 3D concepts, custom furniture blocks, and scene walkthroughs.", ["Interior 3D Modeling", "Material Libraries & Scenes"]),
+            ("3Ds Max", 8, Decimal("18000.00"), "Detailed furniture modeling, interior cameras, and photorealistic staging.", ["Furniture & Room Modeling", "Camera & Studio Lighting"]),
+            ("Vray", 2, Decimal("9000.00"), "V-Ray shaders, IES lighting, and post-production rendering workflows.", ["V-Ray Interior Shaders", "Lighting & High-Res Output"]),
+        ],
+    ),
+    (
+        "Industrial Automation",
+        "Electrical AutoCAD, PLC/SCADA, E-Plan, HMI, and MCC & VFD industrial automation courses from milestone.ac.in.",
+        [
+            ("Electrical AutoCAD", 8, Decimal("16000.00"), "Electrical schematics, ladder wiring diagrams, PLC I/O, and panel BOMs.", ["Control & Power Schematics", "Panel Layouts & BOM"]),
+            ("PLC Scada", 8, Decimal("22000.00"), "Industrial PLC ladder logic, timers/counters, analog scaling, and SCADA screens.", ["PLC Ladder Programming", "SCADA Visualization & Alarms"]),
+            ("E-Plan", 2, Decimal("12000.00"), "Automated electrical CAE schematic design, terminal strips, and wire numbering.", ["E-Plan Schematics & Macros", "Terminal & Cable Reports"]),
+            ("HMI", 2, Decimal("11000.00"), "Human Machine Interface screen navigation, tag binding, and fault diagnostics.", ["HMI Screen Design", "PLC Tag Binding & Alarms"]),
+            ("MCC & VFD", 2, Decimal("12000.00"), "Motor Control Center panel logic and Variable Frequency Drive commissioning.", ["MCC Switchgear & Starters", "VFD Parameterization & Control"]),
+        ],
+    ),
+    (
+        "Graphic Design",
+        "Visual design, Photoshop, InDesign, Illustrator, CorelDRAW, and Premiere Pro Video Editing courses from milestone.ac.in.",
+        [
+            ("Adobe Photoshop", 8, Decimal("14000.00"), "Raster compositing, retouching, color grading, and social/brand creatives.", ["Retouching & Masking", "Digital Brand Creatives"]),
+            ("Indesign", 6, Decimal("12000.00"), "Editorial multi-page layouts, master pages, typography, and print prepress.", ["Editorial Grids & Typography", "Magazines & Print Export"]),
+            ("Adobe Illustrator", 8, Decimal("14000.00"), "Vector branding, bezier illustration, packaging dielines, and typography.", ["Vector Logos & Bezier Art", "Packaging & Brand Identity"]),
+            ("Coreldraw", 8, Decimal("12000.00"), "Commercial print layouts, signage vectors, brochures, and color separation.", ["Vector Design & Signage", "Print Pre-Press Production"]),
+            ("Video Editing", 6, Decimal("15000.00"), "Adobe Premiere Pro timeline workflows, transitions, audio sync, and color correction.", ["Timeline Cutting & Motion", "Color Grading & Audio Mix"]),
+        ],
+    ),
+    (
+        "Vocational Courses",
+        "Practical skill-building foundation courses from milestone.ac.in for fast job readiness.",
+        [
+            ("Draughtsman + AutoCAD", 12, Decimal("18000.00"), "Combined technical drawing fundamentals and AutoCAD 2D/3D vocational track.", ["Technical Drawing Basics", "AutoCAD Practical Drafting"]),
+            ("Advance Excel", 6, Decimal("9000.00"), "Spreadsheet mastery with lookups, pivot dashboards, and MIS reports.", ["MIS Formulas & Lookups", "Pivot Dashboards"]),
+            ("Power BI", 6, Decimal("13000.00"), "Self-service business intelligence reports, data cleanup, and visual KPIs.", ["Power Query Cleanup", "Visual KPI Dashboards"]),
+            ("Python", 6, Decimal("11000.00"), "Practical Python basics for automation scripts, lists, and file handling.", ["Python Syntax & Logic", "Automation Scripts"]),
+            ("Web Development Course", 12, Decimal("20000.00"), "Responsive websites using HTML5, CSS3, Bootstrap, and JavaScript.", ["HTML5, CSS3 & Bootstrap", "Interactive JavaScript Projects"]),
+        ],
+    ),
+]
+
+
 class Command(BaseCommand):
-    help = "Wipe all non-admin data and seed realistic demo data for MIT Student ERP."
+    help = "Wipe all non-admin data and seed Milestone Institute (milestone.ac.in) departments, courses, and fresh demo data."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -59,7 +231,7 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             deleted_counts = self._wipe_non_admin_data(User, admin_filter)
-            seeded_counts = self._seed_demo_dataset(
+            seeded_counts = self._seed_milestone_dataset(
                 User=User,
                 admin_user=admin_user,
                 student_password=options["student_password"],
@@ -70,12 +242,15 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                "Reset & seed complete. Preserved admin user(s): "
+                "Reset & milestone.ac.in seed complete. Preserved admin user(s): "
                 f"{User.objects.filter(admin_filter).count()} | "
                 f"Removed records: {sum(deleted_counts.values())} | "
-                f"Seeded: {seeded_counts['students']} students, "
-                f"{seeded_counts['faculty']} faculty, "
+                f"Seeded: {seeded_counts['departments']} departments, "
                 f"{seeded_counts['courses']} courses, "
+                f"{seeded_counts['modules']} modules, "
+                f"{seeded_counts['packages']} packages, "
+                f"{seeded_counts['faculty']} faculty, "
+                f"{seeded_counts['students']} students, "
                 f"{seeded_counts['batches']} batches, "
                 f"{seeded_counts['sessions']} sessions, "
                 f"{seeded_counts['attendance']} attendance rows, "
@@ -114,29 +289,76 @@ class Command(BaseCommand):
         counts["NonAdminUser"] = user_deleted
         return counts
 
-    def _seed_demo_dataset(self, User, admin_user, student_password, faculty_password):
+    def _seed_milestone_dataset(self, User, admin_user, student_password, faculty_password):
         now_local = timezone.localtime(timezone.now())
         today = now_local.date()
 
-        # 1. Departments
+        # 1. Seed official Departments, Courses, Modules, and Packages from milestone.ac.in
         departments = {}
-        dept_specs = [
-            ("Full Stack Engineering", "Modern web applications, REST APIs, and distributed cloud systems."),
-            ("Data Science & AI", "Applied Python analytics, statistical modeling, and machine learning."),
-            ("Cybersecurity & Cloud", "Network defense, ethical hacking, and cloud security architecture."),
-            ("UI/UX & Product Design", "User research, design systems, and interactive product prototyping."),
-        ]
-        for name, desc in dept_specs:
-            departments[name] = Department.objects.create(name=name, description=desc, is_active=True)
+        courses_by_key = {}
+        modules_by_course = {}
+        default_pkg_by_course = {}
+        modules_created = 0
+        packages_created = 0
 
-        # 2. Faculty + Accounts
+        for dept_name, dept_desc, course_specs in MILESTONE_CATALOG:
+            dept = Department.objects.create(name=dept_name, description=dept_desc, is_active=True)
+            departments[dept_name] = dept
+            for course_name, weeks, std_fee, course_desc, mod_names in course_specs:
+                course = Course.objects.create(
+                    name=course_name,
+                    department=dept,
+                    description=course_desc,
+                    duration_weeks=weeks,
+                    duration_months=max(1, round(weeks / 4)) if weeks >= 4 else None,
+                    standard_fee=std_fee,
+                    is_active=True,
+                )
+                c_key = (dept_name, course_name)
+                courses_by_key[c_key] = course
+
+                course_mods = []
+                for pos, mod_name in enumerate(mod_names, start=1):
+                    mod = CourseModule.objects.create(course=course, name=mod_name, position=pos)
+                    course_mods.append(mod)
+                    modules_created += 1
+                modules_by_course[c_key] = course_mods
+
+                pkg = CourseModulePackage.objects.create(
+                    course=course,
+                    name=f"{course_name} (Full Track)",
+                    fee=std_fee,
+                    is_default=True,
+                )
+                pkg.courses.set([course])
+                pkg.modules.set(course_mods)
+                default_pkg_by_course[c_key] = pkg
+                packages_created += 1
+
+        # Add a multi-course BIM & Structural combo package
+        pkg_bim_combo = CourseModulePackage.objects.create(
+            course=courses_by_key[("Master Diploma", "Masters in Architectural BIM")],
+            name="Arch + Structural BIM Dual Track",
+            fee=Decimal("68000.00"),
+            is_default=False,
+        )
+        arch_course = courses_by_key[("Architectural BIM", "Revit Architecture")]
+        civil_course = courses_by_key[("Civil BIM", "Staad Pro")]
+        pkg_bim_combo.courses.set([arch_course, civil_course])
+        pkg_bim_combo.modules.set([*modules_by_course[("Architectural BIM", "Revit Architecture")], *modules_by_course[("Civil BIM", "Staad Pro")]])
+        packages_created += 1
+
+        # 2. Seed fresh Faculty across Milestone departments
         faculty = {}
         faculty_specs = [
-            ("arjun", "arjun.menon", "Arjun Menon", "arjun.menon@mit-erp.edu", "+91 98450 22101", "Full Stack Engineering"),
-            ("meera", "meera.iyer", "Meera Iyer", "meera.iyer@mit-erp.edu", "+91 98450 22102", "Full Stack Engineering"),
-            ("kavita", "kavita.rao", "Dr. Kavita Rao", "kavita.rao@mit-erp.edu", "+91 98450 22103", "Data Science & AI"),
-            ("sneha", "sneha.kulkarni", "Sneha Kulkarni", "sneha.kulkarni@mit-erp.edu", "+91 98450 22104", "Cybersecurity & Cloud"),
-            ("rohan", "rohan.deshmukh", "Rohan Deshmukh", "rohan.deshmukh@mit-erp.edu", "+91 98450 22105", "UI/UX & Product Design"),
+            ("nitin", "nitin.sawant", "Nitin Sawant", "nitin.sawant@milestone-erp.test", "+91 98201 41001", "Mechanical"),
+            ("pallavi", "pallavi.joshi", "Pallavi Joshi", "pallavi.joshi@milestone-erp.test", "+91 98201 41002", "Architectural BIM"),
+            ("saurabh", "saurabh.kulkarni", "Saurabh Kulkarni", "saurabh.kulkarni@milestone-erp.test", "+91 98201 41003", "Civil BIM"),
+            ("pranjal", "pranjal.desai", "Pranjal Desai", "pranjal.desai@milestone-erp.test", "+91 98201 41004", "Data Science / IT"),
+            ("manasi", "manasi.gokhale", "Manasi Gokhale", "manasi.gokhale@milestone-erp.test", "+91 98201 41005", "Interior Design"),
+            ("onkar", "onkar.bhide", "Onkar Bhide", "onkar.bhide@milestone-erp.test", "+91 98201 41006", "Industrial Automation"),
+            ("kalyani", "kalyani.patil", "Kalyani Patil", "kalyani.patil@milestone-erp.test", "+91 98201 41007", "Graphic Design"),
+            ("tushar", "tushar.rane", "Tushar Rane", "tushar.rane@milestone-erp.test", "+91 98201 41008", "Master Diploma"),
         ]
         for key, username, name, email, mobile, dept_name in faculty_specs:
             user = User.objects.create_user(
@@ -156,101 +378,27 @@ class Command(BaseCommand):
                 is_active=True,
             )
 
-        # 3. Courses & Modules
-        fs_course = Course.objects.create(
-            name="Full Stack Web Development",
-            department=departments["Full Stack Engineering"],
-            description="End-to-end engineering with React, Django REST Framework, and relational databases.",
-            duration_months=6,
-            standard_fee=Decimal("42000.00"),
-            is_active=True,
-        )
-        ts_course = Course.objects.create(
-            name="TypeScript & Cloud Microservices",
-            department=departments["Full Stack Engineering"],
-            description="Production TypeScript services, Docker containers, and Kubernetes deployments.",
-            duration_months=4,
-            standard_fee=Decimal("32000.00"),
-            is_active=True,
-        )
-        ds_course = Course.objects.create(
-            name="Applied Data Science & ML",
-            department=departments["Data Science & AI"],
-            description="Statistics, scikit-learn pipelines, deep neural networks, and GenAI apps.",
-            duration_months=6,
-            standard_fee=Decimal("48000.00"),
-            is_active=True,
-        )
-        cy_course = Course.objects.create(
-            name="Network Security & Ethical Hacking",
-            department=departments["Cybersecurity & Cloud"],
-            description="Defensive hardening, vulnerability assessment, and penetration testing.",
-            duration_months=5,
-            standard_fee=Decimal("38000.00"),
-            is_active=True,
-        )
-        ux_course = Course.objects.create(
-            name="Product Design & Figma Systems",
-            department=departments["UI/UX & Product Design"],
-            description="Research workflows, accessibility, and scalable Figma component libraries.",
-            duration_months=3,
-            standard_fee=Decimal("26000.00"),
-            is_active=True,
-        )
+        # 3. Seed Batches tied to authentic Milestone course modules
+        def get_mod(dept_name, course_name, index=0):
+            return modules_by_course[(dept_name, course_name)][index]
 
-        modules = {
-            "fs_react": CourseModule.objects.create(course=fs_course, name="React & Modern UI", position=1),
-            "fs_django": CourseModule.objects.create(course=fs_course, name="Django & REST APIs", position=2),
-            "fs_db": CourseModule.objects.create(course=fs_course, name="Database Architecture", position=3),
-            "ts_core": CourseModule.objects.create(course=ts_course, name="TypeScript Patterns", position=1),
-            "ts_k8s": CourseModule.objects.create(course=ts_course, name="Docker & Kubernetes", position=2),
-            "ds_py": CourseModule.objects.create(course=ds_course, name="Python & Statistics", position=1),
-            "ds_ml": CourseModule.objects.create(course=ds_course, name="Supervised ML", position=2),
-            "ds_dl": CourseModule.objects.create(course=ds_course, name="Deep Learning & GenAI", position=3),
-            "cy_net": CourseModule.objects.create(course=cy_course, name="Network Defense", position=1),
-            "cy_pentest": CourseModule.objects.create(course=cy_course, name="Penetration Testing", position=2),
-            "ux_res": CourseModule.objects.create(course=ux_course, name="UX Research & Wireframes", position=1),
-            "ux_figma": CourseModule.objects.create(course=ux_course, name="Design Systems in Figma", position=2),
-        }
-
-        # 4. Module Packages (default + customized + multi-course bundle)
-        def make_pkg(course, name, fee, is_default, mod_keys, extra_courses=None):
-            pkg = CourseModulePackage.objects.create(course=course, name=name, fee=fee, is_default=is_default)
-            pkg.courses.set(extra_courses or [course])
-            pkg.modules.set([modules[k] for k in mod_keys])
-            return pkg
-
-        pkg_fs_default = make_pkg(fs_course, "Full Stack Standard Track", Decimal("42000.00"), True, ["fs_react", "fs_django", "fs_db"])
-        pkg_fs_backend = make_pkg(fs_course, "Backend & APIs Accelerator", Decimal("28000.00"), False, ["fs_django", "fs_db"])
-        pkg_ts_default = make_pkg(ts_course, "Microservices Core", Decimal("32000.00"), True, ["ts_core", "ts_k8s"])
-        pkg_ds_default = make_pkg(ds_course, "Complete Data Science", Decimal("48000.00"), True, ["ds_py", "ds_ml", "ds_dl"])
-        pkg_ds_combo = make_pkg(
-            ds_course,
-            "AI + MLOps Dual Track",
-            Decimal("64000.00"),
-            False,
-            ["ds_py", "ds_dl", "ts_k8s"],
-            extra_courses=[ds_course, ts_course],
-        )
-        pkg_cy_default = make_pkg(cy_course, "Cyber Defense Track", Decimal("38000.00"), True, ["cy_net", "cy_pentest"])
-        pkg_ux_default = make_pkg(ux_course, "Product Design Studio", Decimal("26000.00"), True, ["ux_res", "ux_figma"])
-
-        # 5. Batches (Note: empty schedule keeps auto-sync from inventing filler sessions over curated topics)
         batches = {}
         batch_specs = [
-            ("b_fs_react", fs_course, modules["fs_react"], "FS-React-Morning", today - timedelta(days=20), today + timedelta(days=30), Batch.Status.ACTIVE, ["arjun", "meera"]),
-            ("b_fs_django", fs_course, modules["fs_django"], "FS-Django-Midday", today - timedelta(days=18), today + timedelta(days=35), Batch.Status.ACTIVE, ["arjun"]),
-            ("b_fs_db_done", fs_course, modules["fs_db"], "FS-DB-Completed", today - timedelta(days=52), today - timedelta(days=10), Batch.Status.COMPLETED, ["meera"]),
-            ("b_ds_py", ds_course, modules["ds_py"], "DS-Python-Afternoon", today - timedelta(days=19), today + timedelta(days=40), Batch.Status.ACTIVE, ["kavita"]),
-            ("b_ds_ml", ds_course, modules["ds_ml"], "DS-ML-Evening", today - timedelta(days=14), today + timedelta(days=45), Batch.Status.ACTIVE, ["kavita"]),
-            ("b_cy_net", cy_course, modules["cy_net"], "CY-NetSec-Cohort", today - timedelta(days=16), today + timedelta(days=35), Batch.Status.ACTIVE, ["sneha"]),
-            ("b_ux_figma", ux_course, modules["ux_figma"], "UX-Figma-Studio", today - timedelta(days=12), today + timedelta(days=30), Batch.Status.ACTIVE, ["rohan"]),
-            ("b_ts_k8s_plan", ts_course, modules["ts_k8s"], "TS-K8s-Upcoming", today + timedelta(days=7), today + timedelta(days=60), Batch.Status.PLANNED, ["meera"]),
+            ("b_md_pyfs", ("Master Diploma", "Masters in Python Full Stack Development"), 3, "MD-PyFS-Django-Morning", today - timedelta(days=18), today + timedelta(days=45), Batch.Status.ACTIVE, ["pranjal", "tushar"]),
+            ("b_ds_pbi", ("Data Science / IT", "Power BI"), 0, "DS-PowerBI-Afternoon", today - timedelta(days=15), today + timedelta(days=30), Batch.Status.ACTIVE, ["pranjal"]),
+            ("b_mech_sw", ("Mechanical", "Solidworks"), 0, "MECH-SolidWorks-Morning", today - timedelta(days=20), today + timedelta(days=35), Batch.Status.ACTIVE, ["nitin"]),
+            ("b_arch_rev", ("Architectural BIM", "Revit Architecture"), 0, "ARCH-RevitBIM-Midday", today - timedelta(days=16), today + timedelta(days=38), Batch.Status.ACTIVE, ["pallavi"]),
+            ("b_civ_staad", ("Civil BIM", "Staad Pro"), 0, "CIV-STAADPro-Evening", today - timedelta(days=14), today + timedelta(days=40), Batch.Status.ACTIVE, ["saurabh"]),
+            ("b_int_max", ("Interior Design", "3Ds Max"), 0, "INT-3DsMax-Studio", today - timedelta(days=45), today - timedelta(days=8), Batch.Status.COMPLETED, ["manasi"]),
+            ("b_auto_plc", ("Industrial Automation", "PLC Scada"), 0, "AUTO-PLC-Scada-Batch", today - timedelta(days=12), today + timedelta(days=32), Batch.Status.ACTIVE, ["onkar"]),
+            ("b_gfx_ps", ("Graphic Design", "Adobe Photoshop"), 0, "GFX-Photoshop-Upcoming", today + timedelta(days=6), today + timedelta(days=60), Batch.Status.PLANNED, ["kalyani"]),
         ]
-        for key, course, module, name, start_d, end_d, status_val, fac_keys in batch_specs:
+        for key, c_key, mod_idx, name, start_d, end_d, status_val, fac_keys in batch_specs:
+            course = courses_by_key[c_key]
+            mod = get_mod(c_key[0], c_key[1], mod_idx)
             batch = Batch.objects.create(
                 course=course,
-                module=module,
+                module=mod,
                 name=name,
                 start_date=start_d,
                 end_date=end_d,
@@ -260,20 +408,22 @@ class Command(BaseCommand):
             batch.faculty.set([faculty[fk] for fk in fac_keys])
             batches[key] = batch
 
-        # 6. Students + Accounts (10 Active + 1 Archived)
+        # 4. Seed fresh Students (12 Active + 1 Archived)
         students = {}
         student_specs = [
-            ("aarav", "MIT-2026-001", "Aarav Sharma", "aarav.sharma@student.mit-erp.edu", "+91 99001 10001", "Full Stack Engineering", today - timedelta(days=24), Student.Status.ACTIVE),
-            ("priya", "MIT-2026-002", "Priya Verma", "priya.verma@student.mit-erp.edu", "+91 99001 10002", "Full Stack Engineering", today - timedelta(days=22), Student.Status.ACTIVE),
-            ("vikram", "MIT-2026-003", "Vikram Joshi", "vikram.joshi@student.mit-erp.edu", "+91 99001 10003", "Full Stack Engineering", today - timedelta(days=21), Student.Status.ACTIVE),
-            ("ananya", "MIT-2026-004", "Ananya Nair", "ananya.nair@student.mit-erp.edu", "+91 99001 10004", "Data Science & AI", today - timedelta(days=23), Student.Status.ACTIVE),
-            ("kabir", "MIT-2026-005", "Kabir Malhotra", "kabir.malhotra@student.mit-erp.edu", "+91 99001 10005", "Data Science & AI", today - timedelta(days=19), Student.Status.ACTIVE),
-            ("riya", "MIT-2026-006", "Riya Chatterjee", "riya.chatterjee@student.mit-erp.edu", "+91 99001 10006", "Cybersecurity & Cloud", today - timedelta(days=18), Student.Status.ACTIVE),
-            ("siddharth", "MIT-2026-007", "Siddharth Rao", "siddharth.rao@student.mit-erp.edu", "+91 99001 10007", "Cybersecurity & Cloud", today - timedelta(days=17), Student.Status.ACTIVE),
-            ("neha", "MIT-2026-008", "Neha Kapoor", "neha.kapoor@student.mit-erp.edu", "+91 99001 10008", "UI/UX & Product Design", today - timedelta(days=15), Student.Status.ACTIVE),
-            ("devansh", "MIT-2026-009", "Devansh Patel", "devansh.patel@student.mit-erp.edu", "+91 99001 10009", "UI/UX & Product Design", today - timedelta(days=14), Student.Status.ACTIVE),
-            ("ishita", "MIT-2026-010", "Ishita Bose", "ishita.bose@student.mit-erp.edu", "+91 99001 10010", "Data Science & AI", today - timedelta(days=3), Student.Status.ACTIVE),
-            ("karan_arch", "MIT-2026-011", "Karan Gill", "karan.gill@student.mit-erp.edu", "+91 99001 10011", "Cybersecurity & Cloud", today - timedelta(days=60), Student.Status.ARCHIVED),
+            ("aditya", "MIT-2026-101", "Aditya Kadam", "aditya.kadam@student-mit.test", "+91 98190 50101", "Master Diploma", today - timedelta(days=24), Student.Status.ACTIVE),
+            ("saloni", "MIT-2026-102", "Saloni Parab", "saloni.parab@student-mit.test", "+91 98190 50102", "Data Science / IT", today - timedelta(days=22), Student.Status.ACTIVE),
+            ("hrishikesh", "MIT-2026-103", "Hrishikesh More", "hrishikesh.more@student-mit.test", "+91 98190 50103", "Mechanical", today - timedelta(days=21), Student.Status.ACTIVE),
+            ("tanmay", "MIT-2026-104", "Tanmay Shinde", "tanmay.shinde@student-mit.test", "+91 98190 50104", "Mechanical", today - timedelta(days=20), Student.Status.ACTIVE),
+            ("kshitija", "MIT-2026-105", "Kshitija Sawant", "kshitija.sawant@student-mit.test", "+91 98190 50105", "Architectural BIM", today - timedelta(days=19), Student.Status.ACTIVE),
+            ("pratik", "MIT-2026-106", "Pratik Gaikwad", "pratik.gaikwad@student-mit.test", "+91 98190 50106", "Civil BIM", today - timedelta(days=18), Student.Status.ACTIVE),
+            ("sayali", "MIT-2026-107", "Sayali Chavan", "sayali.chavan@student-mit.test", "+91 98190 50107", "Interior Design", today - timedelta(days=16), Student.Status.ACTIVE),
+            ("nikhil", "MIT-2026-108", "Nikhil Pawar", "nikhil.pawar@student-mit.test", "+91 98190 50108", "Industrial Automation", today - timedelta(days=15), Student.Status.ACTIVE),
+            ("ashwini", "MIT-2026-109", "Ashwini Salunkhe", "ashwini.salunkhe@student-mit.test", "+91 98190 50109", "Graphic Design", today - timedelta(days=12), Student.Status.ACTIVE),
+            ("omkar_v", "MIT-2026-110", "Omkar Vichare", "omkar.vichare@student-mit.test", "+91 98190 50110", "Data Science / IT", today - timedelta(days=11), Student.Status.ACTIVE),
+            ("vaishnavi", "MIT-2026-111", "Vaishnavi Thakur", "vaishnavi.thakur@student-mit.test", "+91 98190 50111", "Architectural BIM", today - timedelta(days=10), Student.Status.ACTIVE),
+            ("yashwant", "MIT-2026-112", "Yashwant Naik", "yashwant.naik@student-mit.test", "+91 98190 50112", "Vocational Courses", today - timedelta(days=8), Student.Status.ACTIVE),
+            ("rohit_arch", "MIT-2026-113", "Rohit Kulkarni", "rohit.kulkarni@student-mit.test", "+91 98190 50113", "Mechanical", today - timedelta(days=60), Student.Status.ARCHIVED),
         ]
         for key, adm_no, name, email, mobile, dept_name, adm_date, st_status in student_specs:
             user = User.objects.create_user(
@@ -296,18 +446,17 @@ class Command(BaseCommand):
                 status=st_status,
             )
 
-        # 7. Enrollments, EnrollmentModules, FeeRecords & Multi-Date Payments
+        # 5. Enrollments, EnrollmentModules, FeeRecords & Multi-Date Payments
         enroll_mod_map = {}
 
         def enroll_student(
             key,
             student_key,
-            course,
+            course_key,
             package,
             selection_type,
             enrolled_days_ago,
-            module_batch_pairs,
-            base_fee,
+            mod_batch_map,
             discount_amount,
             discount_reason,
             due_in_days,
@@ -315,6 +464,8 @@ class Command(BaseCommand):
             fee_status="OPEN",
         ):
             student = students[student_key]
+            course = courses_by_key[course_key]
+            base_fee = package.fee if package else course.standard_fee
             total_fee = max(base_fee - discount_amount, Decimal("0.00"))
             enr = Enrollment.objects.create(
                 student=student,
@@ -325,13 +476,14 @@ class Command(BaseCommand):
                 agreed_fee=total_fee,
                 status=Enrollment.Status.ACTIVE,
             )
-            for mod_key, batch_key in module_batch_pairs:
+            for mod_idx, mod in enumerate(modules_by_course[course_key]):
+                b_key = mod_batch_map.get(mod_idx)
                 em = EnrollmentModule.objects.create(
                     enrollment=enr,
-                    module=modules[mod_key],
-                    batch=batches[batch_key] if batch_key else None,
+                    module=mod,
+                    batch=batches[b_key] if b_key else None,
                 )
-                enroll_mod_map[(key, mod_key)] = em
+                enroll_mod_map[(key, mod_idx)] = em
 
             fee = FeeRecord.objects.create(
                 enrollment=enr,
@@ -343,7 +495,7 @@ class Command(BaseCommand):
             )
             for days_ago, hour, amount, method, ref, remarks in payments_spec:
                 paid_dt = timezone.make_aware(
-                    datetime.combine(today - timedelta(days=days_ago), time(hour, 30)),
+                    datetime.combine(today - timedelta(days=days_ago), time(hour, 15)),
                     now_local.tzinfo,
                 )
                 Payment.objects.create(
@@ -359,236 +511,242 @@ class Command(BaseCommand):
             return enr, fee
 
         enroll_student(
-            key="aarav_fs",
-            student_key="aarav",
-            course=fs_course,
-            package=pkg_fs_backend,
+            key="aditya_pyfs",
+            student_key="aditya",
+            course_key=("Master Diploma", "Masters in Python Full Stack Development"),
+            package=default_pkg_by_course[("Master Diploma", "Masters in Python Full Stack Development")],
             selection_type=Enrollment.SelectionType.FIXED,
             enrolled_days_ago=22,
-            module_batch_pairs=[("fs_django", "b_fs_django"), ("fs_db", "b_fs_db_done")],
-            base_fee=Decimal("28000.00"),
-            discount_amount=Decimal("3000.00"),
-            discount_reason="Early Bird Scholarship",
-            due_in_days=-2,
-            payments_spec=[
-                (18, 11, Decimal("15000.00"), "BANK", "NEFT-2026-8812", "First installment verified"),
-                (6, 15, Decimal("10000.00"), "CARD", "VISA-4419", "Final balance cleared"),
-            ],
-        )
-        enroll_student(
-            key="aarav_ts",
-            student_key="aarav",
-            course=ts_course,
-            package=pkg_ts_default,
-            selection_type=Enrollment.SelectionType.FIXED,
-            enrolled_days_ago=10,
-            module_batch_pairs=[("ts_core", None), ("ts_k8s", "b_ts_k8s_plan")],
-            base_fee=Decimal("32000.00"),
-            discount_amount=Decimal("2000.00"),
-            discount_reason="Dual Course Merit Rebate",
-            due_in_days=14,
-            payments_spec=[
-                (4, 12, Decimal("12000.00"), "BANK", "UPI-992104", "Booking tranche"),
-            ],
-        )
-        enroll_student(
-            key="priya_fs",
-            student_key="priya",
-            course=fs_course,
-            package=pkg_fs_default,
-            selection_type=Enrollment.SelectionType.FIXED,
-            enrolled_days_ago=20,
-            module_batch_pairs=[("fs_react", "b_fs_react"), ("fs_django", "b_fs_django"), ("fs_db", "b_fs_db_done")],
-            base_fee=Decimal("42000.00"),
+            mod_batch_map={3: "b_md_pyfs"},
             discount_amount=Decimal("4000.00"),
-            discount_reason="Alumni Referral Grant",
-            due_in_days=10,
-            payments_spec=[
-                (15, 10, Decimal("18000.00"), "CASH", "RCPT-1041", "Admission counter payment"),
-                (2, 16, Decimal("8000.00"), "BANK", "IMPS-77431", "Second installment"),
-            ],
-        )
-        enroll_student(
-            key="vikram_fs",
-            student_key="vikram",
-            course=fs_course,
-            package=pkg_fs_default,
-            selection_type=Enrollment.SelectionType.FIXED,
-            enrolled_days_ago=19,
-            module_batch_pairs=[("fs_react", "b_fs_react"), ("fs_django", "b_fs_django"), ("fs_db", None)],
-            base_fee=Decimal("42000.00"),
-            discount_amount=Decimal("0.00"),
-            discount_reason="",
-            due_in_days=5,
-            payments_spec=[],
-        )
-        enroll_student(
-            key="ananya_ds",
-            student_key="ananya",
-            course=ds_course,
-            package=pkg_ds_default,
-            selection_type=Enrollment.SelectionType.FIXED,
-            enrolled_days_ago=21,
-            module_batch_pairs=[("ds_py", "b_ds_py"), ("ds_ml", "b_ds_ml"), ("ds_dl", None)],
-            base_fee=Decimal("48000.00"),
-            discount_amount=Decimal("6000.00"),
-            discount_reason="Women in AI Fellowship",
+            discount_reason="Thane Campus Merit Grant",
             due_in_days=-1,
             payments_spec=[
-                (20, 11, Decimal("15000.00"), "BANK", "NEFT-5501", "Tranche 1"),
-                (10, 14, Decimal("15000.00"), "CARD", "MC-8820", "Tranche 2"),
-                (1, 17, Decimal("12000.00"), "BANK", "UPI-61820", "Final tranche"),
+                (18, 11, Decimal("24000.00"), "BANK", "NEFT-MIT-1101", "Admission tranche"),
+                (5, 16, Decimal("20000.00"), "CARD", "VISA-9921", "Balance cleared"),
             ],
         )
         enroll_student(
-            key="kabir_ds",
-            student_key="kabir",
-            course=ds_course,
-            package=pkg_ds_combo,
-            selection_type=Enrollment.SelectionType.CUSTOM,
-            enrolled_days_ago=17,
-            module_batch_pairs=[("ds_py", "b_ds_py"), ("ds_ml", "b_ds_ml"), ("ts_k8s", "b_ts_k8s_plan")],
-            base_fee=Decimal("64000.00"),
-            discount_amount=Decimal("4000.00"),
-            discount_reason="Founder Week Offer",
+            key="saloni_pyfs",
+            student_key="saloni",
+            course_key=("Master Diploma", "Masters in Python Full Stack Development"),
+            package=default_pkg_by_course[("Master Diploma", "Masters in Python Full Stack Development")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=20,
+            mod_batch_map={3: "b_md_pyfs"},
+            discount_amount=Decimal("2000.00"),
+            discount_reason="Early Bird Concession",
             due_in_days=12,
             payments_spec=[
-                (12, 13, Decimal("25000.00"), "CARD", "AMEX-3109", "Initial tuition deposit"),
-                (3, 11, Decimal("10000.00"), "CASH", "RCPT-1088", "Partial counter receipt"),
+                (14, 12, Decimal("25000.00"), "BANK", "UPI-MIT-2204", "First installment"),
             ],
         )
         enroll_student(
-            key="riya_cy",
-            student_key="riya",
-            course=cy_course,
-            package=pkg_cy_default,
+            key="saloni_pbi",
+            student_key="saloni",
+            course_key=("Data Science / IT", "Power BI"),
+            package=default_pkg_by_course[("Data Science / IT", "Power BI")],
             selection_type=Enrollment.SelectionType.FIXED,
             enrolled_days_ago=16,
-            module_batch_pairs=[("cy_net", "b_cy_net"), ("cy_pentest", None)],
-            base_fee=Decimal("38000.00"),
-            discount_amount=Decimal("38000.00"),
-            discount_reason="100% Dean Merit Waiver",
+            mod_batch_map={0: "b_ds_pbi"},
+            discount_amount=Decimal("1000.00"),
+            discount_reason="Add-on Course Rebate",
+            due_in_days=8,
+            payments_spec=[
+                (10, 14, Decimal("8000.00"), "CASH", "RCPT-MIT-301", "Partial fee"),
+            ],
+        )
+        enroll_student(
+            key="omkar_pbi",
+            student_key="omkar_v",
+            course_key=("Data Science / IT", "Power BI"),
+            package=default_pkg_by_course[("Data Science / IT", "Power BI")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=14,
+            mod_batch_map={0: "b_ds_pbi"},
+            discount_amount=Decimal("0.00"),
+            discount_reason="",
+            due_in_days=6,
+            payments_spec=[
+                (9, 15, Decimal("14000.00"), "BANK", "IMPS-MIT-4410", "Paid in full"),
+            ],
+        )
+        enroll_student(
+            key="hrishikesh_sw",
+            student_key="hrishikesh",
+            course_key=("Mechanical", "Solidworks"),
+            package=default_pkg_by_course[("Mechanical", "Solidworks")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=20,
+            mod_batch_map={0: "b_mech_sw"},
+            discount_amount=Decimal("1500.00"),
+            discount_reason="Engineering Student Discount",
+            due_in_days=5,
+            payments_spec=[
+                (15, 10, Decimal("10000.00"), "BANK", "UPI-MIT-5102", "Booking installment"),
+            ],
+        )
+        enroll_student(
+            key="tanmay_sw",
+            student_key="tanmay",
+            course_key=("Mechanical", "Solidworks"),
+            package=default_pkg_by_course[("Mechanical", "Solidworks")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=19,
+            mod_batch_map={0: "b_mech_sw"},
+            discount_amount=Decimal("0.00"),
+            discount_reason="",
+            due_in_days=10,
+            payments_spec=[
+                (12, 13, Decimal("18000.00"), "CARD", "MC-MIT-6120", "Full payment"),
+            ],
+        )
+        enroll_student(
+            key="kshitija_rev",
+            student_key="kshitija",
+            course_key=("Architectural BIM", "Revit Architecture"),
+            package=default_pkg_by_course[("Architectural BIM", "Revit Architecture")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=17,
+            mod_batch_map={0: "b_arch_rev"},
+            discount_amount=Decimal("2000.00"),
+            discount_reason="BIM Workshop Offer",
+            due_in_days=9,
+            payments_spec=[
+                (11, 16, Decimal("12000.00"), "CASH", "RCPT-MIT-715", "Seat confirmation"),
+            ],
+        )
+        enroll_student(
+            key="vaishnavi_rev",
+            student_key="vaishnavi",
+            course_key=("Architectural BIM", "Revit Architecture"),
+            package=default_pkg_by_course[("Architectural BIM", "Revit Architecture")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=16,
+            mod_batch_map={0: "b_arch_rev"},
+            discount_amount=Decimal("20000.00"),
+            discount_reason="100% Merit Scholarship Waiver",
             due_in_days=0,
             payments_spec=[],
             fee_status="WAIVED",
         )
         enroll_student(
-            key="siddharth_cy",
-            student_key="siddharth",
-            course=cy_course,
-            package=pkg_cy_default,
+            key="pratik_staad",
+            student_key="pratik",
+            course_key=("Civil BIM", "Staad Pro"),
+            package=default_pkg_by_course[("Civil BIM", "Staad Pro")],
             selection_type=Enrollment.SelectionType.FIXED,
             enrolled_days_ago=15,
-            module_batch_pairs=[("cy_net", "b_cy_net"), ("cy_pentest", None)],
-            base_fee=Decimal("38000.00"),
-            discount_amount=Decimal("3000.00"),
-            discount_reason="Academic Excellence Discount",
-            due_in_days=9,
-            payments_spec=[
-                (9, 15, Decimal("20000.00"), "BANK", "NEFT-9134", "First semester fee"),
-            ],
-        )
-        enroll_student(
-            key="neha_ux",
-            student_key="neha",
-            course=ux_course,
-            package=pkg_ux_default,
-            selection_type=Enrollment.SelectionType.FIXED,
-            enrolled_days_ago=14,
-            module_batch_pairs=[("ux_res", None), ("ux_figma", "b_ux_figma")],
-            base_fee=Decimal("26000.00"),
+            mod_batch_map={0: "b_civ_staad"},
             discount_amount=Decimal("0.00"),
             discount_reason="",
-            due_in_days=-3,
+            due_in_days=-2,
+            payments_spec=[],
+        )
+        enroll_student(
+            key="sayali_int",
+            student_key="sayali",
+            course_key=("Interior Design", "3Ds Max"),
+            package=default_pkg_by_course[("Interior Design", "3Ds Max")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=40,
+            mod_batch_map={0: "b_int_max"},
+            discount_amount=Decimal("2000.00"),
+            discount_reason="Festival Concession",
+            due_in_days=-10,
             payments_spec=[
-                (11, 10, Decimal("16000.00"), "CASH", "RCPT-1064", "Studio seat confirmation"),
-                (5, 16, Decimal("10000.00"), "CARD", "VISA-7204", "Cleared full studio fee"),
+                (35, 11, Decimal("16000.00"), "BANK", "NEFT-MIT-8091", "Full course settlement"),
             ],
         )
         enroll_student(
-            key="devansh_ux",
-            student_key="devansh",
-            course=ux_course,
-            package=pkg_ux_default,
+            key="nikhil_plc",
+            student_key="nikhil",
+            course_key=("Industrial Automation", "PLC Scada"),
+            package=default_pkg_by_course[("Industrial Automation", "PLC Scada")],
             selection_type=Enrollment.SelectionType.FIXED,
             enrolled_days_ago=13,
-            module_batch_pairs=[("ux_res", None), ("ux_figma", "b_ux_figma")],
-            base_fee=Decimal("26000.00"),
+            mod_batch_map={0: "b_auto_plc"},
             discount_amount=Decimal("2000.00"),
-            discount_reason="Portfolio Grant",
-            due_in_days=7,
+            discount_reason="Diploma Lab Rebate",
+            due_in_days=14,
             payments_spec=[
-                (7, 14, Decimal("10000.00"), "OTHER", "DD-44210", "Demand draft deposit"),
+                (8, 12, Decimal("12000.00"), "OTHER", "DD-MIT-9912", "Initial demand draft"),
+            ],
+        )
+        enroll_student(
+            key="ashwini_ps",
+            student_key="ashwini",
+            course_key=("Graphic Design", "Adobe Photoshop"),
+            package=default_pkg_by_course[("Graphic Design", "Adobe Photoshop")],
+            selection_type=Enrollment.SelectionType.FIXED,
+            enrolled_days_ago=7,
+            mod_batch_map={0: "b_gfx_ps"},
+            discount_amount=Decimal("1000.00"),
+            discount_reason="Creative Track Discount",
+            due_in_days=15,
+            payments_spec=[
+                (4, 15, Decimal("6500.00"), "BANK", "UPI-MIT-9940", "Registration fee"),
             ],
         )
 
-        # 8. ClassSessions & Attendance (Past 18 days + Today + Upcoming planned)
-        # Ensure multiple batches share calendar days for rich multi-batch calendar popovers and stacked report charts.
+        # 6. ClassSessions & Attendance across departments
         session_defs = [
-            # Completed DB batch (historical sessions)
-            ("b_fs_db_done", 45, time(10, 0), time(11, 30), "Relational Modeling & Normalization", "arjun", [("aarav_fs", "fs_db"), ("priya_fs", "fs_db")]),
-            ("b_fs_db_done", 38, time(10, 0), time(11, 30), "InnoDB Indexes & Query Plans", "meera", [("aarav_fs", "fs_db"), ("priya_fs", "fs_db")]),
-            ("b_fs_db_done", 28, time(10, 0), time(11, 30), "Transactions & Locking", "meera", [("aarav_fs", "fs_db"), ("priya_fs", "fs_db")]),
-            ("b_fs_db_done", 18, time(10, 0), time(11, 30), "Zero-Downtime Migrations Review", "meera", [("aarav_fs", "fs_db"), ("priya_fs", "fs_db")]),
+            # Completed Interior 3ds Max cohort
+            ("b_int_max", 40, time(10, 0), time(11, 30), "Poly Modeling Interior Furniture", "manasi", [("sayali_int", 0)]),
+            ("b_int_max", 30, time(10, 0), time(11, 30), "Camera Composition & Interior Lighting", "manasi", [("sayali_int", 0)]),
+            ("b_int_max", 20, time(10, 0), time(11, 30), "Photorealistic Room Walkthrough", "manasi", [("sayali_int", 0)]),
 
-            # FS-React-Morning
-            ("b_fs_react", 18, time(9, 0), time(10, 30), "Component Composition & Hooks", "arjun", [("priya_fs", "fs_react"), ("vikram_fs", "fs_react")]),
-            ("b_fs_react", 14, time(9, 0), time(10, 30), "State Management & Context", "arjun", [("priya_fs", "fs_react"), ("vikram_fs", "fs_react")]),
-            ("b_fs_react", 10, time(9, 0), time(10, 30), "Async Forms & Optimistic UI", "meera", [("priya_fs", "fs_react"), ("vikram_fs", "fs_react")]),
-            ("b_fs_react", 6, time(9, 0), time(10, 30), "Routing, Code Splitting & Charts", "arjun", [("priya_fs", "fs_react"), ("vikram_fs", "fs_react")]),
-            ("b_fs_react", 2, time(9, 0), time(10, 30), "Accessible Data Tables & Modals", "meera", [("priya_fs", "fs_react"), ("vikram_fs", "fs_react")]),
-            ("b_fs_react", 0, time(0, 15), time(23, 45), "Live React Performance Clinic", "arjun", [("priya_fs", "fs_react"), ("vikram_fs", "fs_react")]),
-            ("b_fs_react", -2, time(9, 0), time(10, 30), "Upcoming: Automated UI Testing", "arjun", []),
+            # MD-PyFS-Django-Morning
+            ("b_md_pyfs", 16, time(9, 30), time(11, 0), "Django Models, Migrations & ORM", "pranjal", [("aditya_pyfs", 3), ("saloni_pyfs", 3)]),
+            ("b_md_pyfs", 12, time(9, 30), time(11, 0), "DRF Serializers & Role Permissions", "pranjal", [("aditya_pyfs", 3), ("saloni_pyfs", 3)]),
+            ("b_md_pyfs", 8, time(9, 30), time(11, 0), "JWT Auth & API Rate Limiting", "tushar", [("aditya_pyfs", 3), ("saloni_pyfs", 3)]),
+            ("b_md_pyfs", 3, time(9, 30), time(11, 0), "Deployment & MySQL Tuning", "pranjal", [("aditya_pyfs", 3), ("saloni_pyfs", 3)]),
+            ("b_md_pyfs", 0, time(0, 15), time(23, 45), "Live Full Stack Capstone Review", "pranjal", [("aditya_pyfs", 3), ("saloni_pyfs", 3)]),
+            ("b_md_pyfs", -2, time(9, 30), time(11, 0), "Upcoming: CI/CD & Cloud Hosting", "tushar", []),
 
-            # FS-Django-Midday
-            ("b_fs_django", 16, time(11, 30), time(13, 0), "ORM QuerySets & Prefetching", "arjun", [("aarav_fs", "fs_django"), ("priya_fs", "fs_django"), ("vikram_fs", "fs_django")]),
-            ("b_fs_django", 12, time(11, 30), time(13, 0), "DRF Serializers & Validation", "arjun", [("aarav_fs", "fs_django"), ("priya_fs", "fs_django"), ("vikram_fs", "fs_django")]),
-            ("b_fs_django", 8, time(11, 30), time(13, 0), "Permissions, JWT & Throttling", "arjun", [("aarav_fs", "fs_django"), ("priya_fs", "fs_django"), ("vikram_fs", "fs_django")]),
-            ("b_fs_django", 4, time(11, 30), time(13, 0), "Atomic Fee & Payment Ledgers", "arjun", [("aarav_fs", "fs_django"), ("priya_fs", "fs_django"), ("vikram_fs", "fs_django")]),
-            ("b_fs_django", 0, time(11, 30), time(13, 0), "API Caching & OpenAPI Schema", "arjun", [("aarav_fs", "fs_django"), ("priya_fs", "fs_django"), ("vikram_fs", "fs_django")]),
-            ("b_fs_django", -3, time(11, 30), time(13, 0), "Upcoming: Production Deployment", "arjun", []),
+            # DS-PowerBI-Afternoon
+            ("b_ds_pbi", 14, time(14, 0), time(15, 30), "Power Query ETL Transformations", "pranjal", [("saloni_pbi", 0), ("omkar_pbi", 0)]),
+            ("b_ds_pbi", 10, time(14, 0), time(15, 30), "Star Schema Data Modeling", "pranjal", [("saloni_pbi", 0), ("omkar_pbi", 0)]),
+            ("b_ds_pbi", 6, time(14, 0), time(15, 30), "DAX Time Intelligence Functions", "pranjal", [("saloni_pbi", 0), ("omkar_pbi", 0)]),
+            ("b_ds_pbi", 2, time(14, 0), time(15, 30), "Executive KPI Dashboard Design", "pranjal", [("saloni_pbi", 0), ("omkar_pbi", 0)]),
+            ("b_ds_pbi", -3, time(14, 0), time(15, 30), "Upcoming: Row-Level Security & Publishing", "pranjal", []),
 
-            # DS-Python-Afternoon
-            ("b_ds_py", 18, time(14, 0), time(15, 30), "Vectorized NumPy & Pandas", "kavita", [("ananya_ds", "ds_py"), ("kabir_ds", "ds_py")]),
-            ("b_ds_py", 14, time(14, 0), time(15, 30), "Probability Distributions & CLT", "kavita", [("ananya_ds", "ds_py"), ("kabir_ds", "ds_py")]),
-            ("b_ds_py", 9, time(14, 0), time(15, 30), "Hypothesis Testing & A/B Labs", "kavita", [("ananya_ds", "ds_py"), ("kabir_ds", "ds_py")]),
-            ("b_ds_py", 5, time(14, 0), time(15, 30), "Exploratory Data Storytelling", "kavita", [("ananya_ds", "ds_py"), ("kabir_ds", "ds_py")]),
-            ("b_ds_py", 1, time(14, 0), time(15, 30), "Feature Engineering Pipelines", "kavita", [("ananya_ds", "ds_py"), ("kabir_ds", "ds_py")]),
-            ("b_ds_py", 0, time(14, 0), time(15, 30), "Model Drift & Evaluation Metrics", "kavita", [("ananya_ds", "ds_py"), ("kabir_ds", "ds_py")]),
-            ("b_ds_py", -4, time(14, 0), time(15, 30), "Upcoming: Time Series Forecasting", "kavita", []),
+            # MECH-SolidWorks-Morning
+            ("b_mech_sw", 16, time(10, 0), time(11, 30), "Parametric Sketch Relations & Extrudes", "nitin", [("hrishikesh_sw", 0), ("tanmay_sw", 0)]),
+            ("b_mech_sw", 12, time(10, 0), time(11, 30), "Revolved Features & Pattern Tools", "nitin", [("hrishikesh_sw", 0), ("tanmay_sw", 0)]),
+            ("b_mech_sw", 7, time(10, 0), time(11, 30), "Sheet Metal Bends & Forming", "nitin", [("hrishikesh_sw", 0), ("tanmay_sw", 0)]),
+            ("b_mech_sw", 3, time(10, 0), time(11, 30), "Industrial Assembly Mates & BOM", "nitin", [("hrishikesh_sw", 0), ("tanmay_sw", 0)]),
+            ("b_mech_sw", -2, time(10, 0), time(11, 30), "Upcoming: Exploded Views & Production Drawings", "nitin", []),
 
-            # DS-ML-Evening
-            ("b_ds_ml", 12, time(16, 0), time(17, 30), "Regularized Linear Models", "kavita", [("ananya_ds", "ds_ml"), ("kabir_ds", "ds_ml")]),
-            ("b_ds_ml", 8, time(16, 0), time(17, 30), "Tree Ensembles & XGBoost", "kavita", [("ananya_ds", "ds_ml"), ("kabir_ds", "ds_ml")]),
-            ("b_ds_ml", 4, time(16, 0), time(17, 30), "Cross-Validation & Tuning", "kavita", [("ananya_ds", "ds_ml"), ("kabir_ds", "ds_ml")]),
-            ("b_ds_ml", 2, time(16, 0), time(17, 30), "Explainability with SHAP", "kavita", [("ananya_ds", "ds_ml"), ("kabir_ds", "ds_ml")]),
-            ("b_ds_ml", -2, time(16, 0), time(17, 30), "Upcoming: Clustering & PCA", "kavita", []),
+            # ARCH-RevitBIM-Midday
+            ("b_arch_rev", 14, time(12, 0), time(13, 30), "Levels, Grids & Architectural Walls", "pallavi", [("kshitija_rev", 0), ("vaishnavi_rev", 0)]),
+            ("b_arch_rev", 8, time(12, 0), time(13, 30), "Curtain Walls, Stairs & Railings", "pallavi", [("kshitija_rev", 0), ("vaishnavi_rev", 0)]),
+            ("b_arch_rev", 4, time(12, 0), time(13, 30), "Parametric BIM Families & Schedules", "pallavi", [("kshitija_rev", 0), ("vaishnavi_rev", 0)]),
+            ("b_arch_rev", 0, time(12, 0), time(13, 30), "BIM Sheet Sets & Walkthrough Render", "pallavi", [("kshitija_rev", 0), ("vaishnavi_rev", 0)]),
 
-            # CY-NetSec-Cohort
-            ("b_cy_net", 14, time(15, 0), time(16, 30), "TCP/IP Packet Analysis", "sneha", [("riya_cy", "cy_net"), ("siddharth_cy", "cy_net")]),
-            ("b_cy_net", 10, time(15, 0), time(16, 30), "Firewall Rules & IDS Tuning", "sneha", [("riya_cy", "cy_net"), ("siddharth_cy", "cy_net")]),
-            ("b_cy_net", 6, time(15, 0), time(16, 30), "TLS Hardening & PKI", "sneha", [("riya_cy", "cy_net"), ("siddharth_cy", "cy_net")]),
-            ("b_cy_net", 1, time(15, 0), time(16, 30), "Zero Trust Network Lab", "sneha", [("riya_cy", "cy_net"), ("siddharth_cy", "cy_net")]),
-            ("b_cy_net", 0, time(15, 0), time(16, 30), "Incident Triage Walkthrough", "sneha", [("riya_cy", "cy_net"), ("siddharth_cy", "cy_net")]),
+            # CIV-STAADPro-Evening
+            ("b_civ_staad", 12, time(17, 0), time(18, 30), "RCC Building Geometry & Node Grids", "saurabh", [("pratik_staad", 0)]),
+            ("b_civ_staad", 7, time(17, 0), time(18, 30), "Dead, Live & Wind Load Combinations", "saurabh", [("pratik_staad", 0)]),
+            ("b_civ_staad", 2, time(17, 0), time(18, 30), "IS 456 Concrete Beam & Column Design", "saurabh", [("pratik_staad", 0)]),
 
-            # UX-Figma-Studio
-            ("b_ux_figma", 10, time(11, 0), time(12, 30), "Design Tokens & Grid Rhythm", "rohan", [("neha_ux", "ux_figma"), ("devansh_ux", "ux_figma")]),
-            ("b_ux_figma", 6, time(11, 0), time(12, 30), "Auto-Layout Component Variants", "rohan", [("neha_ux", "ux_figma"), ("devansh_ux", "ux_figma")]),
-            ("b_ux_figma", 2, time(11, 0), time(12, 30), "Interactive Micro-Prototypes", "rohan", [("neha_ux", "ux_figma"), ("devansh_ux", "ux_figma")]),
-            ("b_ux_figma", -3, time(11, 0), time(12, 30), "Upcoming: Usability Critique", "rohan", []),
+            # AUTO-PLC-Scada-Batch
+            ("b_auto_plc", 10, time(15, 0), time(16, 30), "PLC I/O Addressing & Ladder Logic", "onkar", [("nikhil_plc", 0)]),
+            ("b_auto_plc", 6, time(15, 0), time(16, 30), "Timers, Counters & Motor Interlocks", "onkar", [("nikhil_plc", 0)]),
+            ("b_auto_plc", 2, time(15, 0), time(16, 30), "SCADA Tag Database & Alarm Trends", "onkar", [("nikhil_plc", 0)]),
         ]
 
-        # Deterministic student attendance profiles so charts & <75% risk alerts are varied and realistic
         patterns = {
-            "aarav_fs": ["PRESENT", "PRESENT", "PRESENT", "LATE", "PRESENT"],
-            "priya_fs": ["PRESENT", "PRESENT", "LATE", "PRESENT", "LEAVE", "PRESENT"],
-            "vikram_fs": ["ABSENT", "PRESENT", "ABSENT", "LEAVE", "ABSENT", "LATE", "ABSENT"],
-            "ananya_ds": ["PRESENT", "PRESENT", "PRESENT", "PRESENT", "LATE"],
-            "kabir_ds": ["PRESENT", "LATE", "PRESENT", "ABSENT", "PRESENT", "PRESENT"],
-            "riya_cy": ["PRESENT", "PRESENT", "PRESENT", "LATE", "PRESENT"],
-            "siddharth_cy": ["PRESENT", "ABSENT", "PRESENT", "PRESENT", "LEAVE"],
-            "neha_ux": ["PRESENT", "PRESENT", "LATE", "PRESENT"],
-            "devansh_ux": ["ABSENT", "LEAVE", "PRESENT", "ABSENT"],
+            "aditya_pyfs": ["PRESENT", "PRESENT", "LATE", "PRESENT", "PRESENT"],
+            "saloni_pyfs": ["PRESENT", "LATE", "PRESENT", "PRESENT", "ABSENT"],
+            "saloni_pbi": ["PRESENT", "PRESENT", "LEAVE", "PRESENT"],
+            "omkar_pbi": ["PRESENT", "PRESENT", "PRESENT", "LATE"],
+            "hrishikesh_sw": ["PRESENT", "ABSENT", "PRESENT", "LATE"],
+            "tanmay_sw": ["PRESENT", "PRESENT", "PRESENT", "PRESENT"],
+            "kshitija_rev": ["PRESENT", "LATE", "PRESENT", "PRESENT"],
+            "vaishnavi_rev": ["PRESENT", "PRESENT", "ABSENT", "PRESENT"],
+            "pratik_staad": ["ABSENT", "LATE", "ABSENT"],
+            "sayali_int": ["PRESENT", "PRESENT", "PRESENT"],
+            "nikhil_plc": ["PRESENT", "LEAVE", "PRESENT"],
         }
         seq_counter = {k: 0 for k in patterns}
 
@@ -596,7 +754,6 @@ class Command(BaseCommand):
         attendance_created = 0
         for batch_key, days_ago, start_t, end_t, topic, fac_key, targets in session_defs:
             ses_date = today - timedelta(days=days_ago)
-            # Ensure scheduled times on today before current local time are marked only if already started
             creator_user = faculty[fac_key].user
             session = ClassSession.objects.create(
                 batch=batches[batch_key],
@@ -604,8 +761,8 @@ class Command(BaseCommand):
                 starts_at=start_t,
                 ends_at=end_t,
                 topic=topic,
-                notes=f"Guided lab session for {batches[batch_key].name}.",
-                remarks="Completed on schedule." if days_ago > 0 else ("Live session day." if days_ago == 0 else ""),
+                notes=f"Milestone Institute practical session for {batches[batch_key].name}.",
+                remarks="Completed on schedule." if days_ago > 0 else ("Today's live session." if days_ago == 0 else ""),
                 created_by=creator_user,
             )
             sessions_created += 1
@@ -614,16 +771,16 @@ class Command(BaseCommand):
             if days_ago < 0 or (days_ago == 0 and now_local < ses_start_dt):
                 continue
 
-            for enr_key, mod_key in targets:
-                em = enroll_mod_map[(enr_key, mod_key)]
+            for enr_key, mod_idx in targets:
+                em = enroll_mod_map[(enr_key, mod_idx)]
                 pat = patterns[enr_key]
                 idx = seq_counter[enr_key]
                 seq_counter[enr_key] += 1
                 att_status = pat[idx % len(pat)]
                 remark = {
                     "LATE": "Joined 10 mins after start",
-                    "LEAVE": "Approved prior leave note",
-                    "ABSENT": "Unexcused absence recorded",
+                    "LEAVE": "Prior leave approved",
+                    "ABSENT": "Unexcused absence",
                 }.get(att_status, "")
                 Attendance.objects.create(
                     session=session,
@@ -636,18 +793,26 @@ class Command(BaseCommand):
 
         AuditLog.objects.create(
             actor=admin_user,
-            action="RESET_AND_SEED_DEMO_DATA",
+            action="RESET_AND_SEED_MILESTONE_CATALOG",
             object_type="System",
             object_id="seed_demo_data",
-            description={"seeded_at": now_local.isoformat(), "students": len(students), "courses": 5},
+            description={
+                "source": "https://milestone.ac.in/",
+                "seeded_at": now_local.isoformat(),
+                "departments": len(departments),
+                "courses": len(courses_by_key),
+                "students": len(students),
+            },
         )
 
         return {
             "departments": len(departments),
+            "courses": len(courses_by_key),
+            "modules": modules_created,
+            "packages": packages_created,
             "faculty": len(faculty),
-            "courses": 5,
-            "batches": len(batches),
             "students": len(students),
+            "batches": len(batches),
             "sessions": sessions_created,
             "attendance": attendance_created,
             "payments": Payment.objects.count(),

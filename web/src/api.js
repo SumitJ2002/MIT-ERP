@@ -70,6 +70,35 @@ function formatApiError(body, statusCode, retryAfter) {
   return `The request could not be completed (HTTP ${statusCode}). Review the form fields and try again.`;
 }
 
+const listCache = new Map();
+const LIST_CACHE_MAX = 60;
+const LIST_CACHE_TTL_MS = 30000;
+
+export function readApiCache(key, { allowStale = false } = {}) {
+  const entry = listCache.get(key);
+  if (!entry) return null;
+  if (!allowStale && Date.now() - entry.ts > LIST_CACHE_TTL_MS) return null;
+  return entry.data;
+}
+
+export function writeApiCache(key, data) {
+  if (listCache.size >= LIST_CACHE_MAX) {
+    const oldestKey = listCache.keys().next().value;
+    if (oldestKey !== undefined) listCache.delete(oldestKey);
+  }
+  listCache.set(key, { ts: Date.now(), data });
+}
+
+export function invalidateApiCache(prefix = '') {
+  if (!prefix) {
+    listCache.clear();
+    return;
+  }
+  for (const key of Array.from(listCache.keys())) {
+    if (key.startsWith(prefix)) listCache.delete(key);
+  }
+}
+
 export async function api(path, { token, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const csrf = document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1];
@@ -88,5 +117,6 @@ export async function api(path, { token, ...options } = {}) {
 
   const body = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) throw new Error(formatApiError(body, response.status, response.headers.get('Retry-After')));
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) invalidateApiCache();
   return body;
 }

@@ -548,7 +548,7 @@ class CourseModuleViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.
 
 class CourseModulePackageViewSet(CachedCatalogMixin, viewsets.ModelViewSet):
     cache_namespace="module_packages"
-    queryset=CourseModulePackage.objects.prefetch_related("modules","courses").select_related("course").all().order_by("course_id","name","id")
+    queryset=CourseModulePackage.objects.prefetch_related("modules","courses").select_related("course","course__department").all().order_by("course_id","name","id")
     serializer_class=CourseModulePackageSerializer
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     filterset_fields=["course","is_default"]
