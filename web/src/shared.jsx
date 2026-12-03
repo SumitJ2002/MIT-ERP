@@ -149,6 +149,7 @@ export function useTodayIso() {
   const [todayIso, setTodayIso] = useState(indiaTodayIso);
   useEffect(() => {
     const syncToday = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const next = indiaTodayIso();
       setTodayIso(curr => (curr === next ? curr : next));
     };
@@ -317,39 +318,71 @@ export function peekCachedPages(path) {
   return readApiCache(withPageSize(path), { allowStale: true });
 }
 
-export async function fetchAllPages(path, { force = false, ...options } = {}) {
+const inFlightPageFetches = new Map();
+
+function raceWithSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      val => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+export async function fetchAllPages(path, { force = false, signal, ...options } = {}) {
   const cacheKey = withPageSize(path);
   if (!force) {
     const cached = readApiCache(cacheKey);
     if (cached !== null) return cached;
+    const pending = inFlightPageFetches.get(cacheKey);
+    if (pending) return raceWithSignal(pending, signal);
   }
-  const all = [];
-  let nextPath = cacheKey;
-  let guard = 0;
-  while (nextPath && guard < 30) {
-    const data = await api(nextPath, options);
-    if (Array.isArray(data)) {
-      writeApiCache(cacheKey, data);
-      return data;
+  const loaderPromise = (async () => {
+    const all = [];
+    let nextPath = cacheKey;
+    let guard = 0;
+    while (nextPath && guard < 30) {
+      const data = await api(nextPath, options);
+      if (Array.isArray(data)) {
+        writeApiCache(cacheKey, data);
+        return data;
+      }
+      if (Array.isArray(data?.results)) all.push(...data.results);
+      else {
+        writeApiCache(cacheKey, data);
+        return data;
+      }
+      if (!data.next) break;
+      try {
+        const parsed = new URL(data.next, window.location.origin);
+        const apiPrefix = '/api/v1';
+        const relPath = parsed.pathname.startsWith(apiPrefix) ? parsed.pathname.slice(apiPrefix.length) : parsed.pathname;
+        nextPath = `${relPath}${parsed.search}`;
+      } catch {
+        break;
+      }
+      guard += 1;
     }
-    if (Array.isArray(data?.results)) all.push(...data.results);
-    else {
-      writeApiCache(cacheKey, data);
-      return data;
+    writeApiCache(cacheKey, all);
+    return all;
+  })().finally(() => {
+    if (inFlightPageFetches.get(cacheKey) === loaderPromise) {
+      inFlightPageFetches.delete(cacheKey);
     }
-    if (!data.next) break;
-    try {
-      const parsed = new URL(data.next, window.location.origin);
-      const apiPrefix = '/api/v1';
-      const relPath = parsed.pathname.startsWith(apiPrefix) ? parsed.pathname.slice(apiPrefix.length) : parsed.pathname;
-      nextPath = `${relPath}${parsed.search}`;
-    } catch {
-      break;
-    }
-    guard += 1;
-  }
-  writeApiCache(cacheKey, all);
-  return all;
+  });
+
+  if (!force) inFlightPageFetches.set(cacheKey, loaderPromise);
+  return raceWithSignal(loaderPromise, signal);
 }
 
 export function getAttendanceBatchKey(rec) {

@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -38,6 +38,7 @@ def bump_cache(namespace):
 
 class CachedCatalogMixin:
     cache_namespace = "catalog"
+    cascade_cache_namespaces = ()
     def list(self, request, *args, **kwargs):
         key = f"{self.cache_namespace}:v{cache_ver(self.cache_namespace)}:{request.get_full_path()}"
         cached = cache.get(key)
@@ -47,15 +48,19 @@ class CachedCatalogMixin:
         if response.status_code == 200:
             cache.set(key, response.data, 300)
         return response
+    def _bump_all_namespaces(self):
+        bump_cache(self.cache_namespace)
+        for ns in self.cascade_cache_namespaces:
+            bump_cache(ns)
     def perform_create(self, serializer):
         super().perform_create(serializer)
-        bump_cache(self.cache_namespace)
+        self._bump_all_namespaces()
     def perform_update(self, serializer):
         super().perform_update(serializer)
-        bump_cache(self.cache_namespace)
+        self._bump_all_namespaces()
     def perform_destroy(self, instance):
         super().perform_destroy(instance)
-        bump_cache(self.cache_namespace)
+        self._bump_all_namespaces()
 
 def authenticated_user_payload(user):
     student = getattr(user, "student_profile", None)
@@ -279,7 +284,8 @@ class StudentViewSet(SafeProfileDeleteMixin, viewsets.ModelViewSet):
     filterset_fields=["status","department"]
     ordering_fields=["name","admission_number","admission_date"]
     def get_queryset(self):
-        qs=Student.objects.select_related("user","department").prefetch_related("enrollments__course","enrollments__fee_record__payments").order_by("-created_at","-id")
+        prefetches = ["enrollments__course"] if self.request.user.role == "FACULTY" else ["enrollments__course", "enrollments__fee_record__payments"]
+        qs=Student.objects.select_related("user","department").prefetch_related(*prefetches).order_by("-created_at","-id")
         if self.request.user.role == "ADMIN":
             if self.action == "list" and self.request.query_params.get("status") != Student.Status.ARCHIVED:
                 qs=qs.exclude(status=Student.Status.ARCHIVED)
@@ -341,6 +347,7 @@ class FacultyViewSet(SafeProfileDeleteMixin, viewsets.ModelViewSet):
 
 class DepartmentViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     cache_namespace="departments"
+    cascade_cache_namespaces=("courses", "modules", "module_packages")
     protected_record_label="This department"
     queryset=Department.objects.all().order_by("name","id")
     serializer_class=DepartmentSerializer
@@ -657,6 +664,7 @@ class PaymentViewSet(viewsets.ModelViewSet):
 
 class CourseViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     cache_namespace="courses"
+    cascade_cache_namespaces=("modules", "module_packages")
     protected_record_label="This course"
     queryset=Course.objects.select_related("department").all().order_by("name","id")
     serializer_class=CourseSerializer
@@ -666,6 +674,7 @@ class CourseViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelV
 
 class CourseModuleViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     cache_namespace="modules"
+    cascade_cache_namespaces=("module_packages",)
     protected_record_label="This module"
     queryset=CourseModule.objects.select_related("course__department").all()
     serializer_class=CourseModuleSerializer
@@ -703,7 +712,10 @@ class BatchViewSet(SafeAcademicDeleteMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         if getattr(self, "action", None) in ("list", "retrieve"):
             sync_due_batches(actor=self.request.user)
-        qs=Batch.objects.select_related("course","course__department","module").prefetch_related("faculty","module_enrollments__enrollment__student").order_by("-start_date","name","id")
+        qs=Batch.objects.select_related("course","course__department","module").prefetch_related(
+            "faculty",
+            Prefetch("module_enrollments", queryset=EnrollmentModule.objects.select_related("enrollment__student")),
+        ).order_by("-start_date","name","id")
         if self.request.user.role=="FACULTY": return qs.filter(faculty__user=self.request.user).distinct()
         if self.request.user.role=="STUDENT": return qs.filter(module_enrollments__enrollment__student__user=self.request.user).distinct()
         return qs
@@ -726,7 +738,10 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
     filterset_fields=["student","course","status"]
     search_fields=["student__name","student__admission_number"]
     def get_queryset(self):
-        qs=Enrollment.objects.select_related("student","course","course__department","package","fee_record").prefetch_related("selected_modules__module","selected_modules__batch","fee_record__payments").order_by("-enrolled_on","-id")
+        prefetches = [Prefetch("selected_modules", queryset=EnrollmentModule.objects.select_related("module__course__department", "batch"))]
+        if self.request.user.role != "FACULTY":
+            prefetches.append("fee_record__payments")
+        qs=Enrollment.objects.select_related("student","course","course__department","package","fee_record").prefetch_related(*prefetches).order_by("-enrolled_on","-id")
         if self.request.user.role=="STUDENT": return qs.filter(student__user=self.request.user)
         if self.request.user.role=="FACULTY": return qs.filter(selected_modules__batch__faculty__user=self.request.user).distinct()
         return qs

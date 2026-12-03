@@ -56,7 +56,7 @@ def _sessions_overlap(start_a, end_a, start_b, end_b):
 def get_available_alternate_faculty(session):
     if not session or not session.batch_id:
         return []
-    regular_ids = set(session.batch.faculty.values_list("id", flat=True))
+    regular_ids = {fac.id for fac in session.batch.faculty.all()}
     busy_ids = set()
     same_day_sessions = (
         ClassSession.objects.filter(date=session.date)
@@ -69,7 +69,7 @@ def get_available_alternate_faculty(session):
         if other.alternate_faculty_id:
             busy_ids.add(other.alternate_faculty_id)
         if other.faculty_status != ClassSession.FacultyStatus.ABSENT and other.batch_id:
-            busy_ids.update(other.batch.faculty.values_list("id", flat=True))
+            busy_ids.update(fac.id for fac in other.batch.faculty.all())
 
     session_dept = ""
     if session.batch.course_id and session.batch.course.department_id:
@@ -88,31 +88,50 @@ def get_available_alternate_faculty(session):
     ]
 
 
-def ensure_session_attendance_defaults(session, actor, now=None):
-    if not session or not session.batch_id or not actor:
+def ensure_sessions_attendance_defaults_bulk(batch_id, sessions, actor, now=None):
+    """Create missing ABSENT attendance rows across many sessions in one batch query."""
+    if not batch_id or not sessions or not actor:
         return 0
-    if student_edit_window_state(session, now=now) == "UPCOMING":
+    due_session_ids = [
+        ses.id for ses in sessions
+        if ses and ses.id and student_edit_window_state(ses, now=now) != "UPCOMING"
+    ]
+    if not due_session_ids:
         return 0
-    existing_ids = set(
-        Attendance.objects.filter(session=session, enrollment_module_id__isnull=False)
-        .values_list("enrollment_module_id", flat=True)
+    membership_ids = list(
+        EnrollmentModule.objects.filter(
+            batch_id=batch_id,
+            enrollment__status=Enrollment.Status.ACTIVE,
+        ).values_list("id", flat=True)
     )
-    memberships = EnrollmentModule.objects.filter(
-        batch_id=session.batch_id,
-        enrollment__status=Enrollment.Status.ACTIVE,
-    ).exclude(id__in=existing_ids)
+    if not membership_ids:
+        return 0
+    existing_pairs = set(
+        Attendance.objects.filter(
+            session_id__in=due_session_ids,
+            enrollment_module_id__isnull=False,
+        ).values_list("session_id", "enrollment_module_id")
+    )
     to_create = [
         Attendance(
-            session=session,
-            enrollment_module=membership,
+            session_id=session_id,
+            enrollment_module_id=membership_id,
             status=Attendance.Status.ABSENT,
             marked_by=actor,
         )
-        for membership in memberships
+        for session_id in due_session_ids
+        for membership_id in membership_ids
+        if (session_id, membership_id) not in existing_pairs
     ]
     if to_create:
         Attendance.objects.bulk_create(to_create, ignore_conflicts=True)
     return len(to_create)
+
+
+def ensure_session_attendance_defaults(session, actor, now=None):
+    if not session or not session.batch_id or not actor:
+        return 0
+    return ensure_sessions_attendance_defaults_bulk(session.batch_id, [session], actor, now=now)
 
 
 def _parse_time_value(raw):
@@ -179,7 +198,11 @@ def _sync_locked_batch(batch_id, now_local, fallback_actor=None):
     if slots and batch.start_date and batch.start_date <= end_bound:
         creator = _resolve_session_creator(batch, fallback_actor)
         if creator:
-            session_count = ClassSession.objects.filter(batch=batch).count()
+            existing_rows = list(ClassSession.objects.filter(batch=batch).values_list("date", "starts_at"))
+            session_count = len(existing_rows)
+            existing_dates = {d for d, _ in existing_rows}
+            existing_slots = set(existing_rows)
+            sessions_to_create = []
             day = batch.start_date
             while day <= end_bound:
                 day_slots = [slot for slot in slots if day.weekday() in slot[0]]
@@ -188,33 +211,33 @@ def _sync_locked_batch(batch_id, now_local, fallback_actor=None):
                     start_dt = timezone.make_aware(datetime.combine(day, start_t), now_local.tzinfo)
                     if now_local < start_dt:
                         continue
-                    exists = (
-                        ClassSession.objects.filter(batch=batch, date=day).exists()
-                        if single_slot_day
-                        else ClassSession.objects.filter(batch=batch, date=day, starts_at=start_t).exists()
-                    )
+                    exists = (day in existing_dates) if single_slot_day else ((day, start_t) in existing_slots)
                     if exists:
                         continue
                     session_count += 1
                     topic = f"Session {session_count} - {batch.name}"[:250]
-                    session = ClassSession.objects.create(
-                        batch=batch,
-                        date=day,
-                        starts_at=start_t,
-                        ends_at=end_t,
-                        topic=topic,
-                        created_by=creator,
+                    sessions_to_create.append(
+                        ClassSession(
+                            batch=batch,
+                            date=day,
+                            starts_at=start_t,
+                            ends_at=end_t,
+                            topic=topic,
+                            created_by=creator,
+                        )
                     )
-                    ensure_session_attendance_defaults(session, creator, now=now_local)
-                    created_count += 1
+                    existing_dates.add(day)
+                    existing_slots.add((day, start_t))
                 day += timedelta(days=1)
+            if sessions_to_create:
+                ClassSession.objects.bulk_create(sessions_to_create)
+                created_count = len(sessions_to_create)
 
     if batch.start_date and batch.start_date <= end_bound:
         creator = _resolve_session_creator(batch, fallback_actor)
         if creator:
-            for existing_ses in ClassSession.objects.filter(batch=batch, date__lte=end_bound):
-                if student_edit_window_state(existing_ses, now=now_local) != "UPCOMING":
-                    ensure_session_attendance_defaults(existing_ses, creator, now=now_local)
+            due_sessions = list(ClassSession.objects.filter(batch=batch, date__lte=end_bound))
+            ensure_sessions_attendance_defaults_bulk(batch.id, due_sessions, creator, now=now_local)
 
     marked_overdue = False
     if (

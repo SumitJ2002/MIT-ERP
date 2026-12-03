@@ -860,3 +860,93 @@ class DjangoAdminSecurityTests(TestCase):
             self.assertEqual(self.client.get(f"/{settings.ADMIN_URL}").status_code, 200)
 
 
+class OptimizationRegressionTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            username="opt_admin",
+            email="opt_admin@example.test",
+            password="StrongAdminPassword!1",
+            role=User.Role.ADMIN,
+        )
+        self.dept = Department.objects.create(name="Data Engineering", is_active=True)
+        self.course = Course.objects.create(
+            name="Pipeline Track",
+            department=self.dept,
+            duration_months=6,
+            standard_fee=Decimal("20000.00"),
+        )
+        self.faculty = Faculty.objects.create(name="Mentor Opt", email="mentor.opt@example.test", department="Data Engineering")
+        self.modules = [CourseModule.objects.create(course=self.course, name=f"Mod {idx}") for idx in range(5)]
+        self.batches = []
+        for idx, mod in enumerate(self.modules):
+            batch = Batch.objects.create(
+                course=self.course,
+                module=mod,
+                name=f"Batch Opt {idx}",
+                start_date=date(2025, 1, 6),
+                end_date=date(2025, 3, 28),
+                schedule=[{"days": ["Mon", "Wed"], "starts_at": "10:00", "ends_at": "11:30"}],
+                status=Batch.Status.ACTIVE,
+            )
+            batch.faculty.add(self.faculty)
+            self.batches.append(batch)
+        for s_idx in range(5):
+            stu = Student.objects.create(
+                admission_number=f"OPT{s_idx:03d}",
+                name=f"Student Opt {s_idx}",
+                department=self.dept,
+            )
+            enr = Enrollment.objects.create(
+                student=stu,
+                course=self.course,
+                selection_type=Enrollment.SelectionType.CUSTOM,
+                agreed_fee=Decimal("20000.00"),
+                status=Enrollment.Status.ACTIVE,
+            )
+            for mod, batch in zip(self.modules, self.batches):
+                EnrollmentModule.objects.create(enrollment=enr, module=mod, batch=batch)
+
+    def test_batches_and_enrollments_endpoints_avoid_n_plus_1_queries(self):
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        cache.set("mit_batch_sync_minute", timezone.localtime(timezone.now()).strftime("%Y-%m-%d:%H:%M"), 65)
+
+        with self.assertNumQueries(4):
+            batch_res = client.get("/api/v1/batches/?page_size=200")
+        self.assertEqual(batch_res.status_code, 200)
+        self.assertEqual(len(batch_res.data["results"]), 5)
+        self.assertEqual(len(batch_res.data["results"][0]["students"]), 5)
+
+        with self.assertNumQueries(3):
+            enr_res = client.get("/api/v1/enrollments/?page_size=200")
+        self.assertEqual(enr_res.status_code, 200)
+        self.assertEqual(len(enr_res.data["results"]), 5)
+        self.assertEqual(len(enr_res.data["results"][0]["modules"]), 5)
+
+    def test_department_update_invalidates_dependent_catalog_caches(self):
+        client = APIClient()
+        client.force_authenticate(self.admin)
+
+        warm_courses = client.get("/api/v1/courses/")
+        warm_modules = client.get("/api/v1/modules/")
+        self.assertEqual(warm_courses.data["results"][0]["department_name"], "Data Engineering")
+        self.assertEqual(warm_modules.data["results"][0]["department_name"], "Data Engineering")
+
+        patch_res = client.patch(f"/api/v1/departments/{self.dept.id}/", {"name": "Applied Data"}, format="json")
+        self.assertEqual(patch_res.status_code, 200)
+
+        refreshed_courses = client.get("/api/v1/courses/")
+        refreshed_modules = client.get("/api/v1/modules/")
+        self.assertEqual(refreshed_courses.data["results"][0]["department_name"], "Applied Data")
+        self.assertEqual(refreshed_modules.data["results"][0]["department_name"], "Applied Data")
+
+    def test_sync_due_batches_bulk_populates_attendance_defaults(self):
+        run_time = timezone.make_aware(datetime(2025, 1, 15, 10, 30), timezone.get_current_timezone())
+        result = sync_due_batches(now=run_time, actor=self.admin, force=True)
+        self.assertGreater(result["sessions_created"], 0)
+        expected_sessions = ClassSession.objects.filter(batch__in=self.batches).count()
+        self.assertEqual(Attendance.objects.filter(session__batch__in=self.batches).count(), expected_sessions * 5)
+
+
+

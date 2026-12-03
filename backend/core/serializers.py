@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from .batch_sync import ensure_session_attendance_defaults, get_available_alternate_faculty, student_edit_window_state
+from .batch_sync import ensure_session_attendance_defaults, ensure_sessions_attendance_defaults_bulk, get_available_alternate_faculty, student_edit_window_state
 from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
 
 User = get_user_model()
@@ -513,7 +513,7 @@ class BatchSerializer(serializers.ModelSerializer):
             return batch.course.department.name
         return "Unassigned"
     def get_students(self, batch):
-        return [em.enrollment.student.name for em in batch.module_enrollments.select_related("enrollment__student").all()]
+        return [em.enrollment.student.name for em in batch.module_enrollments.all()]
     def get_faculty_names(self, batch):
         return [fac.name for fac in batch.faculty.all()]
     def get_enrollment_module_ids(self, batch):
@@ -545,8 +545,18 @@ class BatchSerializer(serializers.ModelSerializer):
             EnrollmentModule.objects.filter(id__in=memberships).update(batch=instance)
             request = self.context.get("request")
             actor = request.user if request and request.user.is_authenticated else None
-            for session in instance.sessions.all():
-                ensure_session_attendance_defaults(session, actor or session.created_by)
+            if actor:
+                sessions = list(instance.sessions.all())
+                if sessions:
+                    ensure_sessions_attendance_defaults_bulk(instance.id, sessions, actor)
+            else:
+                sessions = list(instance.sessions.select_related("created_by").all())
+                by_creator = {}
+                for session in sessions:
+                    if session.created_by:
+                        by_creator.setdefault(session.created_by_id, (session.created_by, []))[1].append(session)
+                for creator, group in by_creator.values():
+                    ensure_sessions_attendance_defaults_bulk(instance.id, group, creator)
         return instance
 
 class EnrollmentSerializer(serializers.ModelSerializer):
@@ -644,7 +654,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
         )
         return enrollment
     def get_modules(self, enrollment):
-        return [{"id":row.id,"module":row.module_id,"module_name":row.module.name,"department":row.module.course.department.name if row.module.course.department_id else "Unassigned","batch":row.batch_id,"batch_name":row.batch.name if row.batch_id else None,"batch_status":row.batch.status if row.batch_id else None} for row in enrollment.selected_modules.select_related("module__course__department","batch")]
+        return [{"id":row.id,"module":row.module_id,"module_name":row.module.name,"department":row.module.course.department.name if row.module.course.department_id else "Unassigned","batch":row.batch_id,"batch_name":row.batch.name if row.batch_id else None,"batch_status":row.batch.status if row.batch_id else None} for row in enrollment.selected_modules.all()]
     def get_department_name(self, enrollment):
         if enrollment.course_id and enrollment.course.department_id:
             return enrollment.course.department.name
