@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 import secrets
 import re
+import uuid
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie, csrf_protect
 from django.utils.decorators import method_decorator
@@ -24,7 +25,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
 from .batch_sync import ensure_session_attendance_defaults, get_available_alternate_faculty, student_edit_window_state, sync_due_batches
-from .permissions import AdminOrReadOnly
+from .permissions import AdminOrReadOnly, FeeAccessPermission
 from .serializers import AttendanceSerializer, BatchSerializer, ClassSessionSerializer, CourseModulePackageSerializer, CourseModuleSerializer, CourseSerializer, DepartmentSerializer, EnrollmentSerializer, FacultySerializer, FeeRecordSerializer, PaymentSerializer, StudentSerializer, sync_fee_record_status
 
 User = get_user_model()
@@ -140,13 +141,21 @@ class WhoAmIView(APIView):
             return Response({"email": ["This email is already in use by another account."]}, status=status.HTTP_400_BAD_REQUEST)
 
         picture = request.FILES.get("profile_picture")
+        picture_ext = ""
         if picture:
             if picture.size > 5 * 1024 * 1024:
                 return Response({"profile_picture": ["Choose an image smaller than 5 MB."]}, status=status.HTTP_400_BAD_REQUEST)
             header = picture.read(12)
             picture.seek(0)
-            is_image = header.startswith(b"\x89PNG\r\n\x1a\n") or header.startswith(b"\xff\xd8\xff") or header.startswith((b"GIF87a", b"GIF89a")) or (header.startswith(b"RIFF") and header[8:12] == b"WEBP")
-            if not is_image:
+            if header.startswith(b"\x89PNG\r\n\x1a\n"):
+                picture_ext = ".png"
+            elif header.startswith(b"\xff\xd8\xff"):
+                picture_ext = ".jpg"
+            elif header.startswith((b"GIF87a", b"GIF89a")):
+                picture_ext = ".gif"
+            elif header.startswith(b"RIFF") and header[8:12] == b"WEBP":
+                picture_ext = ".webp"
+            if not picture_ext:
                 return Response({"profile_picture": ["Upload a PNG, JPG, GIF, or WebP image."]}, status=status.HTTP_400_BAD_REQUEST)
 
         student = getattr(user, "student_profile", None)
@@ -178,7 +187,7 @@ class WhoAmIView(APIView):
             if not student and not faculty:
                 fields.extend(["first_name", "last_name"])
             if picture:
-                user.profile_picture.save(picture.name, picture, save=False)
+                user.profile_picture.save(f"{uuid.uuid4().hex}{picture_ext}", picture, save=False)
                 fields.append("profile_picture")
             elif str(request.data.get("clear_profile_picture", "")).lower() == "true" and user.profile_picture:
                 user.profile_picture.delete(save=False)
@@ -623,23 +632,23 @@ class AttendanceViewSet(viewsets.ModelViewSet):
 
 class FeeRecordViewSet(viewsets.ModelViewSet):
     serializer_class=FeeRecordSerializer
-    permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
+    permission_classes=[permissions.IsAuthenticated,FeeAccessPermission]
     filterset_fields=["status","enrollment"]
     def get_queryset(self):
         qs=FeeRecord.objects.select_related("enrollment","enrollment__student","enrollment__student__department","enrollment__course","enrollment__course__department").prefetch_related("payments").order_by("-id")
+        if self.request.user.role=="ADMIN": return qs
         if self.request.user.role=="STUDENT": return qs.filter(enrollment__student__user=self.request.user)
-        if self.request.user.role=="FACULTY": return qs.filter(enrollment__selected_modules__batch__faculty__user=self.request.user).distinct()
-        return qs
+        return qs.none()
 
 class PaymentViewSet(viewsets.ModelViewSet):
     serializer_class=PaymentSerializer
-    permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
+    permission_classes=[permissions.IsAuthenticated,FeeAccessPermission]
     filterset_fields=["fee_record","method"]
     def get_queryset(self):
         qs=Payment.objects.select_related("fee_record","fee_record__enrollment","fee_record__enrollment__student","fee_record__enrollment__course").order_by("-paid_at","-id")
+        if self.request.user.role=="ADMIN": return qs
         if self.request.user.role=="STUDENT": return qs.filter(fee_record__enrollment__student__user=self.request.user)
-        if self.request.user.role=="FACULTY": return qs.filter(fee_record__enrollment__selected_modules__batch__faculty__user=self.request.user).distinct()
-        return qs
+        return qs.none()
     def perform_create(self, serializer): serializer.save(recorded_by=self.request.user)
     def perform_destroy(self, instance):
         fee = instance.fee_record

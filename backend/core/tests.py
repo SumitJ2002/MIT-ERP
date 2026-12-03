@@ -747,3 +747,116 @@ class CoursePricingAndDiscountTests(TestCase):
         fee.refresh_from_db()
         self.assertEqual(fee.status, "OPEN")
         self.assertEqual(fee.balance, Decimal("20000.00"))
+
+    def test_faculty_cannot_access_student_fees_or_public_schema(self):
+        faculty_user = User.objects.create_user(
+            username="fee_faculty",
+            email="fee_faculty@example.test",
+            password="safe-test-password",
+            role=User.Role.FACULTY,
+        )
+        faculty = Faculty.objects.create(user=faculty_user, name="Prof. Privacy", department="Full Stack")
+        mod = CourseModule.objects.create(course=self.course, name="Privacy Mod")
+        batch = Batch.objects.create(course=self.course, module=mod, name="Batch Sec", start_date=date(2026, 2, 1))
+        batch.faculty.add(faculty)
+
+        enr = Enrollment.objects.create(student=self.student, course=self.course, agreed_fee=Decimal("18000.00"))
+        EnrollmentModule.objects.create(enrollment=enr, module=mod, batch=batch)
+        fee = FeeRecord.objects.create(enrollment=enr, total_fee=Decimal("18000.00"))
+        pay = Payment.objects.create(fee_record=fee, amount=Decimal("4000.00"), method="CASH", recorded_by=self.admin)
+
+        fac = APIClient()
+        fac.force_authenticate(faculty_user)
+        self.assertEqual(fac.get("/api/v1/fee-records/").status_code, 403)
+        self.assertEqual(fac.get(f"/api/v1/fee-records/{fee.id}/").status_code, 403)
+        self.assertEqual(fac.get("/api/v1/payments/").status_code, 403)
+        self.assertEqual(fac.get(f"/api/v1/payments/{pay.id}/").status_code, 403)
+
+        stu_list = fac.get("/api/v1/students/")
+        self.assertEqual(stu_list.status_code, 200)
+        self.assertTrue(stu_list.data["results"])
+        self.assertNotIn("fee_summary", stu_list.data["results"][0])
+
+        enr_list = fac.get("/api/v1/enrollments/")
+        self.assertEqual(enr_list.status_code, 200)
+        self.assertTrue(enr_list.data["results"])
+        self.assertNotIn("fee_summary", enr_list.data["results"][0])
+        self.assertNotIn("agreed_fee", enr_list.data["results"][0])
+
+        # Student still sees their own fees (read-only)
+        stu = APIClient()
+        stu.force_authenticate(self.student_user)
+        self.assertEqual(stu.get("/api/v1/fee-records/").status_code, 200)
+        self.assertEqual(stu.get("/api/v1/payments/").status_code, 200)
+        self.assertIn("fee_summary", stu.get("/api/v1/enrollments/").data["results"][0])
+
+        # API schema & Swagger docs require admin staff access
+        anon = APIClient()
+        self.assertIn(anon.get("/api/schema/").status_code, (401, 403))
+        self.assertIn(anon.get("/api/docs/").status_code, (401, 403))
+        self.assertEqual(fac.get("/api/schema/").status_code, 403)
+
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        self.assertEqual(adm.get("/api/schema/").status_code, 200)
+
+
+class DjangoAdminSecurityTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.staff_user = User.objects.create_user(
+            username="staff_guard",
+            email="staff_guard@example.test",
+            password="StrongStaffPassword!1",
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.non_staff_user = User.objects.create_user(
+            username="nonstaff_student",
+            email="nonstaff@example.test",
+            password="StrongStudentPassword!1",
+            role=User.Role.STUDENT,
+        )
+
+    def test_admin_login_locks_out_after_repeated_failures_and_clears_on_success(self):
+        from django.conf import settings
+        from django.test import override_settings
+
+        if not settings.ADMIN_URL:
+            self.skipTest("Django Admin is disabled when ADMIN_URL is empty")
+
+        login_url = f"/{settings.ADMIN_URL}login/"
+        with override_settings(ADMIN_LOGIN_MAX_ATTEMPTS=3, ADMIN_LOGIN_LOCKOUT_SECONDS=120):
+            for idx in range(3):
+                res = self.client.post(
+                    login_url,
+                    {"username": "staff_guard", "password": "wrong-password"},
+                    HTTP_X_FORWARDED_FOR=f"203.0.113.{idx + 1}",
+                )
+                self.assertEqual(res.status_code, 200)
+
+            blocked = self.client.post(
+                login_url,
+                {"username": "staff_guard", "password": "StrongStaffPassword!1"},
+                HTTP_X_FORWARDED_FOR="203.0.113.99",
+            )
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked["Retry-After"], "120")
+
+            # Non-staff user gets redirected/denied from admin index
+            self.client.force_login(self.non_staff_user)
+            idx_res = self.client.get(f"/{settings.ADMIN_URL}")
+            self.assertEqual(idx_res.status_code, 302)
+            self.client.logout()
+
+            # Reset cache window and confirm real staff login succeeds cleanly & clears counter
+            cache.clear()
+            ok = self.client.post(
+                login_url,
+                {"username": "staff_guard", "password": "StrongStaffPassword!1", "next": f"/{settings.ADMIN_URL}"},
+            )
+            self.assertEqual(ok.status_code, 302)
+            self.assertEqual(self.client.get(f"/{settings.ADMIN_URL}").status_code, 200)
+
+

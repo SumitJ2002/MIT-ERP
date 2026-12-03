@@ -11,6 +11,12 @@ from .models import Attendance, Batch, ClassSession, Course, CourseModule, Cours
 User = get_user_model()
 
 
+def is_faculty_context(serializer):
+    req = serializer.context.get("request") if hasattr(serializer, "context") else None
+    user = getattr(req, "user", None)
+    return bool(user and getattr(user, "is_authenticated", False) and getattr(user, "role", None) == "FACULTY")
+
+
 def compute_enrollment_base_fee(course, selection_type, package=None, module_ids=None):
     if not course:
         return Decimal("0.00")
@@ -132,6 +138,8 @@ class StudentSerializer(AccountProvisioningSerializer):
     def get_department_name(self, student):
         return student.department.name if student.department_id else "Unassigned"
     def get_fee_summary(self, student):
+        if is_faculty_context(self):
+            return None
         prefetched = getattr(student, "_prefetched_objects_cache", {}).get("enrollments")
         if prefetched is not None:
             enr = max(prefetched, key=lambda e: (e.enrolled_on, e.id), default=None)
@@ -140,6 +148,12 @@ class StudentSerializer(AccountProvisioningSerializer):
         if not enr:
             return None
         return serialize_fee_summary(enr)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if is_faculty_context(self):
+            data.pop("fee_summary", None)
+        return data
     def _resolve_course_modules(self, course, selection_type, package, module_ids):
         if selection_type == Enrollment.SelectionType.FIXED:
             if package is not None:
@@ -640,7 +654,16 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             return enrollment.package.name
         return "All course modules" if enrollment.selection_type == Enrollment.SelectionType.FIXED else "Custom modules"
     def get_fee_summary(self, enrollment):
+        if is_faculty_context(self):
+            return None
         return serialize_fee_summary(enrollment)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if is_faculty_context(self):
+            data.pop("agreed_fee", None)
+            data.pop("fee_summary", None)
+        return data
 
 class ClassSessionSerializer(serializers.ModelSerializer):
     batch_name=serializers.CharField(source="batch.name",read_only=True)

@@ -108,7 +108,24 @@ The existing enrollment model supports one course per enrollment. Selecting modu
   - Frosted single-row mobile topbar (`<= 768px`) with working `.workspace-dropdown` switcher next to the menu button and a fixed 5-tab `.mobile-bottom-nav`.
   - Swipe-down-to-close mobile modal sheets (`SwipeModalBackdrop`) covering `.topbar` down to `.mobile-bottom-nav`, overflow-safe Calendar/Table/Report/Badges grids, rim-locked `60x60px` profile avatar + badge, and unified `100dvh` / dark-canvas `.login-screen` rules eliminating any bottom white strip on narrow mobile screens.
 
-Verified `.\.venv\Scripts\python.exe backend\manage.py test core --verbosity 2` (`20/20` tests passing) and `npm --prefix web run build`.
+- **Milestone Catalog Seed (`seed_demo_data`)**: Updated `backend/core/management/commands/seed_demo_data.py` to preserve the `admin` superuser and seed `9` official departments and `66` courses from `https://milestone.ac.in/` along with synthetic modules (`162`), packages (`67`), faculty (`8`), students (`12` active + `1` archived), batches (`8`), sessions (`29`), attendance (`41`), and payments (`11`).
+- **Code-Splitting & Performance Optimization**:
+  - `backend/config/settings.py`: Enabled `django.middleware.gzip.GZipMiddleware` and `conn_health_checks=True`.
+  - `web/src/shared.jsx`, `web/src/App.jsx`, `web/vite.config.js`: Extracted shared icons, filters, pagination, and card helpers into `shared.jsx`; split `AttendanceReportDashboard.jsx`, `AttendanceViews.jsx`, `FeesViews.jsx`, and `ProfileViews.jsx` via `React.lazy`/`Suspense`; separated `vendor-react` bundle; enabled Workbox `skipWaiting: true` & `clientsClaim: true`; added `useWindowedItems`, `ProfileImageCropper` WebP compression, and CSS `content-visibility: auto`.
+- **Milestone Brand Theme, Click-to-Reveal & Navigation (`web/src/theme.css`, `web/src/style.css`, `web/src/App.jsx`, `web/src/FeesViews.jsx`)**:
+  - Aligned design tokens (`#ec6502` primary, `#bb5002` hover, `#1d1d1d`/`#171717` charcoal, `#143b35` emerald, `#ffeddf` tint, `Inter` + `Manrope` typography, Bootstrap `--bs-primary` overrides) with `https://milestone.ac.in/` and refined responsive scaling down to `300px`.
+  - Added browser `pushState`/`popstate` query-state routing (`?section=...&view=...`) and smart `Backspace` navigation.
+  - Added click-to-reveal action drawers (`cardActionProps` + `.cm-chevron` badges + `.ui-reveal-down`) across **Departments**, **Faculty**, **Courses**, **Students**, **Batches & Sessions** (both **By batch** and **All sessions**, unified via shared `SessionRowCard` & `.batch-inline-sessions`), and **Fees → By student** (`selectedStudentKey`).
+  - Added `Planned` tab ordering (`All sessions | Completed | Ongoing | Planned`) in `SessionsView`, and added a shared **All / Yearly / Monthly / Daily** `CalendarDateFilter` (`shared.jsx`, IST `Asia/Kolkata`) to both **Fees → By student** and **Fees → All transactions**.
+- **PWA Offline Prompt, Error Recovery & Responsive `404` (`web/src/pwa.js`, `web/src/api.js`, `web/src/shared.jsx`, `web/src/main.jsx`, `web/src/App.jsx`, `backend/config/urls.py`)**:
+  - Added mobile-app `OfflineAppGate` dialog with `retryConnection()` and automatic view refresh on reconnect, 15s `api()` request timeouts (`408`), `mit:auth-expired` session redirect on `401`, `AppErrorBoundary`, and JSON `404` responses (`api_not_found`) on unknown `/api/*` paths.
+  - Added `AppStatusPage` (`404`, `403`, `429`, `5xx`, `offline`) hiding sidebar/header on desktop `404` routes while keeping topbar header and mobile bottom navigation visible on mobile/installed PWA `404` routes, with clean root `/` URL reset via **Go to Overview**.
+- **Security Hardening & Role Privacy (`backend/core/permissions.py`, `backend/core/security.py`, `backend/core/serializers.py`, `backend/core/views.py`, `backend/config/settings.py`, `backend/config/urls.py`, `.env.example`, `web/src/App.jsx`)**:
+  - Blocked `FACULTY` access to `/api/v1/fee-records/` and `/api/v1/payments/` (`FeeAccessPermission` -> `403`), omitted `fee_summary` and `agreed_fee` from `StudentSerializer`/`EnrollmentSerializer` for Faculty requests, and hid all `Fees` nav/panels/modals from Faculty UI (`canViewFees`).
+  - Locked `/api/schema/` and `/api/docs/` behind `IsAdminRole`, randomized profile picture upload filenames (`uuid`), enabled `ROTATE_REFRESH_TOKENS: True` and production HTTPS/HSTS/security headers.
+  - Wrapped Django Admin login with cache-backed brute-force lockout (`install_admin_security`, `ADMIN_LOGIN_MAX_ATTEMPTS=5`, `ADMIN_LOGIN_LOCKOUT_SECONDS=900`) and made `DJANGO_ADMIN_URL` configurable via `.env` (disabled in production unless set).
+
+Verified `.\.venv\Scripts\python.exe backend\manage.py test core` (`22/22` tests passing) and `npm --prefix web run build`.
 
 ## Run locally
 
@@ -128,7 +145,7 @@ npm ci
 npm run dev
 ```
 
-The current `npm run dev` script builds the app and starts Vite preview on port 5174 (it can select another port if 5174 is occupied). Website: `http://localhost:5174`; API docs: `http://localhost:8000/api/docs/`.
+The current `npm run dev` script builds the app and starts Vite preview on port 5174 (it can select another port if 5174 is occupied). Website: `http://localhost:5174`; API docs (admin-only): `http://localhost:8000/api/docs/`.
 
 On a new device, install Python, Node.js, and MySQL, install backend requirements into a virtual environment, configure that device's `.env`, apply migrations, and install web dependencies. Local processes and ignored secrets do not transfer automatically with the repository.
 
@@ -138,12 +155,6 @@ The user asked for a project review, to run the project, to use MySQL instead of
 
 The user then asked how to model students who have a home department while choosing courses/modules in other departments. The agreed approach is to keep home department independent from each course enrollment and permit cross-department course selection, with custom modules constrained to one selected course.
 
-In earlier passes, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, animate status tab selections and page/panel transitions, and update **Attendance** so both **Calendar** and **Table** views display **batches** and batch student registers.
+In earlier passes, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, animate status tab selections and page/panel transitions, update **Attendance** so both **Calendar** and **Table** views display **batches** and batch student registers, consolidate mobile support into the installable `web/` PWA, add `batch_sync`, multi-course packages/discounts (`0012`–`0020`), Attendance Report analytics, inline session details, portaled dropdowns, and **MIT-ERP** rebranding.
 
-In the latest passes, the project consolidated mobile support into the installable `web/` PWA (removing `mobile/`), added `batch_sync` session automation, multi-course packages/discounts and optimized DB indexes (`0012`–`0019`), added an Attendance Report dashboard and `seed_demo_data` management command, and overhauled the mobile responsive UI (adaptive icon/font scaling, frosted topbar + workspace dropdown, 5-tab bottom bar, swipe-down full-top modal sheets, overflow-free Calendar/Table/Report/Badges/Profile views, and full-height `100dvh` login framing). Afterward, the project added Fees/Transactions cascading filters, expanded `All sessions` (`Planned -> Ongoing -> Completed`, newest-first) with Calendar filtering, live current-date calendar selection, inline **Attendance -> Calendar** session details with faculty absence/alternate faculty tracking and student self-only attendance (`0020`), moved the Attendance **Report** dashboard onto **Overview**, fixed portaled sub-dropdown clipping and sticky header `z-index` layering, and renamed the project branding to **MIT-ERP**.
-
-## Known follow-up considerations
-
-- Assign home departments to any existing student profiles with a null department.
-- Create the department/course/module/package catalog before enrolling students.
-- Earlier static review noted payment reversals and balance validation are incomplete, and an existing faculty-creation test may need updating for required account credentials. These items were not part of the recent department/enrollment change.
+In the latest pass, the user asked to seed the official departments and courses from `https://milestone.ac.in/`, refine performance and mobile responsiveness, align the theme more closely with `https://milestone.ac.in/`, unify `All sessions` styling with `By batch`, add click-to-reveal action drawers across directory/batch/session/fee-student cards, add **Yearly / Monthly / Daily** date filters on **Fees → By student** and **Fees → All transactions**, improve browser back/`Backspace` navigation, add a mobile-app offline prompt and `404`/error handling (standalone desktop `404` without sidebar/header while preserving header and mobile nav on mobile/PWA `404`), and harden backend security (blocking Faculty access to student fees, restricting API schema/docs to Admins, randomizing uploaded image filenames, and adding Django Admin lockout + configurable `DJANGO_ADMIN_URL`).

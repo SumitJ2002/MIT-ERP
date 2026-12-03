@@ -1,3095 +1,72 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { api, invalidateApiCache, readApiCache, writeApiCache } from './api';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { api, invalidateApiCache } from './api';
 import { usePwa } from './pwa';
 import { useDebouncedCallback, useDebouncedValue, useRafThrottle } from './timing';
+import {
+  ATTENDANCE_META,
+  AnimatedTabs,
+  AppIcon,
+  AppStatusPage,
+  AttendanceFilterControl,
+  AttendanceStatusControl,
+  BATCH_STATUS_META,
+  DISCOUNT_OCCASIONS,
+  DepartmentSelect,
+  FEE_STATUS_META,
+  OfflineAppGate,
+  PwaBanners,
+  RecordsSkeleton,
+  RoleBadge,
+  SESSION_STATUS_META,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  SwipeModalBackdrop,
+  ThemedSelect,
+  ToastNotification,
+  WEEK_DAYS,
+  WindowSentinel,
+  batchToneClass,
+  buildAttendanceFilterContext,
+  buildAutoBatchName,
+  buildFeeFilterContext,
+  cardActionProps,
+  compactBatchStatusSummary,
+  computeSelectionBaseFee,
+  fetchAllPages,
+  formatINR,
+  formatRecordValue,
+  formatShortSessionDate,
+  formatTime12h,
+  getAttendanceBatchKey,
+  getBatchObjectKey,
+  getBatchStatusMeta,
+  getFeeStatusMeta,
+  getSessionStatusMeta,
+  iconPaths,
+  indiaTodayIso,
+  peekCachedPages,
+  randomHex,
+  randomId,
+  rateHealthClass,
+  sections,
+  apiResources,
+  summarizeAttendanceStatuses,
+  useDismissOnOutsideClick,
+  useTodayIso,
+  useWindowedItems,
+  validateFormDropdowns,
+  withPageSize,
+} from './shared';
+
+const AttendanceReportDashboard = React.lazy(() => import('./AttendanceReportDashboard'));
+const AttendanceCalendar = React.lazy(() => import('./AttendanceViews').then(m => ({ default: m.AttendanceCalendar })));
+const AttendanceTableView = React.lazy(() => import('./AttendanceViews').then(m => ({ default: m.AttendanceTableView })));
+const FeesView = React.lazy(() => import('./FeesViews').then(m => ({ default: m.FeesView })));
+const TransactionsView = React.lazy(() => import('./FeesViews').then(m => ({ default: m.TransactionsView })));
+const ProfilePage = React.lazy(() => import('./ProfileViews').then(m => ({ default: m.ProfilePage })));
+const CredentialsSettings = React.lazy(() => import('./ProfileViews').then(m => ({ default: m.CredentialsSettings })));
 
-const sections = ['Overview', 'Account Credentials', 'Departments', 'Faculty', 'Courses', 'Modules', 'Students', 'Batches & Sessions', 'Attendance', 'Fees'];
-const apiResources = { Students: 'students', Faculty: 'faculty', Departments: 'departments', Courses: 'courses', Modules: 'modules', 'Batches & Sessions': 'batches', Attendance: 'attendance', Fees: 'fee-records' };
-const SIDEBAR_MIN_WIDTH = 200;
-const SIDEBAR_MAX_WIDTH = 420;
-const SIDEBAR_DEFAULT_WIDTH = 250;
-const iconPaths = {
-  Overview: ['M3 3h8v8H3z', 'M13 3h8v5h-8z', 'M13 10h8v11h-8z', 'M3 13h8v8H3z'],
-  'Account Credentials': ['M7 14a5 5 0 1 1 4.2-2.3L21 21', 'M16 16l2-2', 'M18 18l2-2'],
-  Students: ['M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8', 'M20 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'],
-  Departments: ['M3 21h18', 'M5 21V5l7-2 7 2v16', 'M9 8h1', 'M14 8h1', 'M9 12h1', 'M14 12h1', 'M10 21v-5h4v5'],
-  Faculty: ['M12 15a4 4 0 1 0 0-8 4 4 0 0 0 0 8', 'M5 21a7 7 0 0 1 14 0', 'm16 11 2 2 4-4'],
-  Courses: ['M4 19.5A2.5 2.5 0 0 1 6.5 17H20', 'M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'],
-  Modules: ['M3 3h8v8H3z', 'M13 3h8v8h-8z', 'M3 13h8v8H3z', 'M13 13h8v8h-8z'],
-  'Module packages': ['m12 3 9 5-9 5-9-5 9-5z', 'M3 8v8l9 5 9-5V8', 'M12 13v8'],
-  'Batches & Sessions': ['M3 7h8v8H3z', 'M13 7h8v8h-8z', 'M8 17h8v4H8z', 'M7 3h10v2H7z'],
-  Batches: ['M3 7h8v8H3z', 'M13 7h8v8h-8z', 'M8 17h8v4H8z', 'M7 3h10v2H7z'],
-  Enrollments: ['M8 3h8l2 2h3v16H3V5h3l2-2z', 'M8 11h8', 'M8 15h8'],
-  Sessions: ['M8 2v4', 'M16 2v4', 'M3 9h18', 'M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2z', 'm9 15 2 2 4-4'],
-  Attendance: ['M22 11.1V12a10 10 0 1 1-5.9-9.1', 'm9 11 3 3L22 4'],
-  Fees: ['M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3z', 'M8 8h8', 'M8 12h8', 'M8 16h4'],
-  edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z'],
-  shield: ['M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z', 'm9 12 2 2 4-4'],
-  camera: ['M14 5h-4l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-4z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8'],
-  image: ['M4 4h16v16H4z', 'm4 15 5-5 4 4 3-3 4 4', 'M9 9h.01'],
-  trash: ['M3 6h18', 'M8 6V4h8v2', 'm19 6-1 14H6L5 6', 'M10 11v5', 'M14 11v5'],
-  archive: ['M3 4h18v4H3z', 'M5 8v12h14V8', 'M10 12h4'],
-  power: ['M12 2v10', 'M18.4 6.6a9 9 0 1 1-12.8 0'],
-  logout: ['M10 17l5-5-5-5', 'M15 12H3', 'M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7'],
-  save: ['M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z', 'M17 21v-8H7v8', 'M7 3v5h8'],
-  close: ['m18 6-12 12', 'm6 6 12 12'],
-  key: ['M21 2l-2 2', 'M7 14a5 5 0 1 1 4.2-2.3L21 21', 'M16 16l2-2'],
-  filter: ['M3 4h18l-7 8.5v5l-4 2v-7L3 4z'],
-  download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3'],
-  refresh: ['M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5', 'M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16', 'M16 16h5v5'],
-  wifiOff: ['M2 2l20 20', 'M8.5 16.5a5 5 0 0 1 7 0', 'M5 12.86a10 10 0 0 1 5.17-2.69', 'M10.71 5.05A16 16 0 0 1 22.58 9', 'M1.42 9a15.91 15.91 0 0 1 4.7-2.88', 'M12 20h.01'],
-  plus: ['M12 5v14', 'M5 12h14'],
-  search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'm21 21-4.35-4.35'],
-  mail: ['M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'm22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'],
-  phone: ['M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z'],
-  calendar: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'],
-  clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
-  wallet: ['M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2', 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4'],
-  creditCard: ['M2 7h20v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7z', 'M2 7V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1', 'M2 11h20', 'M6 16h4'],
-  bank: ['M3 10h18', 'M12 3 2 8h20L12 3z', 'M5 10v8', 'M10 10v8', 'M14 10v8', 'M19 10v8', 'M2 21h20'],
-  cash: ['M2 6h20v12H2z', 'M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', 'M6 12h.01', 'M18 12h.01'],
-  checkCircle: ['M22 11.08V12a10 10 0 1 1-5.93-9.14', 'm9 11 3 3L22 4'],
-  alertCircle: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 8v4', 'M12 16h.01'],
-  info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 16v-4', 'M12 8h.01'],
-  inbox: ['M22 12h-6l-2 3h-4l-2-3H2', 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'],
-  chevronRight: ['m9 18 6-6-6-6'],
-  chevronDown: ['m6 9 6 6 6-6'],
-  more: ['M12 12h.01', 'M19 12h.01', 'M5 12h.01', 'M4 6h16', 'M4 18h16'],
-  graduation: ['M22 10v6', 'M2 10l10-5 10 5-10 5-10-5z', 'M6 12v5c3 3 9 3 12 0v-5'],
-  user: ['M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8'],
-  award: ['M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12z', 'm8.21 13.89-1.21 8.11 5-3 5 3-1.21-8.11'],
-  barChart: ['M18 20V10', 'M12 20V4', 'M6 20v-6'],
-  table: ['M3 3h18v18H3z', 'M3 9h18', 'M3 15h18', 'M9 3v18'],
-  receipt: ['M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3z', 'M8 9h8', 'M8 13h6'],
-  layers: ['m12 2 9 5-9 5-9-5 9-5z', 'm3 12 9 5 9-5', 'm3 17 9 5 9-5'],
-  restore: ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'],
-};
-
-const AppIcon = React.memo(function AppIcon({ name, size = 18, className = '' }) {
-  return <svg className={`app-icon ${className}`} style={{ '--icon-size': `${size}px` }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{(iconPaths[name] || iconPaths.Overview).map((path, index) => <path d={path} key={`${name}-${index}`} />)}</svg>;
-});
-
-const RoleBadge = React.memo(function RoleBadge({ role, size = 'sm' }) {
-  if (!role) return null;
-  const normalized = String(role).toUpperCase();
-  const label = normalized === 'ADMIN' ? 'Admin' : normalized === 'FACULTY' ? 'Faculty' : 'Student';
-  const iconName = normalized === 'ADMIN' ? 'shield' : normalized === 'FACULTY' ? 'graduation' : 'user';
-  return <span className={`role-badge role-badge-${normalized.toLowerCase()} ${size === 'lg' ? 'role-badge-lg' : ''}`}><AppIcon name={iconName} size={size === 'lg' ? 12 : 10} />{label}</span>;
-});
-
-function RecordsSkeleton() {
-  return (
-    <div className="skeleton-list" aria-busy="true" aria-label="Loading records">
-      {[0, 1, 2].map(idx => (
-        <div className="skeleton-card" key={idx}>
-          <div className="skeleton-line is-title" />
-          <div className="skeleton-line is-sub" />
-          <div className="skeleton-pills">
-            <span className="skeleton-pill" />
-            <span className="skeleton-pill" />
-            <span className="skeleton-pill is-short" />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function indiaTodayIso() {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
-  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${value.year}-${value.month}-${value.day}`;
-}
-
-function useTodayIso() {
-  const [todayIso, setTodayIso] = useState(indiaTodayIso);
-  useEffect(() => {
-    const syncToday = () => {
-      const next = indiaTodayIso();
-      setTodayIso(curr => (curr === next ? curr : next));
-    };
-    const intervalId = setInterval(syncToday, 30000);
-    window.addEventListener('focus', syncToday);
-    document.addEventListener('visibilitychange', syncToday);
-    return () => {
-      clearInterval(intervalId);
-      window.removeEventListener('focus', syncToday);
-      document.removeEventListener('visibilitychange', syncToday);
-    };
-  }, []);
-  return todayIso;
-}
-
-function formatRecordValue(field, value) {
-  if (value == null) return '-';
-  if (typeof value === 'object') return JSON.stringify(value);
-  const raw = String(value);
-  if (!/(date|_at|_on|time|recorded at|created at)/i.test(field)) return raw;
-  const dateOnly = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (dateOnly) return `${dateOnly[3]}/${dateOnly[2]}/${dateOnly[1]}`;
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return raw;
-  if (field === 'Admission recorded at') return date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
-  const options = { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' };
-  if (/[T ]\d{2}:\d{2}/.test(raw)) Object.assign(options, { hour: '2-digit', minute: '2-digit', hour12: true });
-  return date.toLocaleString('en-IN', options);
-}
-
-function randomHex(length = 12) {
-  const bytes = new Uint8Array(Math.ceil(length / 2));
-  try {
-    if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-    else throw new Error('Secure random values are unavailable.');
-  } catch {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.floor(Math.random() * 256);
-  }
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('').slice(0, length);
-}
-
-function randomId() {
-  return globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${randomHex(16)}`;
-}
-
-const WEEK_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DISCOUNT_OCCASIONS = ['Merit Scholarship', 'Festival Offer', 'Early Bird', 'Sibling Discount', 'Financial Aid', "Founder's Day Concession", 'Loyalty Discount'];
-
-function formatINR(value) {
-  return `₹${Number(value || 0).toLocaleString('en-IN')}`;
-}
-
-function computeSelectionBaseFee({ courseObj, selectionType, packageObj }) {
-  if (!courseObj) return 0;
-  if (selectionType === 'FIXED' && packageObj) {
-    if (packageObj.is_default) return Number(courseObj.standard_fee || 0);
-    return Number(packageObj.effective_fee ?? packageObj.fee ?? courseObj.standard_fee ?? 0);
-  }
-  return Number(courseObj.standard_fee || 0);
-}
-
-function formatTime12h(hhmm) {
-  if (!hhmm || !hhmm.includes(':')) return '';
-  const [hStr, mStr] = hhmm.split(':');
-  const h = Number(hStr);
-  const m = Number(mStr);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
-  const suffix = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 || 12;
-  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
-}
-
-function buildAutoBatchName(moduleName, selectedDays, startTime, endTime, startDate) {
-  const parts = [];
-  if (moduleName) parts.push(moduleName);
-  const ordered = WEEK_DAYS.filter(d => selectedDays.includes(d));
-  if (ordered.length) {
-    const key = ordered.join(',');
-    if (key === 'Mon,Tue,Wed,Thu,Fri') parts.push('Weekday');
-    else if (key === 'Sun,Sat') parts.push('Weekend');
-    else if (ordered.length === 7) parts.push('Daily');
-    else parts.push(`(${ordered.join(', ')})`);
-  }
-  if (startTime && endTime) {
-    parts.push(`(${formatTime12h(startTime)} - ${formatTime12h(endTime)})`);
-  } else if (startTime) {
-    parts.push(`(${formatTime12h(startTime)})`);
-  }
-  if (startDate) {
-    const m = String(startDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (m) {
-      const label = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-      parts.push(`· ${label}`);
-    }
-  }
-  return parts.join(' ');
-}
-
-const ATTENDANCE_META = {
-  PRESENT: { short: 'P', label: 'Present', cls: 'att-present' },
-  ABSENT: { short: 'A', label: 'Absent', cls: 'att-absent' },
-  LATE: { short: 'L', label: 'Late', cls: 'att-late' },
-  LEAVE: { short: 'LV', label: 'Leave', cls: 'att-leave' },
-};
-
-const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, value, onChange }) {
-  const wrapRef = useRef(null);
-  const btnRefs = useRef({});
-  const [indicator, setIndicator] = useState({ left: 0, width: 0, ready: false });
-
-  useEffect(() => {
-    function syncIndicator() {
-      const btn = btnRefs.current[value];
-      if (!btn) {
-        setIndicator(prev => (prev.ready ? { ...prev, ready: false } : prev));
-        return;
-      }
-      setIndicator({ left: btn.offsetLeft, width: btn.offsetWidth, ready: true });
-    }
-    syncIndicator();
-    const frame = requestAnimationFrame(syncIndicator);
-    window.addEventListener('resize', syncIndicator);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('resize', syncIndicator);
-    };
-  }, [value, tabs.map(t => `${t.value}:${t.count ?? ''}`).join('|')]);
-
-  return (
-    <div ref={wrapRef} className="ses-tabs" role="tablist" aria-label={ariaLabel}>
-      {indicator.ready && (
-        <span
-          className="ses-tab-indicator"
-          aria-hidden="true"
-          style={{ transform: `translateX(${indicator.left}px)`, width: `${indicator.width}px` }}
-        />
-      )}
-      {tabs.map(tab => {
-        const active = tab.value === value;
-        return (
-          <button
-            key={tab.value}
-            ref={el => { if (el) btnRefs.current[tab.value] = el; else delete btnRefs.current[tab.value]; }}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            className={`ses-tab ${active ? 'active' : ''}`}
-            onClick={() => onChange(tab.value)}
-          >
-            {tab.icon && <AppIcon name={tab.icon} size={14} />}
-            <span>{tab.label}</span>
-            {tab.count !== undefined && <span className="enr-count-chip">{tab.count}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
-});
-
-function withPageSize(path, pageSize = 250) {
-  if (!path || /(?:[?&])page_size=/.test(path)) return path;
-  return `${path}${path.includes('?') ? '&' : '?'}page_size=${pageSize}`;
-}
-
-function peekCachedPages(path) {
-  return readApiCache(withPageSize(path), { allowStale: true });
-}
-
-async function fetchAllPages(path, { force = false, ...options } = {}) {
-  const cacheKey = withPageSize(path);
-  if (!force) {
-    const cached = readApiCache(cacheKey);
-    if (cached !== null) return cached;
-  }
-  const all = [];
-  let nextPath = cacheKey;
-  let guard = 0;
-  while (nextPath && guard < 30) {
-    const data = await api(nextPath, options);
-    if (Array.isArray(data)) {
-      writeApiCache(cacheKey, data);
-      return data;
-    }
-    if (Array.isArray(data?.results)) all.push(...data.results);
-    else {
-      writeApiCache(cacheKey, data);
-      return data;
-    }
-    if (!data.next) break;
-    try {
-      const parsed = new URL(data.next, window.location.origin);
-      const apiPrefix = '/api/v1';
-      const relPath = parsed.pathname.startsWith(apiPrefix) ? parsed.pathname.slice(apiPrefix.length) : parsed.pathname;
-      nextPath = `${relPath}${parsed.search}`;
-    } catch {
-      break;
-    }
-    guard += 1;
-  }
-  writeApiCache(cacheKey, all);
-  return all;
-}
-
-function getAttendanceBatchKey(rec) {
-  return rec.batch_id != null ? `id:${rec.batch_id}` : `name:${rec.batch_name || 'Unassigned batch'}`;
-}
-
-function getBatchObjectKey(batch) {
-  return batch.id != null ? `id:${batch.id}` : `name:${batch.name || 'Unassigned batch'}`;
-}
-
-const BATCH_STATUS_META = {
-  ACTIVE: { label: 'Active', cls: 'is-ongoing', icon: '●' },
-  PLANNED: { label: 'Planned', cls: 'is-planned', icon: '◷' },
-  COMPLETED: { label: 'Completed', cls: 'is-completed', icon: '✓' },
-  CANCELLED: { label: 'Cancelled', cls: 'is-cancelled', icon: '×' },
-  CROSSES_VALIDATION: { label: 'Crosses validation date', cls: 'is-overdue', icon: '!' },
-};
-
-function getBatchStatusMeta(status) {
-  return BATCH_STATUS_META[status] || { label: status || '-', cls: 'is-planned', icon: '●' };
-}
-
-const SESSION_STATUS_META = {
-  PLANNED: { key: 'PLANNED', label: 'Planned', cls: 'is-planned', icon: '◷' },
-  ONGOING: { key: 'ONGOING', label: 'Ongoing', cls: 'is-ongoing', icon: '●' },
-  COMPLETED: { key: 'COMPLETED', label: 'Completed', cls: 'is-completed', icon: '✓' },
-};
-
-const FEE_STATUS_META = {
-  OPEN: { label: 'Pending', cls: 'is-planned' },
-  PAID: { label: 'Paid', cls: 'is-completed' },
-  WAIVED: { label: 'Waived', cls: 'is-ongoing' },
-};
-
-function getFeeStatusMeta(status) {
-  return FEE_STATUS_META[status] || FEE_STATUS_META.OPEN;
-}
-
-function getSessionStatusMeta(session) {
-  if (session?.session_status && SESSION_STATUS_META[session.session_status]) {
-    return SESSION_STATUS_META[session.session_status];
-  }
-  const today = indiaTodayIso();
-  const d = String(session?.date || '');
-  if (d > today) return SESSION_STATUS_META.PLANNED;
-  if (d < today) return SESSION_STATUS_META.COMPLETED;
-  return SESSION_STATUS_META.ONGOING;
-}
-
-function summarizeAttendanceStatuses(records) {
-  const counts = { PRESENT: 0, ABSENT: 0, LATE: 0, LEAVE: 0 };
-  for (const r of records) {
-    if (counts[r.status] !== undefined) counts[r.status] += 1;
-  }
-  const total = records.length;
-  const pct = total ? Math.round(((counts.PRESENT + counts.LATE * 0.5) / total) * 100) : 0;
-  return { counts, total, pct };
-}
-
-function formatShortSessionDate(dateIso) {
-  const m = String(dateIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return dateIso || '-';
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-}
-
-function batchToneClass(counts, total) {
-  if (!total) return 'att-more';
-  if (counts.ABSENT > 0 && counts.PRESENT === 0 && counts.LATE === 0 && counts.LEAVE === 0) return 'att-absent';
-  if (counts.PRESENT === total) return 'att-present';
-  if (counts.ABSENT > 0) return 'att-absent';
-  if (counts.LATE > 0) return 'att-late';
-  return 'att-leave';
-}
-
-function compactBatchStatusSummary(counts) {
-  const parts = [];
-  if (counts.PRESENT) parts.push(`${counts.PRESENT}P`);
-  if (counts.ABSENT) parts.push(`${counts.ABSENT}A`);
-  if (counts.LATE) parts.push(`${counts.LATE}L`);
-  if (counts.LEAVE) parts.push(`${counts.LEAVE}LV`);
-  return parts.join(' ');
-}
-
-function AttendanceStatusControl({ record, userRole, updatingId, onUpdateStatus, compact = false, readOnly = false }) {
-  const meta = ATTENDANCE_META[record.status] || { short: '?', label: record.status, cls: '' };
-  const isBusy = updatingId === record.id;
-  if (record.student_edit_window_status === 'UPCOMING') {
-    return <span className="mod-assign-pill is-planned">◷ Planned</span>;
-  }
-  const canManage = !readOnly && ['ADMIN', 'FACULTY'].includes(userRole);
-  const canStudentToggle = !readOnly && userRole === 'STUDENT' && record.is_own && record.can_student_edit;
-
-  if (canManage) {
-    const statuses = ['PRESENT', 'ABSENT', 'LATE', 'LEAVE'];
-    return (
-      <div className={`att-quick-switch ${compact ? 'is-compact' : ''}`} role="group" aria-label={`Update attendance for ${record.student_name || 'student'}`}>
-        {statuses.map(st => {
-          const itemMeta = ATTENDANCE_META[st];
-          const isActive = record.status === st;
-          return (
-            <button
-              key={st}
-              type="button"
-              disabled={isBusy}
-              className={`att-quick-btn ${itemMeta.cls} ${isActive ? 'is-active' : ''}`}
-              title={`Mark ${itemMeta.label}`}
-              aria-pressed={isActive}
-              onClick={() => { if (!isActive) onUpdateStatus?.(record, st); }}
-            >
-              {itemMeta.short}
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
-
-  if (canStudentToggle) {
-    return (
-      <div className={`att-quick-switch ${compact ? 'is-compact' : ''}`} role="group" aria-label="Mark your live session attendance">
-        {['PRESENT', 'ABSENT'].map(st => {
-          const itemMeta = ATTENDANCE_META[st];
-          const isActive = record.status === st;
-          return (
-            <button
-              key={st}
-              type="button"
-              disabled={isBusy}
-              className={`att-quick-btn ${itemMeta.cls} ${isActive ? 'is-active' : ''}`}
-              title={`Mark yourself ${itemMeta.label}`}
-              aria-pressed={isActive}
-              onClick={() => { if (!isActive) onUpdateStatus?.(record, st); }}
-            >
-              {compact ? itemMeta.short : itemMeta.label}
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
-
-  const windowHint = userRole === 'STUDENT' && record.is_own
-    ? (record.student_edit_window_status === 'UPCOMING' && record.session_starts_at
-      ? `Opens ${String(record.session_starts_at).slice(0, 5)}`
-      : 'Session ended')
-    : '';
-
-  return (
-    <span className="d-inline-flex align-items-center gap-1 flex-wrap">
-      <span
-        className={`att-status-badge flex-shrink-0 ${meta.cls}`}
-        title={[record.student_name, formatRecordValue('date', record.session_date), meta.label, record.session_topic, record.remarks].filter(Boolean).join(' · ')}
-      >
-        {meta.short} · {meta.label}
-      </span>
-      {windowHint && !compact && <small className="att-window-hint">{windowHint}</small>}
-    </span>
-  );
-}
-
-function buildAttendanceFilterContext({
-  items = [],
-  batches = [],
-  sessions = [],
-  selectedDepartment = 'ALL',
-  selectedFaculty = 'ALL',
-  selectedBatch = 'ALL',
-  selectedModule = 'ALL',
-  selectedStudent = 'ALL',
-}) {
-  const batchMetaByKey = new Map();
-  for (const b of batches || []) {
-    batchMetaByKey.set(getBatchObjectKey(b), {
-      key: getBatchObjectKey(b),
-      name: b.name || `Batch #${b.id}`,
-      moduleName: b.module_name || '',
-      courseName: b.course_name || '',
-      departmentName: b.department_name || 'Unassigned',
-      facultyNames: b.faculty_names || [],
-      students: b.students || [],
-    });
-  }
-  for (const item of items || []) {
-    const k = getAttendanceBatchKey(item);
-    if (!batchMetaByKey.has(k)) {
-      batchMetaByKey.set(k, {
-        key: k,
-        name: item.batch_name || 'Unassigned batch',
-        moduleName: item.module_name || '',
-        courseName: item.course_name || '',
-        departmentName: item.department_name || 'Unassigned',
-        facultyNames: [],
-        students: [],
-      });
-    }
-  }
-  for (const ses of sessions || []) {
-    const k = ses.batch != null ? `id:${ses.batch}` : `name:${ses.batch_name || 'Unassigned batch'}`;
-    if (!batchMetaByKey.has(k)) {
-      batchMetaByKey.set(k, {
-        key: k,
-        name: ses.batch_name || `Batch #${ses.batch}`,
-        moduleName: ses.module_name || '',
-        courseName: ses.course_name || '',
-        departmentName: ses.department_name || 'Unassigned',
-        facultyNames: ses.faculty_names || [],
-        students: [],
-      });
-    }
-  }
-  const getItemDepartment = item =>
-    item.department_name || batchMetaByKey.get(getAttendanceBatchKey(item))?.departmentName || 'Unassigned';
-  const getItemFaculties = item =>
-    batchMetaByKey.get(getAttendanceBatchKey(item))?.facultyNames || [];
-
-  const batchOptions = Array.from(batchMetaByKey.values()).sort((a, b) => a.name.localeCompare(b.name));
-  const departments = Array.from(new Set(batchOptions.map(b => b.departmentName || 'Unassigned'))).sort();
-  const deptBatches = selectedDepartment === 'ALL'
-    ? batchOptions
-    : batchOptions.filter(b => b.departmentName === selectedDepartment);
-  const faculties = Array.from(new Set(deptBatches.flatMap(b => b.facultyNames || []).filter(Boolean))).sort();
-  const filteredBatchOptions = selectedFaculty === 'ALL'
-    ? deptBatches
-    : deptBatches.filter(b => (b.facultyNames || []).includes(selectedFaculty));
-  const batchScopedItems = (items || []).filter(item => {
-    if (selectedDepartment !== 'ALL' && getItemDepartment(item) !== selectedDepartment) return false;
-    if (selectedFaculty !== 'ALL' && !getItemFaculties(item).includes(selectedFaculty)) return false;
-    if (selectedBatch !== 'ALL' && getAttendanceBatchKey(item) !== selectedBatch) return false;
-    return true;
-  });
-  const activeBatchesForModules = selectedBatch === 'ALL'
-    ? filteredBatchOptions
-    : filteredBatchOptions.filter(b => b.key === selectedBatch);
-  const modules = Array.from(new Set([
-    ...batchScopedItems.map(item => item.module_name),
-    ...activeBatchesForModules.map(b => b.moduleName),
-  ].filter(Boolean))).sort();
-  const moduleScopedItems = selectedModule === 'ALL'
-    ? batchScopedItems
-    : batchScopedItems.filter(item => item.module_name === selectedModule);
-  const students = Array.from(new Set(moduleScopedItems.map(item => item.student_name).filter(Boolean))).sort();
-
-  const matchesMetadata = ({ deptName, facNames, bKey, modName, stuNames }) => {
-    if (selectedDepartment !== 'ALL' && deptName !== selectedDepartment) return false;
-    if (selectedFaculty !== 'ALL' && !(facNames || []).includes(selectedFaculty)) return false;
-    if (selectedBatch !== 'ALL' && bKey !== selectedBatch) return false;
-    if (selectedModule !== 'ALL' && modName !== selectedModule) return false;
-    if (selectedStudent !== 'ALL' && !(stuNames || []).includes(selectedStudent)) return false;
-    return true;
-  };
-
-  const filtered = (items || []).filter(item =>
-    matchesMetadata({
-      deptName: getItemDepartment(item),
-      facNames: getItemFaculties(item),
-      bKey: getAttendanceBatchKey(item),
-      modName: item.module_name,
-      stuNames: [item.student_name],
-    })
-  );
-
-  const filteredSessions = (sessions || []).filter(ses => {
-    const bKey = ses.batch != null ? `id:${ses.batch}` : `name:${ses.batch_name || 'Unassigned batch'}`;
-    const meta = batchMetaByKey.get(bKey);
-    return matchesMetadata({
-      deptName: ses.department_name || meta?.departmentName || 'Unassigned',
-      facNames: (ses.faculty_names && ses.faculty_names.length) ? ses.faculty_names : (meta?.facultyNames || []),
-      bKey,
-      modName: ses.module_name || meta?.moduleName || '',
-      stuNames: meta?.students || [],
-    });
-  });
-
-  const plannedSessions = filteredSessions.filter(ses => getSessionStatusMeta(ses).key === 'PLANNED');
-
-  const activeFilterCount =
-    (selectedDepartment !== 'ALL' ? 1 : 0) +
-    (selectedFaculty !== 'ALL' ? 1 : 0) +
-    (selectedBatch !== 'ALL' ? 1 : 0) +
-    (selectedModule !== 'ALL' ? 1 : 0) +
-    (selectedStudent !== 'ALL' ? 1 : 0);
-
-  return {
-    batchMetaByKey,
-    departments,
-    faculties,
-    filteredBatchOptions,
-    modules,
-    students,
-    filtered,
-    filteredSessions,
-    plannedSessions,
-    activeFilterCount,
-    getItemDepartment,
-    getItemFaculties,
-  };
-}
-
-function buildFeeFilterContext({
-  items = [],
-  feeRecords = [],
-  enrollments = [],
-  batches = [],
-  selectedDepartment = 'ALL',
-  selectedFaculty = 'ALL',
-  selectedBatch = 'ALL',
-  selectedModule = 'ALL',
-  selectedStudent = 'ALL',
-}) {
-  const batchMetaById = new Map();
-  const batchMetaByKey = new Map();
-  for (const b of batches || []) {
-    const key = getBatchObjectKey(b);
-    const meta = {
-      key,
-      name: b.name || `Batch #${b.id}`,
-      moduleName: b.module_name || '',
-      courseName: b.course_name || '',
-      departmentName: b.department_name || 'Unassigned',
-      facultyNames: b.faculty_names || [],
-      students: b.students || [],
-    };
-    batchMetaByKey.set(key, meta);
-    if (b.id != null) batchMetaById.set(String(b.id), meta);
-  }
-
-  const enrollmentById = new Map();
-  for (const enr of enrollments || []) {
-    if (enr?.id != null) enrollmentById.set(String(enr.id), enr);
-  }
-
-  const feeById = new Map();
-  for (const fee of feeRecords || []) {
-    if (fee?.id != null) feeById.set(String(fee.id), fee);
-  }
-
-  const enrichedItems = (items || []).map(item => {
-    const parentFee = item?.fee_record != null ? (feeById.get(String(item.fee_record)) || {}) : item;
-    const enr = parentFee?.enrollment != null ? enrollmentById.get(String(parentFee.enrollment)) : null;
-    const departmentName = parentFee?.department_name || enr?.department_name || 'Unassigned';
-    const studentName = item?.student_name || parentFee?.student_name || enr?.student_name || '';
-    const courseName = item?.course_name || parentFee?.course_name || enr?.course_name || '';
-    const enrModules = Array.isArray(enr?.modules) ? enr.modules : [];
-    const batchKeysSet = new Set();
-    const moduleNamesSet = new Set();
-    const facultyNamesSet = new Set();
-
-    for (const mod of enrModules) {
-      if (mod?.module_name) moduleNamesSet.add(mod.module_name);
-      if (mod?.batch != null) {
-        const meta = batchMetaById.get(String(mod.batch));
-        if (meta) {
-          batchKeysSet.add(meta.key);
-          if (meta.moduleName) moduleNamesSet.add(meta.moduleName);
-          for (const fac of meta.facultyNames || []) {
-            if (fac) facultyNamesSet.add(fac);
-          }
-        } else {
-          batchKeysSet.add(`id:${mod.batch}`);
-        }
-      }
-    }
-
-    if (batchKeysSet.size === 0 && studentName) {
-      for (const meta of batchMetaByKey.values()) {
-        if ((meta.students || []).includes(studentName) && (!courseName || meta.courseName === courseName)) {
-          batchKeysSet.add(meta.key);
-          if (meta.moduleName) moduleNamesSet.add(meta.moduleName);
-          for (const fac of meta.facultyNames || []) {
-            if (fac) facultyNamesSet.add(fac);
-          }
-        }
-      }
-    }
-
-    return {
-      item,
-      meta: {
-        departmentName,
-        facultyNames: Array.from(facultyNamesSet),
-        batchKeys: Array.from(batchKeysSet),
-        moduleNames: Array.from(moduleNamesSet),
-        studentName,
-      },
-    };
-  });
-
-  const batchOptions = Array.from(batchMetaByKey.values()).sort((a, b) => a.name.localeCompare(b.name));
-  const departments = Array.from(new Set([
-    ...batchOptions.map(b => b.departmentName || 'Unassigned'),
-    ...enrichedItems.map(entry => entry.meta.departmentName || 'Unassigned'),
-  ])).sort();
-
-  const deptBatches = selectedDepartment === 'ALL'
-    ? batchOptions
-    : batchOptions.filter(b => b.departmentName === selectedDepartment);
-  const faculties = Array.from(new Set(deptBatches.flatMap(b => b.facultyNames || []).filter(Boolean))).sort();
-  const filteredBatchOptions = selectedFaculty === 'ALL'
-    ? deptBatches
-    : deptBatches.filter(b => (b.facultyNames || []).includes(selectedFaculty));
-
-  const batchScopedEntries = enrichedItems.filter(({ meta }) => {
-    if (selectedDepartment !== 'ALL' && meta.departmentName !== selectedDepartment) return false;
-    if (selectedFaculty !== 'ALL' && !meta.facultyNames.includes(selectedFaculty)) return false;
-    if (selectedBatch !== 'ALL' && !meta.batchKeys.includes(selectedBatch)) return false;
-    return true;
-  });
-
-  const activeBatchesForModules = selectedBatch === 'ALL'
-    ? filteredBatchOptions
-    : filteredBatchOptions.filter(b => b.key === selectedBatch);
-  const batchModuleNames = activeBatchesForModules.map(b => b.moduleName).filter(Boolean);
-  const modules = Array.from(new Set(
-    selectedBatch !== 'ALL' || selectedFaculty !== 'ALL'
-      ? (batchModuleNames.length ? batchModuleNames : batchScopedEntries.flatMap(entry => entry.meta.moduleNames))
-      : [...batchModuleNames, ...batchScopedEntries.flatMap(entry => entry.meta.moduleNames)]
-  )).sort();
-
-  const moduleScopedEntries = selectedModule === 'ALL'
-    ? batchScopedEntries
-    : batchScopedEntries.filter(({ meta }) => meta.moduleNames.includes(selectedModule));
-  const students = Array.from(new Set(moduleScopedEntries.map(({ meta }) => meta.studentName).filter(Boolean))).sort();
-
-  const filtered = moduleScopedEntries
-    .filter(({ meta }) => selectedStudent === 'ALL' || meta.studentName === selectedStudent)
-    .map(({ item }) => item);
-
-  const activeFilterCount =
-    (selectedDepartment !== 'ALL' ? 1 : 0) +
-    (selectedFaculty !== 'ALL' ? 1 : 0) +
-    (selectedBatch !== 'ALL' ? 1 : 0) +
-    (selectedModule !== 'ALL' ? 1 : 0) +
-    (selectedStudent !== 'ALL' ? 1 : 0);
-
-  return {
-    departments,
-    faculties,
-    filteredBatchOptions,
-    modules,
-    students,
-    filtered,
-    activeFilterCount,
-  };
-}
-
-function useDismissOnOutsideClick(ref, open, onClose) {
-  useEffect(() => {
-    if (!open) return undefined;
-    const handlePointerDown = event => {
-      if (event.target?.closest?.('[data-portal-dropdown="true"]')) return;
-      if (ref.current && !ref.current.contains(event.target)) {
-        onClose();
-      }
-    };
-    const handleKeyDown = event => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open, ref, onClose]);
-}
-
-function AttendanceFilterControl({
-  ariaLabel,
-  title,
-  departments,
-  faculties,
-  filteredBatchOptions,
-  modules,
-  students,
-  selectedDepartment,
-  setSelectedDepartment,
-  selectedFaculty,
-  setSelectedFaculty,
-  selectedBatch,
-  setSelectedBatch,
-  selectedModule,
-  setSelectedModule,
-  selectedStudent,
-  setSelectedStudent,
-  activeFilterCount,
-}) {
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterWrapRef = useRef(null);
-
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-
-  return (
-    <div className="ses-filter-wrap" ref={filterWrapRef}>
-      <button
-        type="button"
-        className={`btn btn-sm ${activeFilterCount ? 'btn-outline-primary' : 'btn-outline-secondary'} button-icon`}
-        aria-expanded={filterOpen}
-        onClick={() => setFilterOpen(open => !open)}
-      >
-        <AppIcon name="filter" size={14} />
-        Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-      </button>
-      {filterOpen && (
-        <div className="ses-filter-popover" role="region" aria-label={ariaLabel}>
-          <div className="d-flex align-items-center justify-content-between mb-2">
-            <strong style={{ fontSize: 13 }}>{title}</strong>
-            {activeFilterCount > 0 && (
-              <button
-                type="button"
-                className="btn btn-link btn-sm p-0 text-decoration-none"
-                onClick={() => {
-                  setSelectedDepartment('ALL');
-                  setSelectedFaculty('ALL');
-                  setSelectedBatch('ALL');
-                  setSelectedModule('ALL');
-                  setSelectedStudent('ALL');
-                }}
-              >
-                Reset
-              </button>
-            )}
-          </div>
-          {departments.length > 0 && (
-            <div className="mb-2">
-              <label className="form-label mb-1">Department</label>
-              <ThemedSelect className="form-select form-select-sm" aria-label="Filter by department" value={selectedDepartment} onChange={e => setSelectedDepartment(e.target.value)}>
-                <option value="ALL">All departments ({departments.length})</option>
-                {departments.map(name => <option key={name} value={name}>{name}</option>)}
-              </ThemedSelect>
-            </div>
-          )}
-          {faculties.length > 0 && (
-            <div className="mb-2">
-              <label className="form-label mb-1">Faculty</label>
-              <ThemedSelect className="form-select form-select-sm" aria-label="Filter by faculty" value={selectedFaculty} onChange={e => setSelectedFaculty(e.target.value)}>
-                <option value="ALL">All faculty ({faculties.length})</option>
-                {faculties.map(name => <option key={name} value={name}>{name}</option>)}
-              </ThemedSelect>
-            </div>
-          )}
-          {filteredBatchOptions.length > 0 && (
-            <div className="mb-2">
-              <label className="form-label mb-1">Batch</label>
-              <ThemedSelect className="form-select form-select-sm" aria-label="Filter by batch" value={selectedBatch} onChange={e => setSelectedBatch(e.target.value)}>
-                <option value="ALL">All batches ({filteredBatchOptions.length})</option>
-                {filteredBatchOptions.map(b => <option key={b.key} value={b.key}>{b.name}</option>)}
-              </ThemedSelect>
-            </div>
-          )}
-          {modules.length > 0 && (
-            <div className={students.length > 0 ? 'mb-2' : undefined}>
-              <label className="form-label mb-1">Module</label>
-              <ThemedSelect className="form-select form-select-sm" aria-label="Filter by module" value={selectedModule} onChange={e => setSelectedModule(e.target.value)}>
-                <option value="ALL">All modules ({modules.length})</option>
-                {modules.map(name => <option key={name} value={name}>{name}</option>)}
-              </ThemedSelect>
-            </div>
-          )}
-          {students.length > 0 && (
-            <div>
-              <label className="form-label mb-1">Student</label>
-              <ThemedSelect className="form-select form-select-sm" aria-label="Filter by student" value={selectedStudent} onChange={e => setSelectedStudent(e.target.value)}>
-                <option value="ALL">All students ({students.length})</option>
-                {students.map(name => <option key={name} value={name}>{name}</option>)}
-              </ThemedSelect>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function shiftIsoDays(dateIso, deltaDays) {
-  const [y, m, d] = String(dateIso || '').split('-').map(Number);
-  if (!y || !m || !d) return '';
-  const dt = new Date(y, m - 1, d + deltaDays);
-  const yy = dt.getFullYear();
-  const mm = String(dt.getMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
-}
-
-function rateHealthClass(pct) {
-  if (pct >= 75) return 'is-good';
-  if (pct >= 40) return 'is-mid';
-  return 'is-low';
-}
-
-function AttendanceReportDashboard({ items = [], batches = [], sessions = [], userRole }) {
-  const [period, setPeriod] = useState('ALL');
-  const [selectedDepartment, setSelectedDepartment] = useState('ALL');
-  const [selectedFaculty, setSelectedFaculty] = useState('ALL');
-  const [selectedBatch, setSelectedBatch] = useState('ALL');
-  const [selectedModule, setSelectedModule] = useState('ALL');
-  const [selectedStudent, setSelectedStudent] = useState('ALL');
-  const [trendMode, setTrendMode] = useState('rate');
-  const [hoveredDate, setHoveredDate] = useState(null);
-  const [hoveredStatus, setHoveredStatus] = useState(null);
-  const [batchSort, setBatchSort] = useState('desc');
-  const [studentFilterMode, setStudentFilterMode] = useState('all');
-  const [selectedKpi, setSelectedKpi] = useState(null);
-  const [presentSubFilter, setPresentSubFilter] = useState('ALL');
-
-  const todayIso = useTodayIso();
-  const ctx = buildAttendanceFilterContext({
-    items,
-    batches,
-    sessions,
-    selectedDepartment,
-    selectedFaculty,
-    selectedBatch,
-    selectedModule,
-    selectedStudent,
-  });
-
-  useEffect(() => {
-    if (selectedFaculty !== 'ALL' && !ctx.faculties.includes(selectedFaculty)) setSelectedFaculty('ALL');
-    if (selectedBatch !== 'ALL' && !ctx.filteredBatchOptions.some(b => b.key === selectedBatch)) setSelectedBatch('ALL');
-    if (selectedModule !== 'ALL' && !ctx.modules.includes(selectedModule)) setSelectedModule('ALL');
-    if (selectedStudent !== 'ALL' && !ctx.students.includes(selectedStudent)) setSelectedStudent('ALL');
-  }, [selectedDepartment, selectedFaculty, selectedBatch, selectedModule]);
-
-  const monthPrefix = todayIso.slice(0, 7);
-  const start7D = shiftIsoDays(todayIso, -6);
-  const start30D = shiftIsoDays(todayIso, -29);
-  const matchesPeriod = dateStr => {
-    const d = String(dateStr || '');
-    if (!d) return period === 'ALL';
-    if (period === 'MONTH') return d.startsWith(monthPrefix);
-    if (period === '7D') return d >= start7D && d <= todayIso;
-    if (period === '30D') return d >= start30D && d <= todayIso;
-    return true;
-  };
-
-  const scopedAttendance = ctx.filtered.filter(rec => matchesPeriod(rec.session_date));
-  const scopedSessions = ctx.filteredSessions.filter(ses => matchesPeriod(ses.date));
-  const plannedCount = scopedSessions.filter(ses => getSessionStatusMeta(ses).key === 'PLANNED').length;
-  const recordedSessionIds = new Set(scopedAttendance.map(rec => rec.session).filter(Boolean));
-  const heldSessionsCount = recordedSessionIds.size || scopedSessions.filter(ses => getSessionStatusMeta(ses).key !== 'PLANNED').length;
-
-  const { counts, total, pct } = summarizeAttendanceStatuses(scopedAttendance);
-
-  const dateMap = new Map();
-  for (const rec of scopedAttendance) {
-    const d = rec.session_date;
-    if (!d) continue;
-    if (!dateMap.has(d)) dateMap.set(d, { date: d, records: [], batches: new Set() });
-    const entry = dateMap.get(d);
-    entry.records.push(rec);
-    entry.batches.add(getAttendanceBatchKey(rec));
-  }
-  const dailySeries = Array.from(dateMap.values())
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map(entry => ({
-      date: entry.date,
-      shortLabel: formatShortSessionDate(entry.date),
-      fullLabel: new Date(`${entry.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }),
-      batchCount: entry.batches.size,
-      ...summarizeAttendanceStatuses(entry.records),
-    }));
-
-  const batchMap = new Map();
-  const deptMap = new Map();
-  const studentMap = new Map();
-
-  for (const rec of scopedAttendance) {
-    const bKey = getAttendanceBatchKey(rec);
-    const meta = ctx.batchMetaByKey.get(bKey);
-    const bName = meta?.name || rec.batch_name || 'Unassigned batch';
-    const dName = ctx.getItemDepartment(rec);
-    const mName = rec.module_name || meta?.moduleName || '';
-    if (!batchMap.has(bKey)) {
-      batchMap.set(bKey, { key: bKey, name: bName, departmentName: dName, moduleName: mName, records: [], sessions: new Set(), students: new Set() });
-    }
-    const bEntry = batchMap.get(bKey);
-    bEntry.records.push(rec);
-    if (rec.session) bEntry.sessions.add(rec.session);
-    if (rec.student_name) bEntry.students.add(rec.student_name);
-
-    if (!deptMap.has(dName)) {
-      deptMap.set(dName, { name: dName, records: [], batches: new Set(), students: new Set() });
-    }
-    const dEntry = deptMap.get(dName);
-    dEntry.records.push(rec);
-    dEntry.batches.add(bKey);
-    if (rec.student_name) dEntry.students.add(rec.student_name);
-
-    const sKey = rec.student_name || `Student #${rec.enrollment || rec.id}`;
-    if (!studentMap.has(sKey)) {
-      studentMap.set(sKey, { name: sKey, batches: new Set(), departmentName: dName, records: [] });
-    }
-    const sEntry = studentMap.get(sKey);
-    sEntry.records.push(rec);
-    sEntry.batches.add(bName);
-  }
-
-  const batchStats = Array.from(batchMap.values())
-    .map(b => ({
-      ...b,
-      sessionCount: b.sessions.size,
-      studentCount: b.students.size,
-      ...summarizeAttendanceStatuses(b.records),
-    }))
-    .sort((a, b) => (batchSort === 'asc' ? a.pct - b.pct : b.pct - a.pct) || a.name.localeCompare(b.name));
-
-  const deptStats = Array.from(deptMap.values())
-    .map(d => ({
-      ...d,
-      batchCount: d.batches.size,
-      studentCount: d.students.size,
-      ...summarizeAttendanceStatuses(d.records),
-    }))
-    .sort((a, b) => b.pct - a.pct || a.name.localeCompare(b.name));
-
-  const studentStats = Array.from(studentMap.values())
-    .map(s => ({
-      ...s,
-      batchLabels: Array.from(s.batches),
-      ...summarizeAttendanceStatuses(s.records),
-    }))
-    .sort((a, b) => a.pct - b.pct || b.counts.ABSENT - a.counts.ABSENT || a.name.localeCompare(b.name));
-
-  const atRiskStudents = studentStats.filter(s => s.pct < 75);
-  const visibleStudents = studentFilterMode === 'risk' ? atRiskStudents : studentStats;
-  const recentMarks = [...scopedAttendance]
-    .sort((a, b) => String(b.session_date || '').localeCompare(String(a.session_date || '')) || (b.id || 0) - (a.id || 0))
-    .slice(0, 8);
-
-  const sortedMarksNewest = [...scopedAttendance].sort(
-    (a, b) => String(b.session_date || '').localeCompare(String(a.session_date || '')) || String(a.student_name || '').localeCompare(String(b.student_name || ''))
-  );
-  const absentMarks = sortedMarksNewest.filter(r => r.status === 'ABSENT');
-  const positiveMarks = sortedMarksNewest.filter(r => ['PRESENT', 'LATE', 'LEAVE'].includes(r.status));
-  const filteredPositiveMarks = presentSubFilter === 'ALL' ? positiveMarks : positiveMarks.filter(r => r.status === presentSubFilter);
-
-  const absentByBatch = Array.from(
-    absentMarks.reduce((map, rec) => {
-      const bName = rec.batch_name || ctx.batchMetaByKey.get(getAttendanceBatchKey(rec))?.name || 'Unassigned batch';
-      if (!map.has(bName)) map.set(bName, { name: bName, departmentName: ctx.getItemDepartment(rec), count: 0, students: new Set() });
-      const row = map.get(bName);
-      row.count += 1;
-      if (rec.student_name) row.students.add(rec.student_name);
-      return map;
-    }, new Map()).values()
-  ).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-
-  const sessionDetailsList = Array.from(
-    scopedAttendance.reduce((map, rec) => {
-      const bKey = getAttendanceBatchKey(rec);
-      const sKey = rec.session ? `ses:${rec.session}` : `${rec.session_date || ''}:${bKey}`;
-      if (!map.has(sKey)) {
-        map.set(sKey, {
-          key: sKey,
-          date: rec.session_date || '',
-          batchName: rec.batch_name || ctx.batchMetaByKey.get(bKey)?.name || 'Batch',
-          moduleName: rec.module_name || '',
-          departmentName: ctx.getItemDepartment(rec),
-          topic: rec.session_topic || '',
-          timeText: rec.session_starts_at ? `${String(rec.session_starts_at).slice(0, 5)}${rec.session_ends_at ? `–${String(rec.session_ends_at).slice(0, 5)}` : ''}` : '',
-          records: [],
-        });
-      }
-      map.get(sKey).records.push(rec);
-      return map;
-    }, new Map()).values()
-  )
-    .map(ses => ({ ...ses, ...summarizeAttendanceStatuses(ses.records) }))
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || a.batchName.localeCompare(b.batchName));
-
-  const renderMarkDetailRow = rec => {
-    const meta = ATTENDANCE_META[rec.status] || { short: '?', label: rec.status, cls: '' };
-    return (
-      <div key={rec.id} className="att-kpi-detail-row">
-        <div className="att-kpi-detail-main">
-          <strong>{rec.student_name || 'Student'}</strong>
-          <small>
-            {[
-              rec.batch_name || 'Batch',
-              rec.module_name,
-              formatShortSessionDate(rec.session_date),
-              rec.session_topic,
-            ].filter(Boolean).join(' · ')}
-          </small>
-        </div>
-        <span className={`att-status-badge ${meta.cls}`}>{meta.label}</span>
-      </div>
-    );
-  };
-
-  const exportCsv = () => {
-    const esc = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const rows = [
-      ['Date', 'Student', 'Batch', 'Department', 'Module', 'Status', 'Topic'].map(esc).join(','),
-      ...scopedAttendance.map(rec => [
-        rec.session_date || '',
-        rec.student_name || '',
-        rec.batch_name || '',
-        ctx.getItemDepartment(rec),
-        rec.module_name || '',
-        rec.status || '',
-        rec.session_topic || '',
-      ].map(esc).join(',')),
-    ];
-    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `attendance-report-${todayIso}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  // KPI ring geometry
-  const kpiRadius = 21;
-  const kpiCirc = 2 * Math.PI * kpiRadius;
-  const kpiDash = (Math.min(100, pct) / 100) * kpiCirc;
-
-  // Trend SVG geometry
-  const chartW = 640;
-  const chartH = 224;
-  const padL = 38;
-  const padR = 16;
-  const padT = 18;
-  const padB = 34;
-  const plotW = chartW - padL - padR;
-  const plotH = chartH - padT - padB;
-  const maxDailyTotal = Math.max(1, ...dailySeries.map(d => d.total));
-  const labelStride = dailySeries.length > 10 ? Math.ceil(dailySeries.length / 8) : 1;
-
-  const trendPoints = dailySeries.map((d, idx) => {
-    const x = dailySeries.length === 1
-      ? padL + plotW / 2
-      : padL + (idx / (dailySeries.length - 1)) * plotW;
-    const y = padT + plotH - (d.pct / 100) * plotH;
-    return { ...d, idx, x, y };
-  });
-  const linePath = trendPoints.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-  const areaPath = trendPoints.length > 1
-    ? `${linePath} L ${trendPoints[trendPoints.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${trendPoints[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
-    : '';
-  const activePoint = trendPoints.find(p => p.date === hoveredDate) || trendPoints[trendPoints.length - 1] || null;
-  const target75Y = padT + plotH * 0.25;
-
-  // Status Donut geometry
-  const donutRadius = 62;
-  const donutCirc = 2 * Math.PI * donutRadius;
-  const statusDefs = [
-    { key: 'PRESENT', label: 'Present', count: counts.PRESENT, color: '#198754', cls: 'att-present' },
-    { key: 'LATE', label: 'Late', count: counts.LATE, color: '#e59400', cls: 'att-late' },
-    { key: 'LEAVE', label: 'Leave', count: counts.LEAVE, color: '#2563eb', cls: 'att-leave' },
-    { key: 'ABSENT', label: 'Absent', count: counts.ABSENT, color: '#dc3545', cls: 'att-absent' },
-  ];
-  let donutOffset = 0;
-  const donutSlices = statusDefs.map(st => {
-    const share = total ? (st.count / total) * 100 : 0;
-    const len = total ? (st.count / total) * donutCirc : 0;
-    const slice = { ...st, share: Math.round(share), len, offset: donutOffset };
-    donutOffset += len;
-    return slice;
-  });
-  const focusedSlice = donutSlices.find(s => s.key === hoveredStatus) || null;
-
-  const presentShare = total ? Math.round((counts.PRESENT / total) * 100) : 0;
-  const absentShare = total ? Math.round((counts.ABSENT / total) * 100) : 0;
-
-  // KPI sparkline & elaboration series
-  const kpiSparkDates = dailySeries.slice(-12);
-  const sparkW = 180;
-  const sparkH = 40;
-  const rateDelta = kpiSparkDates.length >= 2
-    ? kpiSparkDates[kpiSparkDates.length - 1].pct - kpiSparkDates[0].pct
-    : 0;
-  const sparkRatePts = kpiSparkDates.map((d, idx) => {
-    const x = kpiSparkDates.length === 1 ? sparkW / 2 : 6 + (idx / (kpiSparkDates.length - 1)) * (sparkW - 12);
-    const y = 5 + (1 - d.pct / 100) * (sparkH - 10);
-    return { ...d, x, y };
-  });
-  const sparkRateLine = sparkRatePts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-  const sparkRateArea = sparkRatePts.length > 1
-    ? `${sparkRateLine} L ${sparkRatePts[sparkRatePts.length - 1].x.toFixed(1)} ${sparkH - 4} L ${sparkRatePts[0].x.toFixed(1)} ${sparkH - 4} Z`
-    : '';
-  const maxSparkTotal = Math.max(1, ...kpiSparkDates.map(d => d.total));
-  const maxSparkAbsent = Math.max(1, ...kpiSparkDates.map(d => d.counts.ABSENT));
-  const peakAbsentDay = dailySeries.reduce((best, d) => (d.counts.ABSENT > (best?.counts?.ABSENT || 0) ? d : best), null);
-  const sessionMiniBars = batchStats.slice(0, 7);
-  const maxMiniSessions = Math.max(1, ...sessionMiniBars.map(b => b.sessionCount || 1));
-  const onTrackStudents = studentStats.filter(s => s.pct >= 75).length;
-  const watchStudents = studentStats.filter(s => s.pct >= 40 && s.pct < 75).length;
-  const criticalStudents = studentStats.filter(s => s.pct < 40).length;
-  const maxTierCount = Math.max(1, onTrackStudents, watchStudents, criticalStudents);
-  const moduleStats = Array.from(
-    scopedAttendance.reduce((map, rec) => {
-      const mName = rec.module_name || 'Module';
-      if (!map.has(mName)) map.set(mName, []);
-      map.get(mName).push(rec);
-      return map;
-    }, new Map()).entries()
-  ).map(([name, recs]) => ({ name, ...summarizeAttendanceStatuses(recs) })).slice(0, 5);
-
-  return (
-    <div className="att-report-wrap">
-      <div className="att-calendar-controls att-report-controls">
-        <div className="att-period-group" role="group" aria-label="Report period">
-          {[
-            { value: 'ALL', label: 'All time' },
-            { value: 'MONTH', label: 'This month' },
-            { value: '30D', label: 'Last 30d' },
-            { value: '7D', label: 'Last 7d' },
-          ].map(opt => (
-            <button
-              key={opt.value}
-              type="button"
-              className={`btn btn-sm att-today-btn ${period === opt.value ? 'is-current' : ''}`}
-              onClick={() => setPeriod(opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-        <div className="att-report-actions d-flex align-items-center gap-2 flex-wrap">
-          <AttendanceFilterControl
-            ariaLabel="Attendance report filters"
-            title="Filter attendance report"
-            departments={ctx.departments}
-            faculties={ctx.faculties}
-            filteredBatchOptions={ctx.filteredBatchOptions}
-            modules={ctx.modules}
-            students={ctx.students}
-            selectedDepartment={selectedDepartment}
-            setSelectedDepartment={setSelectedDepartment}
-            selectedFaculty={selectedFaculty}
-            setSelectedFaculty={setSelectedFaculty}
-            selectedBatch={selectedBatch}
-            setSelectedBatch={setSelectedBatch}
-            selectedModule={selectedModule}
-            setSelectedModule={setSelectedModule}
-            selectedStudent={selectedStudent}
-            setSelectedStudent={setSelectedStudent}
-            activeFilterCount={ctx.activeFilterCount}
-          />
-          <button
-            type="button"
-            className="btn btn-sm att-today-btn button-icon"
-            disabled={scopedAttendance.length === 0}
-            onClick={exportCsv}
-            title="Download filtered attendance report as CSV"
-          >
-            <AppIcon name="download" size={14} />
-            Export CSV
-          </button>
-        </div>
-      </div>
-
-      <div className="att-kpi-grid">
-        <button
-          type="button"
-          className={`att-kpi-card att-kpi-primary att-kpi-clickable ${selectedKpi === 'rate' ? 'is-selected' : ''}`}
-          aria-expanded={selectedKpi === 'rate'}
-          onClick={() => setSelectedKpi(curr => (curr === 'rate' ? null : 'rate'))}
-        >
-          <div className="att-kpi-top">
-            <div>
-              <small>ATTENDANCE RATE</small>
-              <div className="att-kpi-val-row">
-                <strong>{total ? `${pct}%` : '-'}</strong>
-                {kpiSparkDates.length >= 2 && (
-                  <span className={`att-kpi-delta ${rateDelta >= 0 ? 'is-up' : 'is-down'}`}>
-                    {rateDelta >= 0 ? `+${rateDelta}%` : `${rateDelta}%`}
-                  </span>
-                )}
-              </div>
-            </div>
-            <svg className="att-kpi-ring" viewBox="0 0 54 54" aria-hidden="true">
-              <circle cx="27" cy="27" r={kpiRadius} className="att-kpi-ring-bg" />
-              <circle
-                cx="27"
-                cy="27"
-                r={kpiRadius}
-                className={`att-kpi-ring-fg ${rateHealthClass(pct)}`}
-                strokeDasharray={`${kpiDash} ${kpiCirc}`}
-                transform="rotate(-90 27 27)"
-              />
-            </svg>
-          </div>
-          {sparkRatePts.length > 0 && (
-            <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Attendance rate trend sparkline">
-              <defs>
-                <linearGradient id="attKpiRateGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#ef8722" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#ef8722" stopOpacity="0.02" />
-                </linearGradient>
-              </defs>
-              <line x1="4" y1={5 + 0.25 * (sparkH - 10)} x2={sparkW - 4} y2={5 + 0.25 * (sparkH - 10)} className="att-kpi-target-line" />
-              {sparkRateArea && <path d={sparkRateArea} fill="url(#attKpiRateGrad)" />}
-              {sparkRatePts.length > 1 && <path d={sparkRateLine} fill="none" stroke="#ef8722" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
-              {sparkRatePts.map(pt => (
-                <circle key={pt.date} cx={pt.x} cy={pt.y} r="2.3" className={`att-point ${rateHealthClass(pt.pct)}`}>
-                  <title>{pt.shortLabel}: {pt.pct}% ({pt.total} marks)</title>
-                </circle>
-              ))}
-            </svg>
-          )}
-          <div className="att-kpi-foot">
-            <span className="att-kpi-sub">
-              {total ? (pct >= 75 ? 'On track · Target ≥ 75%' : 'Below 75% benchmark') : 'No marks in range'}
-            </span>
-            <span className="att-kpi-hint">{selectedKpi === 'rate' ? 'Hide ▴' : 'Details ▾'}</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className={`att-kpi-card att-kpi-clickable ${selectedKpi === 'present' ? 'is-selected' : ''}`}
-          aria-expanded={selectedKpi === 'present'}
-          onClick={() => setSelectedKpi(curr => (curr === 'present' ? null : 'present'))}
-        >
-          <div className="att-kpi-top">
-            <div>
-              <small>PRESENT MARKS</small>
-              <div className="att-kpi-val-row">
-                <strong className="text-success">{counts.PRESENT}</strong>
-                {total > 0 && <span className="att-kpi-pill is-good">{presentShare}%</span>}
-              </div>
-            </div>
-          </div>
-          {kpiSparkDates.length > 0 && (
-            <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Daily present and late counts">
-              {kpiSparkDates.map((d, idx) => {
-                const slot = (sparkW - 8) / kpiSparkDates.length;
-                const bw = Math.max(4, Math.min(14, slot * 0.68));
-                const x = 4 + idx * slot + (slot - bw) / 2;
-                const pH = (d.counts.PRESENT / maxSparkTotal) * (sparkH - 8);
-                const lH = (d.counts.LATE / maxSparkTotal) * (sparkH - 8);
-                return (
-                  <g key={d.date}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="2" fill="#f3f1ec" />
-                    {pH > 0 && <rect x={x} y={sparkH - 4 - pH} width={bw} height={Math.max(2, pH)} rx="2" fill="#198754" />}
-                    {lH > 0 && <rect x={x} y={sparkH - 4 - pH - lH} width={bw} height={Math.max(2, lH)} rx="1.5" fill="#e59400" />}
-                    <title>{d.shortLabel}: {d.counts.PRESENT} present, {d.counts.LATE} late</title>
-                  </g>
-                );
-              })}
-            </svg>
-          )}
-          <div className="att-kpi-foot">
-            <span className="att-kpi-sub">
-              {total ? `${counts.LATE} late · ${counts.LEAVE} leave of ${total}` : 'No records'}
-            </span>
-            <span className="att-kpi-hint">{selectedKpi === 'present' ? 'Hide ▴' : 'Details ▾'}</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className={`att-kpi-card att-kpi-clickable ${selectedKpi === 'absent' ? 'is-selected' : ''}`}
-          aria-expanded={selectedKpi === 'absent'}
-          onClick={() => setSelectedKpi(curr => (curr === 'absent' ? null : 'absent'))}
-        >
-          <div className="att-kpi-top">
-            <div>
-              <small>ABSENCES</small>
-              <div className="att-kpi-val-row">
-                <strong className={counts.ABSENT > 0 ? 'text-danger' : undefined}>{counts.ABSENT}</strong>
-                {total > 0 && <span className={`att-kpi-pill ${absentShare > 20 ? 'is-low' : 'is-neutral'}`}>{absentShare}%</span>}
-              </div>
-            </div>
-          </div>
-          {kpiSparkDates.length > 0 && (
-            <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Daily absences trend">
-              {kpiSparkDates.map((d, idx) => {
-                const slot = (sparkW - 8) / kpiSparkDates.length;
-                const bw = Math.max(4, Math.min(14, slot * 0.68));
-                const x = 4 + idx * slot + (slot - bw) / 2;
-                const aH = d.counts.ABSENT > 0 ? Math.max(4, (d.counts.ABSENT / maxSparkAbsent) * (sparkH - 10)) : 2;
-                return (
-                  <g key={d.date}>
-                    <rect
-                      x={x}
-                      y={sparkH - 4 - aH}
-                      width={bw}
-                      height={aH}
-                      rx="2"
-                      fill={d.counts.ABSENT > 0 ? '#dc3545' : '#e7e4dc'}
-                    />
-                    <title>{d.shortLabel}: {d.counts.ABSENT} absent</title>
-                  </g>
-                );
-              })}
-            </svg>
-          )}
-          <div className="att-kpi-foot">
-            <span className="att-kpi-sub">
-              {peakAbsentDay && peakAbsentDay.counts.ABSENT > 0
-                ? `Peak: ${peakAbsentDay.counts.ABSENT} on ${peakAbsentDay.shortLabel}`
-                : (total ? '0 absences in range' : 'No absences')}
-            </span>
-            <span className="att-kpi-hint">{selectedKpi === 'absent' ? 'Hide ▴' : 'Who & batch ▾'}</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className={`att-kpi-card att-kpi-clickable ${selectedKpi === 'classes' ? 'is-selected' : ''}`}
-          aria-expanded={selectedKpi === 'classes'}
-          onClick={() => setSelectedKpi(curr => (curr === 'classes' ? null : 'classes'))}
-        >
-          <div className="att-kpi-top">
-            <div>
-              <small>CLASSES &amp; BATCHES</small>
-              <div className="att-kpi-val-row">
-                <strong>{heldSessionsCount}</strong>
-                <span className="att-kpi-pill is-neutral">{batchStats.length} batch{batchStats.length === 1 ? '' : 'es'}</span>
-              </div>
-            </div>
-          </div>
-          {sessionMiniBars.length > 0 && (
-            <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Classes tracked per batch">
-              {sessionMiniBars.map((b, idx) => {
-                const slot = (sparkW - 8) / sessionMiniBars.length;
-                const bw = Math.max(6, Math.min(20, slot * 0.66));
-                const x = 4 + idx * slot + (slot - bw) / 2;
-                const val = b.sessionCount || 1;
-                const h = Math.max(5, (val / maxMiniSessions) * (sparkH - 10));
-                return (
-                  <g key={b.key}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="3" fill="#f3f1ec" />
-                    <rect x={x} y={sparkH - 4 - h} width={bw} height={h} rx="3" fill={b.pct >= 75 ? '#25282b' : '#ef8722'} />
-                    <title>{b.name}: {val} class{val === 1 ? '' : 'es'} ({b.pct}%)</title>
-                  </g>
-                );
-              })}
-            </svg>
-          )}
-          <div className="att-kpi-foot">
-            <span className="att-kpi-sub">
-              {dailySeries.length} class day{dailySeries.length === 1 ? '' : 's'}{plannedCount > 0 ? ` · ${plannedCount} planned` : ''}
-            </span>
-            <span className="att-kpi-hint">{selectedKpi === 'classes' ? 'Hide ▴' : 'Sessions ▾'}</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className={`att-kpi-card att-kpi-clickable ${selectedKpi === 'risk' ? 'is-selected' : ''}`}
-          aria-expanded={selectedKpi === 'risk'}
-          onClick={() => setSelectedKpi(curr => (curr === 'risk' ? null : 'risk'))}
-        >
-          <div className="att-kpi-top">
-            <div>
-              <small>{studentStats.length > 1 || userRole !== 'STUDENT' ? 'STUDENTS BELOW 75%' : 'MODULES TRACKED'}</small>
-              <div className="att-kpi-val-row">
-                <strong className={studentStats.length > 1 && atRiskStudents.length > 0 ? 'att-kpi-warn-num' : undefined}>
-                  {studentStats.length > 1 || userRole !== 'STUDENT' ? atRiskStudents.length : ctx.modules.length}
-                </strong>
-                {(studentStats.length > 1 || userRole !== 'STUDENT') && studentStats.length > 0 && (
-                  <span className={`att-kpi-pill ${atRiskStudents.length === 0 ? 'is-good' : 'is-mid'}`}>
-                    {onTrackStudents}/{studentStats.length} ≥75%
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-          {(studentStats.length > 1 || userRole !== 'STUDENT') && studentStats.length > 0 ? (
-            <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Student regularity distribution histogram">
-              {[
-                { label: '≥75% On track', count: onTrackStudents, color: '#198754' },
-                { label: '40–74% Watch', count: watchStudents, color: '#ef8722' },
-                { label: '<40% Critical', count: criticalStudents, color: '#dc3545' },
-              ].map((tier, idx) => {
-                const slot = (sparkW - 12) / 3;
-                const bw = 34;
-                const x = 6 + idx * slot + (slot - bw) / 2;
-                const h = tier.count > 0 ? Math.max(5, (tier.count / maxTierCount) * (sparkH - 14)) : 3;
-                return (
-                  <g key={tier.label}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 14} rx="4" fill="#f3f1ec" />
-                    <rect x={x} y={sparkH - 10 - h} width={bw} height={h} rx="4" fill={tier.count > 0 ? tier.color : '#e2dfd7'} />
-                    <text x={x + bw / 2} y={sparkH - 1} textAnchor="middle" className="att-kpi-mini-lbl">
-                      {idx === 0 ? '≥75%' : idx === 1 ? '40–74' : '<40%'}
-                    </text>
-                    <title>{tier.label}: {tier.count} student{tier.count === 1 ? '' : 's'}</title>
-                  </g>
-                );
-              })}
-            </svg>
-          ) : moduleStats.length > 0 ? (
-            <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Module attendance bars">
-              {moduleStats.map((m, idx) => {
-                const slot = (sparkW - 8) / moduleStats.length;
-                const bw = Math.max(10, Math.min(24, slot * 0.65));
-                const x = 4 + idx * slot + (slot - bw) / 2;
-                const h = Math.max(4, (m.pct / 100) * (sparkH - 8));
-                return (
-                  <g key={m.name}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="3" fill="#f3f1ec" />
-                    <rect x={x} y={sparkH - 4 - h} width={bw} height={h} rx="3" fill={m.pct >= 75 ? '#198754' : m.pct >= 40 ? '#ef8722' : '#dc3545'} />
-                    <title>{m.name}: {m.pct}%</title>
-                  </g>
-                );
-              })}
-            </svg>
-          ) : null}
-          <div className="att-kpi-foot">
-            <span className="att-kpi-sub">
-              {studentStats.length > 1 || userRole !== 'STUDENT'
-                ? (studentStats.length ? `On track: ${onTrackStudents} · Watch: ${watchStudents} · Low: ${criticalStudents}` : 'No evaluated students')
-                : `${total} session mark${total === 1 ? '' : 's'} logged`}
-            </span>
-            <span className="att-kpi-hint">{selectedKpi === 'risk' ? 'Hide ▴' : 'Students ▾'}</span>
-          </div>
-        </button>
-      </div>
-
-      {selectedKpi && (
-        <section key={`kpi-detail-${selectedKpi}`} className="att-kpi-detail-panel ses-tab-panel" aria-label="Selected KPI breakdown">
-          <div className="att-kpi-detail-head">
-            <div>
-              <strong>
-                {selectedKpi === 'absent' && `Absence Breakdown (${absentMarks.length})`}
-                {selectedKpi === 'present' && `Present, Late & Leave Breakdown (${positiveMarks.length})`}
-                {selectedKpi === 'rate' && `Attendance Rate by Batch (${pct}% overall)`}
-                {selectedKpi === 'classes' && `Classes & Batches Held (${sessionDetailsList.length} sessions)`}
-                {selectedKpi === 'risk' && (studentStats.length > 1 || userRole !== 'STUDENT' ? `Students Below 75% (${atRiskStudents.length})` : `Module Attendance Breakdown (${moduleStats.length})`)}
-              </strong>
-              <p>
-                {selectedKpi === 'absent' && 'Students marked absent, grouped by batch and session date'}
-                {selectedKpi === 'present' && 'Who attended or took approved leave across each batch'}
-                {selectedKpi === 'rate' && 'Batch-wise rate graph compared against the 75% benchmark'}
-                {selectedKpi === 'classes' && 'Every recorded class session with attending and absent students'}
-                {selectedKpi === 'risk' && (studentStats.length > 1 || userRole !== 'STUDENT' ? 'Students needing attendance recovery along with their missed sessions' : 'Attendance rate per module')}
-              </p>
-            </div>
-            <div className="d-flex align-items-center gap-2 flex-wrap">
-              {selectedKpi === 'present' && (
-                <div className="att-chart-switch" role="group" aria-label="Filter positive status">
-                  {[
-                    { value: 'ALL', label: `All (${positiveMarks.length})` },
-                    { value: 'PRESENT', label: `Present (${counts.PRESENT})` },
-                    { value: 'LATE', label: `Late (${counts.LATE})` },
-                    { value: 'LEAVE', label: `Leave (${counts.LEAVE})` },
-                  ].map(opt => (
-                    <button key={opt.value} type="button" className={presentSubFilter === opt.value ? 'is-active' : ''} onClick={() => setPresentSubFilter(opt.value)}>
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setSelectedKpi(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-
-          {selectedKpi === 'absent' && (
-            <div className="att-kpi-detail-body">
-              <div className="att-kpi-detail-graph">
-                <h6>Absences by batch</h6>
-                {absentByBatch.length === 0 ? (
-                  <div className="att-watchlist-ok">No absences in the selected filter range.</div>
-                ) : (
-                  <div className="att-kpi-graph-bars">
-                    {absentByBatch.map(b => {
-                      const w = absentMarks.length ? Math.max(8, (b.count / absentMarks.length) * 100) : 0;
-                      return (
-                        <div key={b.name} className="att-kpi-graph-row">
-                          <div className="att-kpi-graph-lbl">
-                            <span>{b.name}</span>
-                            <b>{b.count} absent · {b.students.size} student{b.students.size === 1 ? '' : 's'}</b>
-                          </div>
-                          <div className="att-dept-mini-bar"><i className="is-low" style={{ width: `${w}%` }} /></div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              <div className="att-kpi-detail-records">
-                <h6>Absent student records</h6>
-                {absentMarks.length === 0 ? (
-                  <div className="att-watchlist-ok">Everyone present or accounted for!</div>
-                ) : (
-                  <div className="att-kpi-detail-list">{absentMarks.map(renderMarkDetailRow)}</div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {selectedKpi === 'present' && (
-            <div className="att-kpi-detail-body">
-              <div className="att-kpi-detail-graph">
-                <h6>Present / Late / Leave by batch</h6>
-                <div className="att-kpi-graph-bars">
-                  {batchStats.map(b => {
-                    const pW = b.total ? (b.counts.PRESENT / b.total) * 100 : 0;
-                    const lW = b.total ? (b.counts.LATE / b.total) * 100 : 0;
-                    const lvW = b.total ? (b.counts.LEAVE / b.total) * 100 : 0;
-                    return (
-                      <div key={b.key} className="att-kpi-graph-row">
-                        <div className="att-kpi-graph-lbl">
-                          <span>{b.name}</span>
-                          <b>{b.counts.PRESENT}P · {b.counts.LATE}L · {b.counts.LEAVE}LV</b>
-                        </div>
-                        <div className="att-stacked-track">
-                          {pW > 0 && <i style={{ width: `${pW}%`, background: '#198754' }} />}
-                          {lW > 0 && <i style={{ width: `${lW}%`, background: '#e59400' }} />}
-                          {lvW > 0 && <i style={{ width: `${lvW}%`, background: '#2563eb' }} />}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="att-kpi-detail-records">
-                <h6>Matching student marks ({filteredPositiveMarks.length})</h6>
-                {filteredPositiveMarks.length === 0 ? (
-                  <div className="empty-state" style={{ minHeight: 120 }}>No marks match this status filter.</div>
-                ) : (
-                  <div className="att-kpi-detail-list">{filteredPositiveMarks.map(renderMarkDetailRow)}</div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {selectedKpi === 'rate' && (
-            <div className="att-kpi-detail-body">
-              <div className="att-kpi-detail-graph">
-                <h6>Batch attendance rates vs 75% target</h6>
-                <div className="att-kpi-graph-bars">
-                  {batchStats.map(b => (
-                    <div key={b.key} className="att-kpi-graph-row">
-                      <div className="att-kpi-graph-lbl">
-                        <span>{b.name}</span>
-                        <span className={`att-rate-chip ${rateHealthClass(b.pct)}`}>{b.pct}%</span>
-                      </div>
-                      <div className="att-dept-mini-bar"><i className={rateHealthClass(b.pct)} style={{ width: `${b.pct}%` }} /></div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="att-kpi-detail-records">
-                <h6>Batch summary ({batchStats.length})</h6>
-                <div className="att-kpi-detail-list">
-                  {batchStats.map(b => (
-                    <div key={b.key} className="att-kpi-detail-row">
-                      <div className="att-kpi-detail-main">
-                        <strong>{b.name}</strong>
-                        <small>{[b.departmentName, b.moduleName, `${b.studentCount} student${b.studentCount === 1 ? '' : 's'}`, compactBatchStatusSummary(b.counts)].filter(Boolean).join(' · ')}</small>
-                      </div>
-                      <span className={`att-rate-chip ${rateHealthClass(b.pct)}`}>{b.pct}%</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {selectedKpi === 'classes' && (
-            <div className="att-kpi-detail-body">
-              <div className="att-kpi-detail-graph">
-                <h6>Sessions &amp; attendance by batch</h6>
-                <div className="att-kpi-graph-bars">
-                  {batchStats.map(b => {
-                    const maxSes = Math.max(1, ...batchStats.map(x => x.sessionCount || 1));
-                    const w = Math.max(10, ((b.sessionCount || 1) / maxSes) * 100);
-                    return (
-                      <div key={b.key} className="att-kpi-graph-row">
-                        <div className="att-kpi-graph-lbl">
-                          <span>{b.name}</span>
-                          <b>{b.sessionCount} session{b.sessionCount === 1 ? '' : 's'} · {b.pct}%</b>
-                        </div>
-                        <div className="att-dept-mini-bar"><i className={rateHealthClass(b.pct)} style={{ width: `${w}%` }} /></div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="att-kpi-detail-records">
-                <h6>Sessions held ({sessionDetailsList.length})</h6>
-                <div className="att-kpi-detail-list">
-                  {sessionDetailsList.map(ses => (
-                    <div key={ses.key} className="att-kpi-session-card">
-                      <div className="att-kpi-session-head">
-                        <div>
-                          <strong>{ses.batchName}{ses.moduleName ? ` · ${ses.moduleName}` : ''}</strong>
-                          <small>{[formatShortSessionDate(ses.date), ses.timeText, ses.topic].filter(Boolean).join(' · ')}</small>
-                        </div>
-                        <span className={`att-rate-chip ${rateHealthClass(ses.pct)}`}>{ses.pct}% · {compactBatchStatusSummary(ses.counts)}</span>
-                      </div>
-                      <div className="att-kpi-session-students">
-                        {ses.records.map(r => {
-                          const meta = ATTENDANCE_META[r.status] || { short: '?', cls: '' };
-                          return (
-                            <span key={r.id} className={`att-stu-chip ${meta.cls}`}>
-                              {r.student_name} <b>{meta.short}</b>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {selectedKpi === 'risk' && (
-            <div className="att-kpi-detail-body">
-              <div className="att-kpi-detail-graph">
-                <h6>{studentStats.length > 1 || userRole !== 'STUDENT' ? 'At-risk students vs 75%' : 'Module attendance bars'}</h6>
-                <div className="att-kpi-graph-bars">
-                  {(studentStats.length > 1 || userRole !== 'STUDENT' ? atRiskStudents : moduleStats).length === 0 ? (
-                    <div className="att-watchlist-ok">No students below 75% attendance.</div>
-                  ) : (
-                    (studentStats.length > 1 || userRole !== 'STUDENT' ? atRiskStudents : moduleStats).map(item => (
-                      <div key={item.name} className="att-kpi-graph-row">
-                        <div className="att-kpi-graph-lbl">
-                          <span>{item.name}</span>
-                          <span className={`att-rate-chip ${rateHealthClass(item.pct)}`}>{item.pct}%</span>
-                        </div>
-                        <div className="att-dept-mini-bar"><i className={rateHealthClass(item.pct)} style={{ width: `${item.pct}%` }} /></div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-              <div className="att-kpi-detail-records">
-                <h6>{studentStats.length > 1 || userRole !== 'STUDENT' ? 'Student details & missed sessions' : 'Module breakdown'}</h6>
-                {studentStats.length > 1 || userRole !== 'STUDENT' ? (
-                  atRiskStudents.length === 0 ? (
-                    <div className="att-watchlist-ok">All {studentStats.length} students are on track (≥ 75%).</div>
-                  ) : (
-                    <div className="att-kpi-detail-list">
-                      {atRiskStudents.map(stu => {
-                        const missed = stu.records.filter(r => r.status === 'ABSENT' || r.status === 'LATE');
-                        return (
-                          <div key={stu.name} className="att-kpi-session-card">
-                            <div className="att-kpi-session-head">
-                              <div>
-                                <strong>{stu.name}</strong>
-                                <small>{stu.batchLabels.join(', ') || stu.departmentName} · {compactBatchStatusSummary(stu.counts)}</small>
-                              </div>
-                              <span className={`att-rate-chip ${rateHealthClass(stu.pct)}`}>{stu.pct}%</span>
-                            </div>
-                            {missed.length > 0 && (
-                              <div className="att-kpi-session-students">
-                                {missed.map(r => (
-                                  <span key={r.id} className={`att-stu-chip ${ATTENDANCE_META[r.status]?.cls || ''}`}>
-                                    {ATTENDANCE_META[r.status]?.label || r.status} · {formatShortSessionDate(r.session_date)} ({r.batch_name || 'Batch'})
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )
-                ) : (
-                  <div className="att-kpi-detail-list">
-                    {moduleStats.map(m => (
-                      <div key={m.name} className="att-kpi-detail-row">
-                        <div className="att-kpi-detail-main">
-                          <strong>{m.name}</strong>
-                          <small>{compactBatchStatusSummary(m.counts)} · {m.total} marks</small>
-                        </div>
-                        <span className={`att-rate-chip ${rateHealthClass(m.pct)}`}>{m.pct}%</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {scopedAttendance.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-state-icon"><AppIcon name="search" size={22} /></span>
-          <strong>No attendance records match this filter</strong>
-          <small>Try switching the period to All time or resetting filters to inspect charts and KPIs.</small>
-        </div>
-      ) : (
-        <>
-          <div className="att-report-charts">
-            <section className="att-chart-card">
-              <div className="att-chart-head">
-                <div>
-                  <h4>Attendance trend over time</h4>
-                  <p>{dailySeries.length} active class date{dailySeries.length === 1 ? '' : 's'} · {total} total marks</p>
-                </div>
-                <div className="att-chart-switch" role="group" aria-label="Trend display mode">
-                  <button type="button" className={trendMode === 'rate' ? 'is-active' : ''} onClick={() => setTrendMode('rate')}>Rate %</button>
-                  <button type="button" className={trendMode === 'counts' ? 'is-active' : ''} onClick={() => setTrendMode('counts')}>Daily counts</button>
-                </div>
-              </div>
-
-              {activePoint && (
-                <div className="att-trend-readout">
-                  <strong>{activePoint.fullLabel}</strong>
-                  <span>
-                    <b>{activePoint.pct}%</b> · {compactBatchStatusSummary(activePoint.counts) || `${activePoint.total} marks`} · {activePoint.batchCount} batch{activePoint.batchCount === 1 ? '' : 'es'}
-                  </span>
-                </div>
-              )}
-
-              <div className="att-svg-box">
-                <svg viewBox={`0 0 ${chartW} ${chartH}`} className="att-trend-svg" role="img" aria-label="Attendance trend graph">
-                  <defs>
-                    <linearGradient id="attTrendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#ef8722" stopOpacity="0.28" />
-                      <stop offset="100%" stopColor="#ef8722" stopOpacity="0.02" />
-                    </linearGradient>
-                  </defs>
-
-                  {trendMode === 'rate' ? (
-                    <>
-                      {[0, 25, 50, 75, 100].map(val => {
-                        const y = padT + plotH - (val / 100) * plotH;
-                        return (
-                          <g key={val}>
-                            <line x1={padL} y1={y} x2={chartW - padR} y2={y} className={val === 75 ? 'att-grid-target' : 'att-grid-line'} />
-                            <text x={padL - 8} y={y + 3} textAnchor="end" className="att-axis-text">{val}%</text>
-                          </g>
-                        );
-                      })}
-                      <text x={chartW - padR} y={target75Y - 5} textAnchor="end" className="att-target-label">75% target</text>
-                      {areaPath && <path d={areaPath} fill="url(#attTrendAreaGrad)" />}
-                      {trendPoints.length > 1 && <path d={linePath} fill="none" stroke="#ef8722" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
-                      {activePoint && (
-                        <line x1={activePoint.x} y1={padT} x2={activePoint.x} y2={padT + plotH} className="att-hover-guide" />
-                      )}
-                      {trendPoints.map((pt, idx) => {
-                        const isActive = activePoint?.date === pt.date;
-                        const colW = dailySeries.length > 1 ? plotW / dailySeries.length : plotW;
-                        const hitX = dailySeries.length > 1 ? pt.x - colW / 2 : padL;
-                        return (
-                          <g key={pt.date}>
-                            {(idx % labelStride === 0 || idx === trendPoints.length - 1) && (
-                              <text x={pt.x} y={chartH - 10} textAnchor="middle" className="att-axis-text">{pt.shortLabel}</text>
-                            )}
-                            <circle
-                              cx={pt.x}
-                              cy={pt.y}
-                              r={isActive ? 5.5 : 3.8}
-                              className={`att-point ${rateHealthClass(pt.pct)} ${isActive ? 'is-active' : ''}`}
-                            />
-                            <rect
-                              x={Math.max(padL, hitX)}
-                              y={padT}
-                              width={Math.max(12, colW)}
-                              height={plotH + 22}
-                              fill="transparent"
-                              onMouseEnter={() => setHoveredDate(pt.date)}
-                              onMouseLeave={() => setHoveredDate(null)}
-                              onClick={() => setHoveredDate(pt.date)}
-                            />
-                          </g>
-                        );
-                      })}
-                    </>
-                  ) : (
-                    <>
-                      {[0, 0.5, 1].map(frac => {
-                        const val = Math.round(maxDailyTotal * frac);
-                        const y = padT + plotH - frac * plotH;
-                        return (
-                          <g key={frac}>
-                            <line x1={padL} y1={y} x2={chartW - padR} y2={y} className="att-grid-line" />
-                            <text x={padL - 8} y={y + 3} textAnchor="end" className="att-axis-text">{val}</text>
-                          </g>
-                        );
-                      })}
-                      {dailySeries.map((d, idx) => {
-                        const slotW = plotW / Math.max(1, dailySeries.length);
-                        const barW = Math.min(28, Math.max(8, slotW * 0.56));
-                        const cx = padL + idx * slotW + slotW / 2;
-                        const bx = cx - barW / 2;
-                        const isActive = activePoint?.date === d.date;
-                        const segs = [
-                          { key: 'PRESENT', val: d.counts.PRESENT, color: '#198754' },
-                          { key: 'LATE', val: d.counts.LATE, color: '#e59400' },
-                          { key: 'LEAVE', val: d.counts.LEAVE, color: '#2563eb' },
-                          { key: 'ABSENT', val: d.counts.ABSENT, color: '#dc3545' },
-                        ];
-                        let cursorY = padT + plotH;
-                        return (
-                          <g key={d.date} className={isActive ? 'att-bar-col is-active' : 'att-bar-col'}>
-                            {segs.map(seg => {
-                              if (!seg.val) return null;
-                              const h = (seg.val / maxDailyTotal) * plotH;
-                              cursorY -= h;
-                              return <rect key={seg.key} x={bx} y={cursorY} width={barW} height={Math.max(2, h)} rx="2" fill={seg.color} />;
-                            })}
-                            {(idx % labelStride === 0 || idx === dailySeries.length - 1) && (
-                              <text x={cx} y={chartH - 10} textAnchor="middle" className="att-axis-text">{d.shortLabel}</text>
-                            )}
-                            <rect
-                              x={padL + idx * slotW}
-                              y={padT}
-                              width={slotW}
-                              height={plotH + 22}
-                              fill="transparent"
-                              onMouseEnter={() => setHoveredDate(d.date)}
-                              onMouseLeave={() => setHoveredDate(null)}
-                              onClick={() => setHoveredDate(d.date)}
-                            />
-                          </g>
-                        );
-                      })}
-                    </>
-                  )}
-                </svg>
-              </div>
-            </section>
-
-            <section className="att-chart-card">
-              <div className="att-chart-head">
-                <div>
-                  <h4>Status distribution</h4>
-                  <p>Share of Present, Late, Leave, and Absent marks</p>
-                </div>
-              </div>
-              <div className="att-donut-layout">
-                <div className="att-donut-box">
-                  <svg viewBox="0 0 164 164" className="att-donut-svg" role="img" aria-label="Attendance status breakdown donut chart">
-                    <circle cx="82" cy="82" r={donutRadius} fill="none" stroke="#efeae1" strokeWidth="18" />
-                    {donutSlices.map(slice => slice.count > 0 && (
-                      <circle
-                        key={slice.key}
-                        cx="82"
-                        cy="82"
-                        r={donutRadius}
-                        fill="none"
-                        stroke={slice.color}
-                        strokeWidth={hoveredStatus === slice.key ? 22 : 18}
-                        strokeDasharray={`${slice.len} ${donutCirc}`}
-                        strokeDashoffset={-slice.offset}
-                        transform="rotate(-90 82 82)"
-                        className="att-donut-slice"
-                        onMouseEnter={() => setHoveredStatus(slice.key)}
-                        onMouseLeave={() => setHoveredStatus(null)}
-                      />
-                    ))}
-                    <text x="82" y="77" textAnchor="middle" className="att-donut-val">
-                      {focusedSlice ? `${focusedSlice.share}%` : `${pct}%`}
-                    </text>
-                    <text x="82" y="96" textAnchor="middle" className="att-donut-lbl">
-                      {focusedSlice ? `${focusedSlice.label} (${focusedSlice.count})` : `${total} marks`}
-                    </text>
-                  </svg>
-                </div>
-
-                <div className="att-donut-legend">
-                  {donutSlices.map(slice => (
-                    <div
-                      key={slice.key}
-                      className={`att-legend-row ${hoveredStatus === slice.key ? 'is-hovered' : ''}`}
-                      onMouseEnter={() => setHoveredStatus(slice.key)}
-                      onMouseLeave={() => setHoveredStatus(null)}
-                    >
-                      <div className="att-legend-top">
-                        <span className="att-legend-name"><i style={{ background: slice.color }} />{slice.label}</span>
-                        <span className="att-legend-val"><b>{slice.count}</b> <small>({slice.share}%)</small></span>
-                      </div>
-                      <div className="att-legend-bar"><i style={{ width: `${slice.share}%`, background: slice.color }} /></div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <div className="att-report-charts">
-            <section className="att-chart-card">
-              <div className="att-chart-head">
-                <div>
-                  <h4>Batch-wise attendance comparison</h4>
-                  <p>Click any batch bar to filter the report</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary"
-                  onClick={() => setBatchSort(s => (s === 'desc' ? 'asc' : 'desc'))}
-                >
-                  {batchSort === 'desc' ? 'Highest first' : 'Lowest first'}
-                </button>
-              </div>
-              <div className="att-bar-list">
-                {batchStats.map(b => {
-                  const isActive = selectedBatch === b.key;
-                  const pW = b.total ? (b.counts.PRESENT / b.total) * 100 : 0;
-                  const lW = b.total ? (b.counts.LATE / b.total) * 100 : 0;
-                  const lvW = b.total ? (b.counts.LEAVE / b.total) * 100 : 0;
-                  const aW = b.total ? (b.counts.ABSENT / b.total) * 100 : 0;
-                  return (
-                    <button
-                      type="button"
-                      key={b.key}
-                      className={`att-batch-row-btn ${isActive ? 'is-selected' : ''}`}
-                      onClick={() => setSelectedBatch(curr => (curr === b.key ? 'ALL' : b.key))}
-                      title={`${b.name}: ${compactBatchStatusSummary(b.counts)} (${b.pct}%)`}
-                    >
-                      <div className="att-batch-row-head">
-                        <div>
-                          <strong>{b.name}</strong>
-                          <small>{[b.departmentName, b.moduleName, `${b.sessionCount} session${b.sessionCount === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</small>
-                        </div>
-                        <span className={`att-rate-chip ${rateHealthClass(b.pct)}`}>{b.pct}%</span>
-                      </div>
-                      <div className="att-stacked-track" aria-hidden="true">
-                        {pW > 0 && <i style={{ width: `${pW}%`, background: '#198754' }} />}
-                        {lW > 0 && <i style={{ width: `${lW}%`, background: '#e59400' }} />}
-                        {lvW > 0 && <i style={{ width: `${lvW}%`, background: '#2563eb' }} />}
-                        {aW > 0 && <i style={{ width: `${aW}%`, background: '#dc3545' }} />}
-                      </div>
-                      <div className="att-batch-row-foot">
-                        <span>{compactBatchStatusSummary(b.counts)}</span>
-                        <span>{b.studentCount} student{b.studentCount === 1 ? '' : 's'} · {b.total} marks</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="att-chart-card">
-              <div className="att-chart-head">
-                <div>
-                  <h4>{studentStats.length > 1 ? 'Department & student watchlist' : 'Department & recent session log'}</h4>
-                  <p>{studentStats.length > 1 ? 'Departments and individual regularity against 75% target' : 'Your department overview and latest marked classes'}</p>
-                </div>
-                {studentStats.length > 1 && (
-                  <div className="att-chart-switch" role="group" aria-label="Student watchlist filter">
-                    <button type="button" className={studentFilterMode === 'all' ? 'is-active' : ''} onClick={() => setStudentFilterMode('all')}>All ({studentStats.length})</button>
-                    <button type="button" className={studentFilterMode === 'risk' ? 'is-active' : ''} onClick={() => setStudentFilterMode('risk')}>Below 75% ({atRiskStudents.length})</button>
-                  </div>
-                )}
-              </div>
-
-              {deptStats.length > 0 && (
-                <div className="att-dept-mini-grid">
-                  {deptStats.map(d => (
-                    <div key={d.name} className="att-dept-mini-card">
-                      <div className="d-flex justify-content-between align-items-center gap-2">
-                        <strong>{d.name}</strong>
-                        <span className={`att-rate-chip ${rateHealthClass(d.pct)}`}>{d.pct}%</span>
-                      </div>
-                      <div className="att-dept-mini-bar"><i className={rateHealthClass(d.pct)} style={{ width: `${d.pct}%` }} /></div>
-                      <small>{d.batchCount} batch{d.batchCount === 1 ? '' : 'es'} · {d.studentCount} student{d.studentCount === 1 ? '' : 's'} · {d.total} marks</small>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {studentStats.length > 1 ? (
-                <div className="att-watchlist">
-                  {visibleStudents.length === 0 ? (
-                    <div className="att-watchlist-ok">All evaluated students are currently at or above 75% attendance.</div>
-                  ) : (
-                    visibleStudents.map(stu => (
-                      <div key={stu.name} className="att-watch-row">
-                        <div className="att-watch-info">
-                          <strong>{stu.name}</strong>
-                          <small>{stu.batchLabels.join(', ') || stu.departmentName} · {compactBatchStatusSummary(stu.counts)}</small>
-                        </div>
-                        <div className="att-watch-meter">
-                          <div className="att-dept-mini-bar"><i className={rateHealthClass(stu.pct)} style={{ width: `${stu.pct}%` }} /></div>
-                          <span className={`att-rate-chip ${rateHealthClass(stu.pct)}`}>{stu.pct}%</span>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              ) : (
-                <div className="att-watchlist">
-                  {recentMarks.map(rec => {
-                    const meta = ATTENDANCE_META[rec.status] || { short: '?', label: rec.status, cls: '' };
-                    return (
-                      <div key={rec.id} className="att-watch-row">
-                        <div className="att-watch-info">
-                          <strong>{rec.batch_name || 'Class session'}{rec.module_name ? ` · ${rec.module_name}` : ''}</strong>
-                          <small>{formatShortSessionDate(rec.session_date)}{rec.session_topic ? ` · ${rec.session_topic}` : ''}</small>
-                        </div>
-                        <span className={`att-status-badge ${meta.cls}`}>{meta.label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function AttendanceCalendar({
-  items,
-  batches = [],
-  sessions = [],
-  userRole,
-  updatingId,
-  onUpdateStatus,
-  onEditSession,
-  onSelectSession,
-  selectedSessionDetail,
-  savingSessionFaculty,
-  onSaveFacultyStatus,
-  onClearSessionDetail,
-  sessionFocusTarget,
-}) {
-  const [selectedDepartment, setSelectedDepartment] = useState('ALL');
-  const [selectedFaculty, setSelectedFaculty] = useState('ALL');
-  const [selectedBatch, setSelectedBatch] = useState('ALL');
-  const [selectedStudent, setSelectedStudent] = useState('ALL');
-  const [selectedModule, setSelectedModule] = useState('ALL');
-  const [collapsedDayBatches, setCollapsedDayBatches] = useState({});
-  const todayIso = useTodayIso();
-  const [todayYear, todayMonth] = todayIso.split('-').map(Number);
-  const prevTodayRef = useRef(todayIso);
-
-  const {
-    batchMetaByKey,
-    departments,
-    faculties,
-    filteredBatchOptions,
-    modules,
-    students,
-    filtered,
-    plannedSessions,
-    activeFilterCount,
-  } = buildAttendanceFilterContext({
-    items,
-    batches,
-    sessions,
-    selectedDepartment,
-    selectedFaculty,
-    selectedBatch,
-    selectedModule,
-    selectedStudent,
-  });
-
-  useEffect(() => {
-    if (selectedFaculty !== 'ALL' && !faculties.includes(selectedFaculty)) {
-      setSelectedFaculty('ALL');
-    }
-    if (selectedBatch !== 'ALL' && !filteredBatchOptions.some(b => b.key === selectedBatch)) {
-      setSelectedBatch('ALL');
-    }
-    if (selectedModule !== 'ALL' && !modules.includes(selectedModule)) {
-      setSelectedModule('ALL');
-    }
-    if (selectedStudent !== 'ALL' && !students.includes(selectedStudent)) {
-      setSelectedStudent('ALL');
-    }
-  }, [selectedDepartment, selectedFaculty, selectedBatch, selectedModule]);
-
-  const focusDateParts = String(sessionFocusTarget?.date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const [cursor, setCursor] = useState(() => (
-    focusDateParts
-      ? { year: Number(focusDateParts[1]), month: Number(focusDateParts[2]) }
-      : { year: todayYear, month: todayMonth }
-  ));
-  const [selectedDate, setSelectedDate] = useState(() => (focusDateParts ? sessionFocusTarget.date : todayIso));
-  const selectedDateRef = useRef(selectedDate);
-  selectedDateRef.current = selectedDate;
-  const detailPanelRef = useRef(null);
-
-  useEffect(() => {
-    const parts = String(sessionFocusTarget?.date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!parts) return;
-    setCursor({ year: Number(parts[1]), month: Number(parts[2]) });
-    setSelectedDate(sessionFocusTarget.date);
-  }, [sessionFocusTarget?.key, sessionFocusTarget?.date]);
-
-  useEffect(() => {
-    if (!selectedSessionDetail?.id) return;
-    const timer = setTimeout(() => {
-      detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [selectedSessionDetail?.id]);
-
-  useEffect(() => {
-    const previousToday = prevTodayRef.current;
-    if (previousToday !== todayIso) {
-      prevTodayRef.current = todayIso;
-      if (!selectedDateRef.current || selectedDateRef.current === previousToday) {
-        setCursor({ year: todayYear, month: todayMonth });
-        setSelectedDate(todayIso);
-      }
-    }
-  }, [todayIso, todayYear, todayMonth]);
-
-  const monthPrefix = `${cursor.year}-${String(cursor.month).padStart(2, '0')}`;
-  const monthItems = filtered.filter(item => String(item.session_date || '').startsWith(monthPrefix));
-  const monthPlannedSessions = plannedSessions.filter(ses => String(ses.date || '').startsWith(monthPrefix));
-
-  const byDate = {};
-  for (const item of monthItems) {
-    if (!item.session_date) continue;
-    (byDate[item.session_date] ||= []).push(item);
-  }
-  const plannedByDate = {};
-  for (const ses of monthPlannedSessions) {
-    if (!ses.date) continue;
-    (plannedByDate[ses.date] ||= []).push(ses);
-  }
-
-  function groupRecordsByBatch(records) {
-    const map = new Map();
-    for (const rec of records) {
-      const key = getAttendanceBatchKey(rec);
-      const meta = batchMetaByKey.get(key);
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
-          name: meta?.name || rec.batch_name || 'Unassigned batch',
-          moduleName: rec.module_name || meta?.moduleName || '',
-          courseName: rec.course_name || meta?.courseName || '',
-          departmentName: rec.department_name || meta?.departmentName || 'Unassigned',
-          facultyNames: meta?.facultyNames || [],
-          sessions: new Set(),
-          sessionIds: new Set(),
-          records: [],
-        });
-      }
-      const group = map.get(key);
-      if (rec.session) group.sessionIds.add(rec.session);
-      if (rec.session_starts_at || rec.session_topic) {
-        const timeStr = rec.session_starts_at ? `${String(rec.session_starts_at).slice(0, 5)}–${String(rec.session_ends_at || '').slice(0, 5)}` : '';
-        group.sessions.add([timeStr, rec.session_topic].filter(Boolean).join(' · '));
-      }
-      group.records.push(rec);
-    }
-    return Array.from(map.values())
-      .map(group => ({
-        ...group,
-        ...summarizeAttendanceStatuses(group.records),
-        records: [...group.records].sort((a, b) => String(a.student_name || '').localeCompare(String(b.student_name || ''))),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  const { counts, total: totalMonth, pct } = summarizeAttendanceStatuses(monthItems);
-
-  const firstWeekday = new Date(cursor.year, cursor.month - 1, 1).getDay();
-  const daysInMonth = new Date(cursor.year, cursor.month, 0).getDate();
-  const monthTitle = new Date(cursor.year, cursor.month - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
-
-  function shiftMonth(delta) {
-    const next = new Date(cursor.year, cursor.month - 1 + delta, 1);
-    const nextYear = next.getFullYear();
-    const nextMonth = next.getMonth() + 1;
-    setCursor({ year: nextYear, month: nextMonth });
-    setSelectedDate(nextYear === todayYear && nextMonth === todayMonth ? todayIso : '');
-    onClearSessionDetail?.();
-  }
-
-  const cells = [];
-  for (let i = 0; i < firstWeekday; i++) cells.push(null);
-  for (let day = 1; day <= daysInMonth; day++) cells.push(day);
-  while (cells.length % 7 !== 0) cells.push(null);
-
-  const selectedRecords = selectedDate ? (byDate[selectedDate] || []) : [];
-  const selectedDayBatches = groupRecordsByBatch(selectedRecords);
-  const selectedPlannedSessions = selectedDate ? [...(plannedByDate[selectedDate] || [])].sort((a, b) => String(a.starts_at || '').localeCompare(String(b.starts_at || ''))) : [];
-  const isViewingCurrentMonth = cursor.year === todayYear && cursor.month === todayMonth;
-  const plannedMonthCount = monthPlannedSessions.length;
-  const selectedDateLabel = selectedDate
-    ? new Date(`${selectedDate}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' })
-    : '';
-
-  return <div className="att-calendar-wrap">
-    <div className="att-calendar-controls">
-      <div className="att-month-nav">
-        <button type="button" className="att-nav-btn" aria-label="Previous month" onClick={() => shiftMonth(-1)}>&lsaquo;</button>
-        <strong className="att-month-title">{monthTitle}</strong>
-        <button type="button" className="att-nav-btn" aria-label="Next month" onClick={() => shiftMonth(1)}>&rsaquo;</button>
-        <button
-          type="button"
-          className={`btn btn-sm att-today-btn ${isViewingCurrentMonth && selectedDate === todayIso ? 'is-current' : ''}`}
-          onClick={() => { setCursor({ year: todayYear, month: todayMonth }); setSelectedDate(todayIso); onClearSessionDetail?.(); }}
-        >
-          Today
-        </button>
-      </div>
-      <AttendanceFilterControl
-        ariaLabel="Attendance calendar filters"
-        title="Filter calendar"
-        departments={departments}
-        faculties={faculties}
-        filteredBatchOptions={filteredBatchOptions}
-        modules={modules}
-        students={students}
-        selectedDepartment={selectedDepartment}
-        setSelectedDepartment={setSelectedDepartment}
-        selectedFaculty={selectedFaculty}
-        setSelectedFaculty={setSelectedFaculty}
-        selectedBatch={selectedBatch}
-        setSelectedBatch={setSelectedBatch}
-        selectedModule={selectedModule}
-        setSelectedModule={setSelectedModule}
-        selectedStudent={selectedStudent}
-        setSelectedStudent={setSelectedStudent}
-        activeFilterCount={activeFilterCount}
-      />
-    </div>
-
-    <div className="att-summary-strip">
-      <span className="att-stat att-present"><i className="att-stat-dot" aria-hidden="true" />Present <b>{counts.PRESENT}</b></span>
-      <span className="att-stat att-absent"><i className="att-stat-dot" aria-hidden="true" />Absent <b>{counts.ABSENT}</b></span>
-      <span className="att-stat att-late"><i className="att-stat-dot" aria-hidden="true" />Late <b>{counts.LATE}</b></span>
-      <span className="att-stat att-leave"><i className="att-stat-dot" aria-hidden="true" />Leave <b>{counts.LEAVE}</b></span>
-      {plannedMonthCount > 0 && <span className="att-stat att-planned"><i className="att-stat-dot" aria-hidden="true" />Planned <b>{plannedMonthCount}</b></span>}
-      <div className="att-stat att-rate">
-        <span>Attendance</span>
-        <strong>{totalMonth ? `${pct}%` : '-'}</strong>
-        {totalMonth > 0 && <span className="att-rate-bar" aria-hidden="true"><i style={{ width: `${Math.min(100, pct)}%` }} /></span>}
-      </div>
-    </div>
-
-    <div className="att-calendar-shell">
-      <div className="att-weekday-row" aria-hidden="true">
-        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, i) => (
-          <div className={`att-weekday ${i === 0 || i === 6 ? 'is-weekend' : ''}`} key={day}>{day}</div>
-        ))}
-      </div>
-      <div className="att-calendar-grid" role="grid" aria-label={`Attendance calendar for ${monthTitle}`}>
-        {cells.map((day, index) => {
-          const isWeekend = index % 7 === 0 || index % 7 === 6;
-          if (!day) return <div className={`att-day att-day-empty ${isWeekend ? 'is-weekend' : ''}`} key={`empty-${index}`} />;
-          const dateIso = `${monthPrefix}-${String(day).padStart(2, '0')}`;
-          const records = byDate[dateIso] || [];
-          const daySummary = records.length ? summarizeAttendanceStatuses(records) : null;
-          const dayBatches = groupRecordsByBatch(records);
-          const dayPlanned = plannedByDate[dateIso] || [];
-          const recordedBatchKeys = new Set(dayBatches.map(b => b.key));
-          const tileItems = [
-            ...dayBatches.map(batch => {
-              const isLive = batch.records.some(r => r.session_window_state === 'ACTIVE');
-              const firstTime = batch.records.find(r => r.session_starts_at);
-              const timeText = firstTime?.session_starts_at
-                ? `${String(firstTime.session_starts_at).slice(0, 5)}${firstTime.session_ends_at ? `–${String(firstTime.session_ends_at).slice(0, 5)}` : ''}`
-                : '';
-              return {
-                key: `rec:${batch.key}`,
-                name: batch.name,
-                moduleName: batch.moduleName || '',
-                timeText,
-                tone: isLive ? 'att-live' : batchToneClass(batch.counts, batch.total),
-                stat: isLive ? `Live · ${compactBatchStatusSummary(batch.counts)}` : compactBatchStatusSummary(batch.counts),
-                isLive,
-              };
-            }),
-            ...dayPlanned.map(ses => {
-              const bKey = ses.batch != null ? `id:${ses.batch}` : `name:${ses.batch_name || 'Unassigned batch'}`;
-              const meta = batchMetaByKey.get(bKey);
-              const label = ses.batch_name || meta?.name || ses.topic || 'Session';
-              const timeText = ses.starts_at
-                ? `${String(ses.starts_at).slice(0, 5)}${ses.ends_at ? `–${String(ses.ends_at).slice(0, 5)}` : ''}`
-                : '';
-              return {
-                key: `plan:${ses.id}`,
-                name: label,
-                moduleName: ses.module_name || meta?.moduleName || '',
-                timeText,
-                tone: 'att-planned',
-                stat: `${String(ses.starts_at || '').slice(0, 5)} Planned`,
-                isLive: false,
-              };
-            }),
-          ];
-          const totalBadgeCount = dayBatches.length + dayPlanned.filter(ses => !recordedBatchKeys.has(ses.batch != null ? `id:${ses.batch}` : `name:${ses.batch_name || 'Unassigned batch'}`)).length;
-          const isToday = dateIso === todayIso;
-          const isSelected = dateIso === selectedDate;
-          const hasLive = tileItems.some(item => item.isLive);
-          const colIdx = index % 7;
-          const rowIdx = Math.floor(index / 7);
-          const totalRows = Math.ceil(cells.length / 7);
-          const popHClass = colIdx <= 1 ? 'pop-left' : colIdx >= 5 ? 'pop-right' : 'pop-center';
-          const popVClass = rowIdx >= totalRows - 1 && totalRows > 1 ? 'pop-above' : 'pop-below';
-          const hoverDateLabel = new Date(`${dateIso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
-          const dayTooltip = tileItems.length
-            ? `${hoverDateLabel}: ${tileItems.map(item => `${item.name} (${item.stat})`).join(', ')}`
-            : dateIso;
-          return (
-            <button
-              type="button"
-              key={dateIso}
-              className={`att-day ${(records.length || dayPlanned.length) ? 'has-records' : ''} ${tileItems.length ? 'has-batches' : ''} ${isWeekend ? 'is-weekend' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''} ${hasLive ? 'has-live' : ''}`}
-              onClick={() => { setSelectedDate(dateIso); onClearSessionDetail?.(); }}
-              aria-label={dayTooltip}
-              title={tileItems.length ? undefined : dateIso}
-            >
-              <div className="att-day-top">
-                <span className="att-day-num">{day}</span>
-                {totalBadgeCount > 0 && <span className="att-day-batch-count">{totalBadgeCount}</span>}
-              </div>
-              {tileItems.length > 0 && (
-                <div className="att-day-batches">
-                  {tileItems.slice(0, 2).map(chip => (
-                    <div key={chip.key} className={`att-day-batch-chip ${chip.tone}`}>
-                      <span className="att-day-batch-name">{chip.name}</span>
-                      <span className="att-day-batch-stat">{chip.stat}</span>
-                    </div>
-                  ))}
-                  {tileItems.length > 2 && (
-                    <span className="att-pill att-more">+{tileItems.length - 2} more</span>
-                  )}
-                </div>
-              )}
-              {tileItems.length > 0 && (
-                <div className={`att-day-hover-card ${popHClass} ${popVClass}`} aria-hidden="true">
-                  <div className="att-hover-head">
-                    <strong>{hoverDateLabel}</strong>
-                    <span>{totalBadgeCount} batch{totalBadgeCount === 1 ? '' : 'es'}{daySummary && daySummary.total > 0 ? ` · ${daySummary.pct}%` : ''}</span>
-                  </div>
-                  <div className="att-hover-list">
-                    {tileItems.map(chip => (
-                      <div key={chip.key} className={`att-hover-item ${chip.tone}`}>
-                        <div className="att-hover-item-main">
-                          <span className="att-hover-item-name">{chip.name}</span>
-                          {(chip.moduleName || chip.timeText) && (
-                            <span className="att-hover-item-meta">
-                              {[chip.moduleName, chip.timeText].filter(Boolean).join(' · ')}
-                            </span>
-                          )}
-                        </div>
-                        <span className="att-hover-item-stat">{chip.stat}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {daySummary && daySummary.total > 0 && (
-                <div className="att-day-meter" aria-hidden="true">
-                  <i style={{ width: `${daySummary.pct}%` }} className={daySummary.pct >= 75 ? 'is-good' : daySummary.pct >= 40 ? 'is-mid' : 'is-low'} />
-                </div>
-              )}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-
-    {selectedDate && (
-      <div key={selectedDate} className="att-day-details ses-tab-panel">
-        <div className="att-day-details-head">
-          <div className="d-flex align-items-center gap-2 flex-wrap">
-            <strong>{selectedDateLabel}</strong>
-            {selectedDate === todayIso && <span className="att-you-pill">Today</span>}
-          </div>
-          <span>
-            {(selectedDayBatches.length || selectedPlannedSessions.length)
-              ? [
-                  selectedDayBatches.length ? `${selectedDayBatches.length} batch${selectedDayBatches.length === 1 ? '' : 'es'} · ${selectedRecords.length} record${selectedRecords.length === 1 ? '' : 's'}` : '',
-                  selectedPlannedSessions.length ? `${selectedPlannedSessions.length} planned` : '',
-                ].filter(Boolean).join(' · ')
-              : 'No attendance sessions scheduled'}
-          </span>
-        </div>
-        {selectedSessionDetail && (
-          <div ref={detailPanelRef} id="attendance-session-detail-panel" className="att-session-detail-wrap">
-            <SessionDetailsPanel
-              detailState={selectedSessionDetail}
-              userRole={userRole}
-              updatingAttendanceId={updatingId}
-              savingFaculty={savingSessionFaculty}
-              onClose={onClearSessionDetail}
-              onSaveFacultyStatus={onSaveFacultyStatus}
-              onUpdateStudentAttendance={onUpdateStatus}
-              onEditSession={onEditSession}
-            />
-          </div>
-        )}
-        {selectedDayBatches.length > 0 && (
-          <div className="att-day-batch-list">
-            {selectedDayBatches.map(batch => {
-              const collapseKey = `${selectedDate}:${batch.key}`;
-              const isCollapsed = Boolean(collapsedDayBatches[collapseKey]);
-              const sessionList = Array.from(batch.sessions);
-              return (
-                <div className="att-batch-card" key={batch.key}>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    className="att-batch-head cm-collapse-btn"
-                    aria-expanded={!isCollapsed}
-                    onClick={() => setCollapsedDayBatches(prev => ({ ...prev, [collapseKey]: !prev[collapseKey] }))}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setCollapsedDayBatches(prev => ({ ...prev, [collapseKey]: !prev[collapseKey] }));
-                      }
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div className="d-flex align-items-center gap-2 flex-wrap">
-                        <span className={`cm-chevron ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
-                        <strong style={{ fontSize: 13.5 }}>{batch.name}</strong>
-                        {batch.departmentName && batch.departmentName !== 'Unassigned' && <span className="cm-subpill">{batch.departmentName}</span>}
-                        {batch.moduleName && <span className="cm-subpill">{batch.moduleName}</span>}
-                      </div>
-                      {(sessionList.length > 0 || batch.facultyNames.length > 0) && (
-                        <small className="muted d-block mt-1">
-                          {batch.facultyNames.length > 0 ? `Faculty: ${batch.facultyNames.join(', ')}` : ''}
-                          {batch.facultyNames.length > 0 && sessionList.length > 0 ? ' · ' : ''}
-                          {sessionList.join(' | ')}
-                        </small>
-                      )}
-                    </div>
-                    <div className="att-batch-pills">
-                      {Array.from(batch.sessionIds).length > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-primary button-icon py-0 px-2"
-                          onClick={e => {
-                            e.stopPropagation();
-                            onSelectSession?.(Array.from(batch.sessionIds)[0]);
-                          }}
-                        >
-                          <AppIcon name="Sessions" size={12} />Session details
-                        </button>
-                      )}
-                      <span className="enr-count-chip">{batch.total} student{batch.total === 1 ? '' : 's'}</span>
-                      {['PRESENT', 'ABSENT', 'LATE', 'LEAVE'].map(st => {
-                        if (!batch.counts[st]) return null;
-                        const meta = ATTENDANCE_META[st];
-                        return <span key={st} className={`att-pill ${meta.cls}`}>{meta.short}: {batch.counts[st]}</span>;
-                      })}
-                      <span className="att-pill att-more">{batch.pct}%</span>
-                    </div>
-                  </div>
-                  {!isCollapsed && (
-                    <div className="att-day-list cm-collapse-body">
-                      {batch.records.map(rec => (
-                        <div className={`att-day-item ${rec.is_own ? 'is-own-row' : ''}`} key={rec.id}>
-                          <div className="d-flex align-items-center gap-2 att-day-item-main">
-                            <span className="avatar avatar-student" style={{ width: 28, height: 28, fontSize: 11, flex: '0 0 28px' }}>
-                              {(rec.student_name || 'S')[0]?.toUpperCase()}
-                            </span>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="d-flex align-items-center gap-1 flex-wrap">
-                                <strong className="text-break">{rec.student_name || 'Student'}</strong>
-                                {rec.is_own && <span className="att-you-pill">You</span>}
-                              </div>
-                              {(rec.session_topic || rec.remarks || rec.session_starts_at) && (
-                                <small className="text-break">
-                                  {rec.session_starts_at ? `${String(rec.session_starts_at).slice(0, 5)}–${String(rec.session_ends_at || '').slice(0, 5)}` : ''}
-                                  {rec.session_topic ? `${rec.session_starts_at ? ' · ' : ''}${rec.session_topic}` : ''}
-                                  {rec.remarks ? ` · Note: ${rec.remarks}` : ''}
-                                </small>
-                              )}
-                            </div>
-                          </div>
-                          <AttendanceStatusControl record={rec} userRole={userRole} readOnly />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {selectedPlannedSessions.length > 0 && (
-          <div className={`att-day-batch-list ${selectedDayBatches.length > 0 ? 'mt-3' : ''}`}>
-            {selectedPlannedSessions.map(ses => {
-              const bKey = ses.batch != null ? `id:${ses.batch}` : `name:${ses.batch_name || 'Unassigned batch'}`;
-              const meta = batchMetaByKey.get(bKey);
-              const facNames = (ses.faculty_names && ses.faculty_names.length) ? ses.faculty_names : (meta?.facultyNames || []);
-              const canEditSes = ['ADMIN', 'FACULTY'].includes(userRole);
-              return (
-                <div className="att-batch-card" key={`planned-${ses.id}`}>
-                  <div className="att-batch-head" style={{ cursor: 'default' }}>
-                    <div style={{ minWidth: 0, flex: '1 1 220px' }}>
-                      <div className="d-flex align-items-center gap-2 flex-wrap">
-                        <strong style={{ fontSize: 13.5 }}>{ses.batch_name || meta?.name || `Batch #${ses.batch}`}</strong>
-                        <span className="mod-assign-pill is-planned">◷ Planned</span>
-                        {(ses.department_name || meta?.departmentName) && (ses.department_name || meta?.departmentName) !== 'Unassigned' && (
-                          <span className="cm-subpill">{ses.department_name || meta?.departmentName}</span>
-                        )}
-                        {(ses.module_name || meta?.moduleName) && <span className="cm-subpill">{ses.module_name || meta?.moduleName}</span>}
-                      </div>
-                      <small className="muted d-block mt-1">
-                        <strong>{ses.topic || 'Scheduled session'}</strong>
-                        {' · '}
-                        {String(ses.starts_at || '').slice(0, 5)}–{String(ses.ends_at || '').slice(0, 5)}
-                        {facNames.length > 0 ? ` · Faculty: ${facNames.join(', ')}` : ''}
-                        {ses.notes ? ` · ${ses.notes}` : ''}
-                      </small>
-                      {ses.remarks && <small className="ses-remark-line d-inline-block mt-1 text-break"><strong>Remark:</strong> {ses.remarks}</small>}
-                      <small className="att-window-hint d-block mt-1">Future session — attendance cannot be marked until it starts.</small>
-                    </div>
-                    <div className="stu-actions flex-shrink-0">
-                      <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectSession?.(ses)}>
-                        <AppIcon name="Sessions" size={13} />Details
-                      </button>
-                      {canEditSes && (
-                        <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditSession?.(ses)}>
-                          <AppIcon name="edit" size={13} />Edit session
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    )}
-  </div>;
-}
-
-function AttendanceTableView({ items, batches = [], userRole, onSelectSession }) {
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [deptFilter, setDeptFilter] = useState('ALL');
-  const [facultyFilter, setFacultyFilter] = useState('ALL');
-  const [batchFilter, setBatchFilter] = useState('ALL');
-  const [moduleFilter, setModuleFilter] = useState('ALL');
-  const [studentFilter, setStudentFilter] = useState('ALL');
-  const [sortOrder, setSortOrder] = useState('desc');
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [collapsedDepts, setCollapsedDepts] = useState({});
-  const [collapsedBatches, setCollapsedBatches] = useState({});
-  const filterWrapRef = useRef(null);
-  const debouncedSearch = useDebouncedValue(search, 220);
-  const q = debouncedSearch.trim().toLowerCase();
-
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-
-  const batchGroupMap = new Map();
-
-  for (const batch of batches || []) {
-    const key = getBatchObjectKey(batch);
-    batchGroupMap.set(key, {
-      key,
-      id: batch.id,
-      name: batch.name || `Batch #${batch.id}`,
-      departmentName: batch.department_name || 'Unassigned',
-      courseName: batch.course_name || '',
-      moduleName: batch.module_name || '',
-      facultyNames: batch.faculty_names || [],
-      enrolledStudents: batch.students || [],
-      batchStatus: batch.status || '',
-      records: [],
-    });
-  }
-
-  for (const rec of items || []) {
-    const key = getAttendanceBatchKey(rec);
-    if (!batchGroupMap.has(key)) {
-      batchGroupMap.set(key, {
-        key,
-        id: rec.batch_id || null,
-        name: rec.batch_name || 'Unassigned batch',
-        departmentName: rec.department_name || 'Unassigned',
-        courseName: rec.course_name || '',
-        moduleName: rec.module_name || '',
-        facultyNames: [],
-        enrolledStudents: [],
-        batchStatus: '',
-        records: [],
-      });
-    }
-  }
-
-  const allBatchesList = Array.from(batchGroupMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-  const allDepts = Array.from(new Set(allBatchesList.map(b => b.departmentName || 'Unassigned'))).sort();
-  const deptBatchesList = deptFilter === 'ALL' ? allBatchesList : allBatchesList.filter(b => b.departmentName === deptFilter);
-  const allFaculties = Array.from(new Set(deptBatchesList.flatMap(b => b.facultyNames || []).filter(Boolean))).sort();
-  const filterBatchesList = facultyFilter === 'ALL'
-    ? deptBatchesList
-    : deptBatchesList.filter(b => (b.facultyNames || []).includes(facultyFilter));
-
-  const matchesBatchScope = rec => {
-    const key = getAttendanceBatchKey(rec);
-    const grp = batchGroupMap.get(key);
-    const recDept = rec.department_name || grp?.departmentName || 'Unassigned';
-    const recFaculties = grp?.facultyNames || [];
-    if (deptFilter !== 'ALL' && recDept !== deptFilter) return false;
-    if (facultyFilter !== 'ALL' && !recFaculties.includes(facultyFilter)) return false;
-    if (batchFilter !== 'ALL' && key !== batchFilter) return false;
-    return true;
-  };
-  const batchScopedItems = (items || []).filter(matchesBatchScope);
-  const activeBatchesForModules = batchFilter === 'ALL'
-    ? filterBatchesList
-    : filterBatchesList.filter(b => b.key === batchFilter);
-  const allModules = Array.from(new Set([
-    ...batchScopedItems.map(rec => rec.module_name),
-    ...activeBatchesForModules.map(b => b.moduleName),
-  ].filter(Boolean))).sort();
-  const moduleScopedItems = moduleFilter === 'ALL'
-    ? batchScopedItems
-    : batchScopedItems.filter(rec => rec.module_name === moduleFilter);
-  const allStudents = Array.from(new Set(moduleScopedItems.map(rec => rec.student_name).filter(Boolean))).sort();
-
-  const matchesSearch = rec => {
-    if (!q) return true;
-    const hay = [
-      rec.student_name,
-      rec.module_name,
-      rec.batch_name,
-      rec.course_name,
-      rec.department_name,
-      rec.session_topic,
-      rec.session_date,
-    ];
-    return hay.some(v => String(v || '').toLowerCase().includes(q));
-  };
-  const preStatusItems = moduleScopedItems.filter(rec => (studentFilter === 'ALL' || rec.student_name === studentFilter) && matchesSearch(rec));
-
-  for (const rec of preStatusItems) {
-    if (statusFilter !== 'ALL' && rec.status !== statusFilter) continue;
-    const group = batchGroupMap.get(getAttendanceBatchKey(rec));
-    if (group) group.records.push(rec);
-  }
-
-  useEffect(() => {
-    if (facultyFilter !== 'ALL' && !allFaculties.includes(facultyFilter)) {
-      setFacultyFilter('ALL');
-    }
-    if (batchFilter !== 'ALL' && !filterBatchesList.some(b => b.key === batchFilter)) {
-      setBatchFilter('ALL');
-    }
-    if (moduleFilter !== 'ALL' && !allModules.includes(moduleFilter)) {
-      setModuleFilter('ALL');
-    }
-    if (studentFilter !== 'ALL' && !allStudents.includes(studentFilter)) {
-      setStudentFilter('ALL');
-    }
-  }, [deptFilter, facultyFilter, batchFilter, moduleFilter]);
-
-  const statusCounts = {
-    ALL: preStatusItems.length,
-    PRESENT: preStatusItems.filter(r => r.status === 'PRESENT').length,
-    ABSENT: preStatusItems.filter(r => r.status === 'ABSENT').length,
-    LATE: preStatusItems.filter(r => r.status === 'LATE').length,
-    LEAVE: preStatusItems.filter(r => r.status === 'LEAVE').length,
-  };
-
-  useEffect(() => {
-    if (statusFilter !== 'ALL' && statusCounts[statusFilter] === 0) {
-      setStatusFilter('ALL');
-    }
-  }, [deptFilter, facultyFilter, batchFilter, moduleFilter, studentFilter, q]);
-
-  const visibleBatches = allBatchesList.filter(group => {
-    if (deptFilter !== 'ALL' && group.departmentName !== deptFilter) return false;
-    if (facultyFilter !== 'ALL' && !(group.facultyNames || []).includes(facultyFilter)) return false;
-    if (batchFilter !== 'ALL' && group.key !== batchFilter) return false;
-    if (moduleFilter !== 'ALL' && group.moduleName !== moduleFilter && group.records.length === 0) return false;
-    if (studentFilter !== 'ALL') return group.records.length > 0;
-    if (statusFilter !== 'ALL' || moduleFilter !== 'ALL' || q) {
-      if (q && moduleFilter === 'ALL' && [group.name, group.moduleName, group.courseName, group.departmentName, ...(group.facultyNames || []), ...group.enrolledStudents].some(v => String(v || '').toLowerCase().includes(q))) {
-        return statusFilter === 'ALL' || group.records.length > 0;
-      }
-      return group.records.length > 0;
-    }
-    return group.records.length > 0 || group.enrolledStudents.length > 0 || (batches || []).some(b => getBatchObjectKey(b) === group.key);
-  });
-
-  const deptGroups = new Map();
-  for (const group of visibleBatches) {
-    const dept = group.departmentName || 'Unassigned';
-    if (!deptGroups.has(dept)) deptGroups.set(dept, []);
-    deptGroups.get(dept).push(group);
-  }
-  const visibleDepts = Array.from(deptGroups.keys()).sort();
-
-  const activeFilterCount =
-    (deptFilter !== 'ALL' ? 1 : 0) +
-    (facultyFilter !== 'ALL' ? 1 : 0) +
-    (batchFilter !== 'ALL' ? 1 : 0) +
-    (moduleFilter !== 'ALL' ? 1 : 0) +
-    (studentFilter !== 'ALL' ? 1 : 0) +
-    (sortOrder !== 'desc' ? 1 : 0);
-
-  return <div className="ses-wrap">
-    <div className="enr-top-bar">
-      <div className="att-table-bar-left">
-        <div className="search-input-wrap att-table-search">
-          <AppIcon name="search" size={14} className="search-input-icon" />
-          <input className="form-control form-control-sm" type="search" placeholder="Search batch, student, module..." value={search} onChange={e => setSearch(e.target.value)} />
-        </div>
-        <AnimatedTabs
-          ariaLabel="Filter by attendance status"
-          value={statusFilter}
-          onChange={setStatusFilter}
-          tabs={[['ALL', 'All'], ['PRESENT', 'Present'], ['ABSENT', 'Absent'], ['LATE', 'Late'], ['LEAVE', 'Leave']].map(([val, lbl]) => ({ value: val, label: lbl, count: statusCounts[val] }))}
-        />
-      </div>
-      <div className="ses-filter-wrap" ref={filterWrapRef}>
-        <button
-          type="button"
-          className={`btn btn-sm ${activeFilterCount ? 'btn-outline-primary' : 'btn-outline-secondary'} button-icon`}
-          aria-expanded={filterOpen}
-          onClick={() => setFilterOpen(open => !open)}
-        >
-          <AppIcon name="filter" size={14} />
-          Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-        </button>
-        {filterOpen && (
-          <div className="ses-filter-popover" role="region" aria-label="Attendance table filters">
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <strong style={{ fontSize: 13 }}>Filter &amp; sort attendance</strong>
-              {activeFilterCount > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-link btn-sm p-0 text-decoration-none"
-                  onClick={() => { setDeptFilter('ALL'); setFacultyFilter('ALL'); setBatchFilter('ALL'); setModuleFilter('ALL'); setStudentFilter('ALL'); setSortOrder('desc'); }}
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            {allDepts.length > 0 && (
-              <div className="mb-2">
-                <label className="form-label mb-1">Department</label>
-                <ThemedSelect className="form-select form-select-sm" aria-label="Filter attendance by department" value={deptFilter} onChange={e => setDeptFilter(e.target.value)}>
-                  <option value="ALL">All departments ({allDepts.length})</option>
-                  {allDepts.map(name => <option key={name} value={name}>{name}</option>)}
-                </ThemedSelect>
-              </div>
-            )}
-            {allFaculties.length > 0 && (
-              <div className="mb-2">
-                <label className="form-label mb-1">Faculty</label>
-                <ThemedSelect className="form-select form-select-sm" aria-label="Filter attendance by faculty" value={facultyFilter} onChange={e => setFacultyFilter(e.target.value)}>
-                  <option value="ALL">All faculty ({allFaculties.length})</option>
-                  {allFaculties.map(name => <option key={name} value={name}>{name}</option>)}
-                </ThemedSelect>
-              </div>
-            )}
-            {filterBatchesList.length > 0 && (
-              <div className="mb-2">
-                <label className="form-label mb-1">Batch</label>
-                <ThemedSelect className="form-select form-select-sm" aria-label="Filter attendance by batch" value={batchFilter} onChange={e => setBatchFilter(e.target.value)}>
-                  <option value="ALL">All batches ({filterBatchesList.length})</option>
-                  {filterBatchesList.map(b => <option key={b.key} value={b.key}>{b.name}</option>)}
-                </ThemedSelect>
-              </div>
-            )}
-            {allModules.length > 0 && (
-              <div className="mb-2">
-                <label className="form-label mb-1">Module</label>
-                <ThemedSelect className="form-select form-select-sm" aria-label="Filter attendance by module" value={moduleFilter} onChange={e => setModuleFilter(e.target.value)}>
-                  <option value="ALL">All modules ({allModules.length})</option>
-                  {allModules.map(name => <option key={name} value={name}>{name}</option>)}
-                </ThemedSelect>
-              </div>
-            )}
-            {allStudents.length > 0 && (
-              <div className="mb-2">
-                <label className="form-label mb-1">Student</label>
-                <ThemedSelect className="form-select form-select-sm" aria-label="Filter attendance by student" value={studentFilter} onChange={e => setStudentFilter(e.target.value)}>
-                  <option value="ALL">All students ({allStudents.length})</option>
-                  {allStudents.map(name => <option key={name} value={name}>{name}</option>)}
-                </ThemedSelect>
-              </div>
-            )}
-            <div>
-              <label className="form-label mb-1">Session date columns</label>
-              <div className="d-flex gap-2">
-                <button type="button" className={`btn btn-sm flex-fill ${sortOrder === 'desc' ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setSortOrder('desc')}>Newest first ↓</button>
-                <button type="button" className={`btn btn-sm flex-fill ${sortOrder === 'asc' ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setSortOrder('asc')}>Oldest first ↑</button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-
-    {visibleDepts.length === 0 ? (
-      <div key={statusFilter} className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="search" size={22} /></span><strong>No matching batch attendance</strong><small>Try a different search or filter.</small></div>
-    ) : (
-      <div key={statusFilter} className="ses-faculty-list ses-tab-panel">
-        {visibleDepts.map(deptName => {
-          const deptBatches = deptGroups.get(deptName);
-          const isDeptCollapsed = Boolean(collapsedDepts[deptName]);
-          const deptRecordCount = deptBatches.reduce((sum, b) => sum + b.records.length, 0);
-          return (
-            <article className="cm-card" key={deptName}>
-              <button
-                type="button"
-                className="cm-card-head cm-collapse-btn"
-                aria-expanded={!isDeptCollapsed}
-                onClick={() => setCollapsedDepts(prev => ({ ...prev, [deptName]: !prev[deptName] }))}
-                style={isDeptCollapsed ? { borderBottom: 0, paddingBottom: 0 } : undefined}
-              >
-                <div>
-                  <h4>{deptName}</h4>
-                  <span className="cm-dept">{deptBatches.length} batch{deptBatches.length === 1 ? '' : 'es'} · {deptRecordCount} attendance record{deptRecordCount === 1 ? '' : 's'}</span>
-                </div>
-                <div className="d-flex align-items-center gap-2">
-                  <span className="enr-count-chip">{deptBatches.length} batch{deptBatches.length === 1 ? '' : 'es'}</span>
-                  <span className={`cm-chevron ${isDeptCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
-                </div>
-              </button>
-
-              {!isDeptCollapsed && (
-                <div className="att-dept-batches cm-collapse-body">
-                  {deptBatches.map(batch => {
-                    const isBatchCollapsed = Boolean(collapsedBatches[batch.key]);
-                    const sessionMap = new Map();
-                    const studentRecordsMap = new Map();
-                    const cellMap = new Map();
-
-                    for (const rec of batch.records) {
-                      const sesKey = rec.session != null ? `ses:${rec.session}` : `dt:${rec.session_date || ''}:${rec.session_starts_at || ''}:${rec.session_topic || ''}`;
-                      if (!sessionMap.has(sesKey)) {
-                        sessionMap.set(sesKey, {
-                          key: sesKey,
-                          sessionId: rec.session || null,
-                          date: rec.session_date || '',
-                          startsAt: rec.session_starts_at ? String(rec.session_starts_at).slice(0, 5) : '',
-                          endsAt: rec.session_ends_at ? String(rec.session_ends_at).slice(0, 5) : '',
-                          topic: rec.session_topic || '',
-                        });
-                      } else if (rec.session && !sessionMap.get(sesKey).sessionId) {
-                        sessionMap.get(sesKey).sessionId = rec.session;
-                      }
-                      const studentName = rec.student_name || 'Student';
-                      if (!studentRecordsMap.has(studentName)) studentRecordsMap.set(studentName, []);
-                      studentRecordsMap.get(studentName).push(rec);
-                      cellMap.set(`${studentName}::${sesKey}`, rec);
-                    }
-
-                    const sessions = Array.from(sessionMap.values()).sort((a, b) => {
-                      const cmpDate = sortOrder === 'asc' ? String(a.date).localeCompare(String(b.date)) : String(b.date).localeCompare(String(a.date));
-                      if (cmpDate !== 0) return cmpDate;
-                      return sortOrder === 'asc' ? String(a.startsAt).localeCompare(String(b.startsAt)) : String(b.startsAt).localeCompare(String(a.startsAt));
-                    });
-                    const studentNames = Array.from(studentRecordsMap.keys()).sort((a, b) => a.localeCompare(b));
-                    const { counts, total, pct } = summarizeAttendanceStatuses(batch.records);
-
-                    return (
-                      <div className="att-batch-panel" key={batch.key}>
-                        <button
-                          type="button"
-                          className="att-batch-head cm-collapse-btn"
-                          aria-expanded={!isBatchCollapsed}
-                          onClick={() => setCollapsedBatches(prev => ({ ...prev, [batch.key]: !prev[batch.key] }))}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div className="d-flex align-items-center gap-2 flex-wrap">
-                              <span className={`cm-chevron ${isBatchCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
-                              <strong style={{ fontSize: 14, color: 'var(--mit-ink)' }}>{batch.name}</strong>
-                              {batch.batchStatus && (() => {
-                                const bMeta = getBatchStatusMeta(batch.batchStatus);
-                                return (
-                                  <span className={`mod-assign-pill ${bMeta.cls}`} style={{ fontSize: 10 }}>
-                                    {bMeta.icon} {bMeta.label}
-                                  </span>
-                                );
-                              })()}
-                              {batch.courseName && <span className="cm-subpill">{batch.courseName}</span>}
-                              {batch.moduleName && <span className="cm-subpill">{batch.moduleName}</span>}
-                            </div>
-                            <small className="muted d-block mt-1">
-                              {batch.facultyNames.length > 0 ? `Faculty: ${batch.facultyNames.join(', ')} · ` : ''}
-                              {studentNames.length || batch.enrolledStudents.length} student{(studentNames.length || batch.enrolledStudents.length) === 1 ? '' : 's'} · {sessions.length} session{sessions.length === 1 ? '' : 's'}
-                            </small>
-                          </div>
-                          <div className="att-batch-pills">
-                            {['PRESENT', 'ABSENT', 'LATE', 'LEAVE'].map(st => {
-                              if (!counts[st]) return null;
-                              const meta = ATTENDANCE_META[st];
-                              return <span key={st} className={`att-pill ${meta.cls}`}>{meta.short}: {counts[st]}</span>;
-                            })}
-                            {total > 0 && <span className="att-stat att-rate" style={{ padding: '3px 9px', fontSize: 11 }}>{pct}%</span>}
-                          </div>
-                        </button>
-
-                        {!isBatchCollapsed && (
-                          <div className="att-batch-body cm-collapse-body">
-                            {sessions.length > 0 ? (
-                              <div className="table-responsive">
-                                <table className="table align-middle att-matrix-table mb-0">
-                                  <thead>
-                                    <tr>
-                                      <th className="att-sticky-col">{`Students (${studentNames.length})`}</th>
-                                      <th>Attendance</th>
-                                      {sessions.map(ses => (
-                                        <th key={ses.key} title={[formatRecordValue('date', ses.date), ses.startsAt ? `${ses.startsAt}–${ses.endsAt}` : '', ses.topic].filter(Boolean).join(' · ')}>
-                                          <div className="att-ses-col-head">
-                                            <div className="d-flex align-items-center justify-content-between gap-2">
-                                              <span>{formatShortSessionDate(ses.date)}</span>
-                                              {ses.startsAt && <small>{ses.startsAt}</small>}
-                                            </div>
-                                            {ses.topic && <small className="att-ses-col-topic">{ses.topic}</small>}
-                                            {ses.sessionId && (
-                                              <button
-                                                type="button"
-                                                className="att-ses-link-btn"
-                                                onClick={() => onSelectSession?.({ id: ses.sessionId, date: ses.date })}
-                                                title={`Open session details & mark attendance for ${formatShortSessionDate(ses.date)}`}
-                                              >
-                                                <AppIcon name="Sessions" size={11} />
-                                                Session details
-                                              </button>
-                                            )}
-                                          </div>
-                                        </th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {studentNames.map(studentName => {
-                                      const stRecords = studentRecordsMap.get(studentName) || [];
-                                      const stSummary = summarizeAttendanceStatuses(stRecords);
-                                      const isOwnRow = stRecords.some(r => r.is_own);
-                                      return (
-                                        <tr key={studentName} className={isOwnRow ? 'is-own-row' : undefined}>
-                                          <td className="att-sticky-col">
-                                            <div className="d-flex align-items-center gap-2">
-                                              <span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>
-                                                {studentName[0]?.toUpperCase() || 'S'}
-                                              </span>
-                                              <strong>{studentName}</strong>
-                                              {isOwnRow && <span className="att-you-pill">You</span>}
-                                            </div>
-                                          </td>
-                                          <td>
-                                            <div className="d-flex align-items-center gap-1 flex-nowrap">
-                                              <span className={`att-pill ${batchToneClass(stSummary.counts, stSummary.total)}`} style={{ minWidth: 38 }}>
-                                                {stSummary.pct}%
-                                              </span>
-                                              <small className="muted" style={{ whiteSpace: 'nowrap' }}>
-                                                ({stSummary.counts.PRESENT + stSummary.counts.LATE * 0.5}/{stSummary.total})
-                                              </small>
-                                            </div>
-                                          </td>
-                                          {sessions.map(ses => {
-                                            const rec = cellMap.get(`${studentName}::${ses.key}`);
-                                            if (!rec) return <td key={ses.key} className="text-center muted">-</td>;
-                                            return (
-                                              <td key={ses.key}>
-                                                <AttendanceStatusControl record={rec} userRole={userRole} readOnly />
-                                              </td>
-                                            );
-                                          })}
-                                        </tr>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
-                              </div>
-                            ) : (
-                              <div className="att-empty-batch">
-                                <small className="muted d-block mb-2">No attendance sessions recorded yet for this batch.</small>
-                                {batch.enrolledStudents.length > 0 && (
-                                  <div className="d-flex flex-wrap gap-1">
-                                    {batch.enrolledStudents.map((name, idx) => (
-                                      <span key={`${name}-${idx}`} className="cm-subpill">{name}</span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </article>
-          );
-        })}
-      </div>
-    )}
-  </div>;
-}
 
 function CourseModulesView({ modules, packages, courses, isAdmin, onEditModule, onDeleteModule, onEditPackage, onDeletePackage }) {
   const [search, setSearch] = useState('');
@@ -3225,6 +202,7 @@ function CourseModulesView({ modules, packages, courses, isAdmin, onEditModule, 
             >
               <div className="text-start">
                 <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <span className="avatar avatar-faculty" style={{ width: 28, height: 28, fontSize: 11, flex: '0 0 28px' }}><AppIcon name="Courses" size={14} /></span>
                   <h4>{group.name}</h4>
                   <span className="enr-count-chip">{group.department}</span>
                   {Number(group.standard_fee || 0) > 0 && <span className="cm-subpill">Course fee {formatINR(group.standard_fee)}</span>}
@@ -3294,6 +272,57 @@ function CourseModulesView({ modules, packages, courses, isAdmin, onEditModule, 
   </div>;
 }
 
+/** Shared click-to-reveal session card used across By batch and All sessions. */
+function SessionRowCard({ ses, isSelected, onToggle, canManage, onSelect, onEdit, onDelete, showFaculty = false }) {
+  const sMeta = getSessionStatusMeta(ses);
+  const facultySummary = showFaculty
+    ? (ses.faculty_status === 'ABSENT'
+      ? `Faculty absent${ses.alternate_faculty_name ? ` · Covered by ${ses.alternate_faculty_name}` : ' · No alternate assigned'}`
+      : ((ses.faculty_names && ses.faculty_names.length) ? `Faculty: ${ses.faculty_names.join(', ')}` : 'Unassigned faculty'))
+    : '';
+  return (
+    <div
+      className={`ses-item batch-clickable-row ${isSelected ? 'is-selected' : ''}`}
+      {...cardActionProps(true, isSelected, onToggle, 'Click for session details, edit, and delete actions')}
+    >
+      <div className="ses-item-main" style={{ minWidth: 0, flex: '1 1 200px' }}>
+        <div className="d-flex align-items-start justify-content-between gap-2">
+          <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>
+            <strong className="text-break">{ses.topic || 'No topic recorded'}</strong>
+            <span className={`mod-assign-pill ${sMeta.cls}`}>{sMeta.icon} {sMeta.label}</span>
+            {ses.faculty_status === 'ABSENT' && (
+              <span className="mod-assign-pill is-due">
+                Faculty absent{ses.alternate_faculty_name ? ` · Alt: ${ses.alternate_faculty_name}` : ''}
+              </span>
+            )}
+            {showFaculty && ses.module_name && <span className="cm-subpill">{ses.module_name}</span>}
+          </div>
+          <span className={`cm-chevron ${isSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+        </div>
+        <small className="muted d-block mt-1 text-break">
+          {formatRecordValue('date', ses.date)} · {String(ses.starts_at || '').slice(0, 5)}–{String(ses.ends_at || '').slice(0, 5)}
+          {facultySummary ? ` · ${facultySummary}` : ''}
+          {ses.notes ? ` · ${ses.notes}` : ''}
+        </small>
+        {ses.remarks && <small className="ses-remark-line d-block mt-1 text-break"><strong>Remark:</strong> {ses.remarks}</small>}
+      </div>
+      {isSelected && (
+        <div className="dir-card-actions stu-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelect?.(ses)}>
+            <AppIcon name="Sessions" size={13} />Details
+          </button>
+          {canManage && (
+            <>
+              <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEdit?.(ses)}><AppIcon name="edit" size={13} />Edit</button>
+              <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDelete?.(ses)}><AppIcon name="trash" size={13} />Delete</button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SessionsView({ items, canManage, onSelectSession, onEditSession, onDeleteSession, batchFilter = 'ALL', onBatchFilterChange }) {
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [facultyFilter, setFacultyFilter] = useState('ALL');
@@ -3301,6 +330,7 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
   const [filterOpen, setFilterOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState({});
+  const [selectedSessionId, setSelectedSessionId] = useState(null);
   const filterWrapRef = useRef(null);
   const calWrapRef = useRef(null);
   const todayIso = useTodayIso();
@@ -3350,14 +380,10 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
     return true;
   });
 
-  const ongoingItems = dateFilteredItems.filter(s => getSessionStatusMeta(s).key !== 'COMPLETED');
   const completedItems = dateFilteredItems.filter(s => getSessionStatusMeta(s).key === 'COMPLETED');
+  const ongoingItems = dateFilteredItems.filter(s => getSessionStatusMeta(s).key === 'ONGOING');
+  const plannedItems = dateFilteredItems.filter(s => getSessionStatusMeta(s).key === 'PLANNED');
   const [activeTab, setActiveTab] = useState('all');
-
-  useEffect(() => {
-    if (activeTab === 'ongoing' && ongoingItems.length === 0 && completedItems.length > 0) setActiveTab('completed');
-    else if (activeTab === 'completed' && completedItems.length === 0 && ongoingItems.length > 0) setActiveTab('ongoing');
-  }, [items?.length, activeTab, deptFilter, batchFilter, facultyFilter, dateFilterMode, selectedDate, calendarCursor.year, calendarCursor.month]);
 
   function handleDeptFilterChange(nextDept) {
     setDeptFilter(nextDept);
@@ -3429,11 +455,13 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
     return sortOrder === 'asc' ? cmp : -cmp;
   };
 
-  const currentList = activeTab === 'all'
-    ? dateFilteredItems
-    : activeTab === 'ongoing'
-      ? ongoingItems
-      : completedItems;
+  const tabLists = {
+    all: dateFilteredItems,
+    completed: completedItems,
+    ongoing: ongoingItems,
+    planned: plannedItems,
+  };
+  const currentList = tabLists[activeTab] || dateFilteredItems;
   const deptMap = buildBatchHierarchy(currentList);
   const bucketDepts = Array.from(deptMap.keys()).sort();
   const activeFilterCount = (deptFilter !== 'ALL' ? 1 : 0) + (batchFilter !== 'ALL' ? 1 : 0) + (facultyFilter !== 'ALL' ? 1 : 0) + (sortOrder !== 'desc' ? 1 : 0);
@@ -3460,8 +488,9 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
         onChange={setActiveTab}
         tabs={[
           { value: 'all', label: 'All sessions', count: dateFilteredItems.length },
-          { value: 'ongoing', label: 'Ongoing', count: ongoingItems.length },
           { value: 'completed', label: 'Completed', count: completedItems.length },
+          { value: 'ongoing', label: 'Ongoing', count: ongoingItems.length },
+          { value: 'planned', label: 'Planned', count: plannedItems.length },
         ]}
       />
       <div className="ses-toolbar-actions">
@@ -3623,7 +652,12 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
       <div key={`${activeTab}-${dateFilterMode}-${selectedDate}`} className="empty-state ses-tab-panel">
         <span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span>
         <strong>No {activeTab === 'all' ? 'sessions' : `${activeTab} sessions`}{dateFilterMode !== 'ALL' ? ` for ${calendarButtonLabel}` : ''}</strong>
-        <small>{dateFilterMode !== 'ALL' ? 'Try another calendar date or show all dates.' : activeTab === 'all' ? 'All batch sessions (planned, ongoing, and completed) will appear here.' : activeTab === 'ongoing' ? 'Sessions scheduled for today or future dates will appear here.' : 'Past sessions will appear here.'}</small>
+        <small>{dateFilterMode !== 'ALL' ? 'Try another calendar date or show all dates.' : ({
+          all: 'All batch sessions (completed, ongoing, and planned) will appear here.',
+          completed: 'Past sessions will appear here.',
+          ongoing: 'Currently running sessions for today will appear here.',
+          planned: 'Upcoming scheduled sessions will appear here.',
+        }[activeTab] || 'Sessions will appear here.')}</small>
         {dateFilterMode !== 'ALL' && (
           <button type="button" className="btn btn-sm btn-outline-primary mt-2" onClick={() => { setDateFilterMode('ALL'); setSelectedDate(''); }}>
             Show all dates
@@ -3670,84 +704,63 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
               </button>
 
               {!deptCollapsed && (
-                <div className="enr-tree">
+                <div className="ses-items">
                   {deptBatches.map(group => {
                     const bKey = `${dKey}:batch:${group.key}`;
                     const batchCollapsed = Boolean(collapsed[bKey]);
                     const groupFaculty = Array.from(group.facultySet).sort();
+                    const datedList = group.sessions.map(s => String(s.date || '')).filter(Boolean).sort();
+                    const firstDate = datedList[0];
+                    const lastDate = datedList[datedList.length - 1];
+                    const dateRangeLabel = firstDate
+                      ? (firstDate === lastDate ? formatRecordValue('date', firstDate) : `${formatRecordValue('date', firstDate)} – ${formatRecordValue('date', lastDate)}`)
+                      : 'Scheduled sessions';
                     return (
-                      <div className="enr-year-group" key={bKey}>
+                      <div className="w-100" key={bKey}>
                         <button
                           type="button"
-                          className="enr-year-btn cm-collapse-btn"
+                          className={`ses-item batch-clickable-row text-start w-100 ${!batchCollapsed ? 'is-selected' : ''}`}
                           aria-expanded={!batchCollapsed}
                           onClick={() => setCollapsed(prev => ({ ...prev, [bKey]: !batchCollapsed }))}
                         >
-                          <div className="d-flex align-items-center gap-2 flex-wrap text-start" style={{ minWidth: 0, flex: 1 }}>
-                            <span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 11, flex: '0 0 26px' }}><AppIcon name="Batches" size={13} /></span>
-                            <strong className="text-break">{group.name}</strong>
-                            {group.courseName && <span className="enr-count-chip">{group.courseName}</span>}
-                            {group.moduleName && <span className="cm-subpill">{group.moduleName}</span>}
-                            {groupFaculty.map(facName => <span key={facName} className="role-badge role-badge-faculty">🎓 {facName}</span>)}
-                            <small className="muted">{group.sessions.length} session{group.sessions.length === 1 ? '' : 's'}</small>
+                          <div className="ses-item-main" style={{ minWidth: 0, flex: '1 1 220px' }}>
+                            <div className="d-flex align-items-start justify-content-between gap-2">
+                              <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>
+                                <strong className="text-primary text-break">{group.name}</strong>
+                                {group.courseName && <span className="enr-count-chip">{group.courseName}</span>}
+                                {group.moduleName && <span className="cm-subpill">{group.moduleName}</span>}
+                                {groupFaculty.map(facName => <span key={facName} className="role-badge role-badge-faculty">🎓 {facName}</span>)}
+                              </div>
+                              <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                                <span className="mod-assign-pill is-planned">{group.sessions.length} session{group.sessions.length === 1 ? '' : 's'}</span>
+                                <span className={`cm-chevron ${batchCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
+                              </div>
+                            </div>
+                            <small className="muted d-block mt-1">{dateRangeLabel}</small>
                           </div>
-                          <span className={`cm-chevron ${batchCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
                         </button>
 
                         {!batchCollapsed && (
-                          <div className="ses-items mt-2">
-                            {group.sessions.map(ses => (
-                              <div
-                                className="ses-item batch-clickable-row"
-                                key={ses.id}
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => onSelectSession?.(ses)}
-                                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectSession?.(ses); } }}
-                                title="Click to view session details, attendance & faculty status"
-                              >
-                                <div className="ses-item-main" style={{ minWidth: 0, width: '100%' }}>
-                                  <div className="d-flex align-items-start justify-content-between gap-2 flex-wrap">
-                                    <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0, flex: '1 1 180px' }}>
-                                      <strong className="text-break">{ses.topic || 'No topic recorded'}</strong>
-                                      {(() => {
-                                        const sMeta = getSessionStatusMeta(ses);
-                                        return <span className={`mod-assign-pill ${sMeta.cls}`}>{sMeta.icon} {sMeta.label}</span>;
-                                      })()}
-                                      {ses.faculty_status === 'ABSENT' && (
-                                        <span className="mod-assign-pill is-due">
-                                          Faculty absent{ses.alternate_faculty_name ? ` · Alt: ${ses.alternate_faculty_name}` : ''}
-                                        </span>
-                                      )}
-                                      {ses.module_name && <span className="cm-subpill">{ses.module_name}</span>}
-                                    </div>
-                                    <span className="ses-time">{formatRecordValue('date', ses.date)} · {String(ses.starts_at || '').slice(0, 5)}–{String(ses.ends_at || '').slice(0, 5)}</span>
-                                  </div>
-                                  <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mt-2">
-                                    <div className="d-flex flex-column gap-1" style={{ minWidth: 0, flex: '1 1 180px' }}>
-                                      <small className="muted text-break">
-                                        {ses.faculty_status === 'ABSENT'
-                                          ? `Faculty absent${ses.alternate_faculty_name ? ` · Covered by ${ses.alternate_faculty_name}` : ' · No alternate assigned'}`
-                                          : ((ses.faculty_names && ses.faculty_names.length) ? `Faculty: ${ses.faculty_names.join(', ')}` : 'Unassigned faculty')}
-                                        {ses.notes ? ` · ${ses.notes}` : ''}
-                                      </small>
-                                      {ses.remarks && <small className="ses-remark-line text-break"><strong>Remark:</strong> {ses.remarks}</small>}
-                                    </div>
-                                    <div className="stu-actions" onClick={e => e.stopPropagation()}>
-                                      <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectSession?.(ses)}>
-                                        <AppIcon name="Sessions" size={13} />Details
-                                      </button>
-                                      {canManage && (
-                                        <>
-                                          <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditSession(ses)}><AppIcon name="edit" size={13} />Edit</button>
-                                          <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteSession(ses)}><AppIcon name="trash" size={13} />Delete</button>
-                                        </>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
+                          <div className="enr-tree batch-inline-sessions mt-2 mb-2 p-2 border rounded bg-light">
+                            <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
+                              <small className="fw-semibold d-inline-flex align-items-center gap-1"><AppIcon name="Sessions" size={13} />Sessions for {group.name}</small>
+                              <span className="enr-count-chip">{group.sessions.length}</span>
+                            </div>
+                            <div className="ses-items">
+                              {group.sessions.map(ses => (
+                                <SessionRowCard
+                                  key={ses.id}
+                                  ses={ses}
+                                  isSelected={selectedSessionId === ses.id}
+                                  onToggle={() => setSelectedSessionId(curr => (curr === ses.id ? null : ses.id))}
+                                  canManage={canManage}
+                                  onSelect={onSelectSession}
+                                  onEdit={onEditSession}
+                                  onDelete={onDeleteSession}
+                                  showFaculty
+                                />
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -3761,243 +774,6 @@ function SessionsView({ items, canManage, onSelectSession, onEditSession, onDele
       </div>
     )}
   </div>;
-}
-
-function SessionDetailsPanel({
-  detailState,
-  userRole,
-  updatingAttendanceId,
-  savingFaculty,
-  onClose,
-  onSaveFacultyStatus,
-  onUpdateStudentAttendance,
-  onEditSession,
-}) {
-  const data = detailState?.data || null;
-  const ses = data?.session || null;
-  const attendanceRows = Array.isArray(data?.attendance) ? data.attendance : [];
-  const availableAlternates = Array.isArray(data?.available_alternate_faculty) ? data.available_alternate_faculty : [];
-  const perms = data?.permissions || {};
-  const summary = data?.summary || { total: 0, present: 0, absent: 0, late: 0, leave: 0 };
-
-  const [facultyDraftStatus, setFacultyDraftStatus] = useState(ses?.faculty_status || 'PRESENT');
-  const [alternateDraftId, setAlternateDraftId] = useState(ses?.alternate_faculty ? String(ses.alternate_faculty) : '');
-  const [rosterFilter, setRosterFilter] = useState('ALL');
-
-  useEffect(() => {
-    setFacultyDraftStatus(ses?.faculty_status || 'PRESENT');
-    setAlternateDraftId(ses?.alternate_faculty ? String(ses.alternate_faculty) : '');
-    setRosterFilter('ALL');
-  }, [ses?.id, ses?.faculty_status, ses?.alternate_faculty]);
-
-  if (!detailState) return null;
-
-  const sMeta = ses ? getSessionStatusMeta(ses) : null;
-  const regularFacultyLabel = ses?.faculty_names?.length ? ses.faculty_names.join(', ') : 'Unassigned faculty';
-  const filteredRoster = rosterFilter === 'ALL'
-    ? attendanceRows
-    : attendanceRows.filter(row => row.status === rosterFilter);
-  const canEditSessionMeta = ['ADMIN', 'FACULTY'].includes(userRole);
-  const isStudent = userRole === 'STUDENT';
-
-  return (
-    <section className="att-session-detail-card ses-tab-panel" aria-labelledby="session-detail-title">
-      <div className="d-flex justify-content-between align-items-start gap-2 flex-wrap">
-        <div style={{ minWidth: 0 }}>
-          <p className="eyebrow">CLASS SESSION DETAILS</p>
-          <h4 id="session-detail-title" className="text-break m-0">{ses?.topic || 'Class session'}</h4>
-          {ses && (
-            <div className="d-flex align-items-center gap-2 flex-wrap mt-2">
-              {sMeta && <span className={`mod-assign-pill ${sMeta.cls}`}>{sMeta.icon} {sMeta.label}</span>}
-              {ses.batch_name && <span className="enr-count-chip">{ses.batch_name}</span>}
-              {ses.module_name && <span className="cm-subpill">{ses.module_name}</span>}
-            </div>
-          )}
-        </div>
-        <div className="d-flex align-items-center gap-2 flex-shrink-0">
-          {canEditSessionMeta && ses && (
-            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditSession?.(ses)}>
-              <AppIcon name="edit" size={14} />Edit
-            </button>
-          )}
-          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={onClose}>
-            <AppIcon name="close" size={14} />Hide details
-          </button>
-        </div>
-      </div>
-
-        {detailState.loading ? (
-          <div className="mt-3"><RecordsSkeleton /></div>
-        ) : detailState.error ? (
-          <div className="alert alert-danger mt-3 mb-0">{detailState.error}</div>
-        ) : ses && (
-          <>
-            <dl className="profile-details mt-3">
-              <div className="profile-detail"><dt>Date</dt><dd>{formatRecordValue('date', ses.date)}</dd></div>
-              <div className="profile-detail"><dt>Time</dt><dd>{String(ses.starts_at || '').slice(0, 5)} – {String(ses.ends_at || '').slice(0, 5)}</dd></div>
-              <div className="profile-detail"><dt>Department</dt><dd>{ses.department_name || 'Unassigned'}</dd></div>
-              <div className="profile-detail"><dt>Assigned faculty</dt><dd>{regularFacultyLabel}</dd></div>
-              {ses.notes && <div className="profile-detail"><dt>Notes</dt><dd>{ses.notes}</dd></div>}
-              {ses.remarks && <div className="profile-detail"><dt>Remarks</dt><dd>{ses.remarks}</dd></div>}
-            </dl>
-
-            <div className="ses-faculty-box mt-3">
-              <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
-                <div>
-                  <div className="cm-label m-0">Faculty availability &amp; alternate</div>
-                  <div className="d-flex align-items-center gap-2 flex-wrap mt-1">
-                    <span className={`mod-assign-pill ${ses.faculty_status === 'ABSENT' ? 'is-due' : 'is-assigned'}`}>
-                      {ses.faculty_status === 'ABSENT' ? 'Faculty Absent' : 'Faculty Present'}
-                    </span>
-                    {ses.faculty_status === 'ABSENT' && (
-                      <span className={`cm-subpill ${ses.alternate_faculty_name ? 'is-alt-assigned' : ''}`}>
-                        {ses.alternate_faculty_name ? `Alternate: ${ses.alternate_faculty_name}` : 'No alternate faculty assigned'}
-                      </span>
-                    )}
-                    {ses.faculty_marked_by_name && (
-                      <small className="muted">Updated by {ses.faculty_marked_by_name}</small>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {perms.can_mark_faculty ? (
-                <div className="mt-3 pt-2 border-top">
-                  <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
-                    <div className="btn-group btn-group-sm" role="group" aria-label="Faculty status">
-                      <button
-                        type="button"
-                        className={`btn ${facultyDraftStatus === 'PRESENT' ? 'btn-success' : 'btn-outline-secondary'}`}
-                        onClick={() => { setFacultyDraftStatus('PRESENT'); setAlternateDraftId(''); }}
-                      >
-                        Faculty Present
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn ${facultyDraftStatus === 'ABSENT' ? 'btn-danger' : 'btn-outline-secondary'}`}
-                        onClick={() => setFacultyDraftStatus('ABSENT')}
-                      >
-                        Faculty Absent
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      disabled={savingFaculty}
-                      onClick={() => onSaveFacultyStatus?.(ses.id, {
-                        faculty_status: facultyDraftStatus,
-                        alternate_faculty: facultyDraftStatus === 'ABSENT' && alternateDraftId ? Number(alternateDraftId) : null,
-                      })}
-                    >
-                      {savingFaculty ? 'Saving...' : 'Save faculty status'}
-                    </button>
-                  </div>
-
-                  {facultyDraftStatus === 'ABSENT' && (
-                    <div className="mt-2">
-                      <label className="form-label mb-1">Alternate available faculty at this time ({availableAlternates.length} available)</label>
-                      {availableAlternates.length > 0 ? (
-                        <ThemedSelect
-                          className="form-select form-select-sm"
-                          aria-label="Choose alternate available faculty"
-                          value={alternateDraftId}
-                          onChange={e => setAlternateDraftId(e.target.value)}
-                        >
-                          <option value="">No alternate faculty selected</option>
-                          {availableAlternates.map(fac => (
-                            <option key={fac.id} value={String(fac.id)}>
-                              {fac.name} · {fac.department}{fac.same_department ? ' (Same dept)' : ''}
-                            </option>
-                          ))}
-                        </ThemedSelect>
-                      ) : (
-                        <small className="muted d-block">No alternate faculty members are available during this session time.</small>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : isStudent && (
-                <small className="att-window-hint d-block mt-2">
-                  {perms.window_state === 'UPCOMING'
-                    ? 'Faculty status and your attendance can be marked once this session starts.'
-                    : 'Session window ended — only faculty or admin can update faculty status now.'}
-                </small>
-              )}
-            </div>
-
-            <div className="mt-3 pt-3 border-top">
-              <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-                <div>
-                  <div className="cm-label m-0">Student attendance ({summary.total})</div>
-                  {isStudent && (
-                    <small className="muted">
-                      {perms.can_mark_own_attendance
-                        ? 'You can mark your own attendance below; classmates remain read-only.'
-                        : 'Only your own attendance can be updated during the live session window.'}
-                    </small>
-                  )}
-                </div>
-                <div className="d-flex gap-1 flex-wrap" role="group" aria-label="Filter session attendance roster">
-                  {[
-                    { key: 'ALL', label: `All (${summary.total})`, cls: 'att-more' },
-                    { key: 'PRESENT', label: `Present (${summary.present})`, cls: 'att-present' },
-                    { key: 'ABSENT', label: `Absent (${summary.absent})`, cls: 'att-absent' },
-                    ...(summary.late > 0 ? [{ key: 'LATE', label: `Late (${summary.late})`, cls: 'att-late' }] : []),
-                    ...(summary.leave > 0 ? [{ key: 'LEAVE', label: `Leave (${summary.leave})`, cls: 'att-leave' }] : []),
-                  ].map(tab => (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      className={`att-pill ${tab.cls} ${rosterFilter === tab.key ? 'is-selected-pill' : ''}`}
-                      style={{ cursor: 'pointer', border: rosterFilter === tab.key ? '1.5px solid var(--mit-orange)' : undefined }}
-                      onClick={() => setRosterFilter(tab.key)}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {perms.window_state === 'UPCOMING' ? (
-                <div className="empty-state py-3">
-                  <strong>Session has not started yet</strong>
-                  <small>Student attendance records become active once the session starts.</small>
-                </div>
-              ) : filteredRoster.length === 0 ? (
-                <div className="enr-student-row text-muted" style={{ fontSize: 13 }}>
-                  No students match this attendance filter.
-                </div>
-              ) : (
-                <div className="att-day-list">
-                  {filteredRoster.map(rec => (
-                    <div className={`att-day-item ${rec.is_own ? 'is-own-row' : ''}`} key={rec.id}>
-                      <div className="d-flex align-items-center gap-2 att-day-item-main">
-                        <span className="avatar avatar-student" style={{ width: 28, height: 28, fontSize: 11, flex: '0 0 28px' }}>
-                          {(rec.student_name || 'S')[0]?.toUpperCase()}
-                        </span>
-                        <div style={{ minWidth: 0 }}>
-                          <div className="d-flex align-items-center gap-1 flex-wrap">
-                            <strong className="text-break">{rec.student_name || 'Student'}</strong>
-                            {rec.is_own && <span className="att-you-pill">You</span>}
-                          </div>
-                          {rec.remarks && <small className="muted d-block text-break">Note: {rec.remarks}</small>}
-                        </div>
-                      </div>
-                      <AttendanceStatusControl
-                        record={rec}
-                        userRole={userRole}
-                        updatingId={updatingAttendanceId}
-                        onUpdateStatus={onUpdateStudentAttendance}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </section>
-  );
 }
 
 function BatchesView({
@@ -4025,6 +801,8 @@ function BatchesView({
   const [filterOpen, setFilterOpen] = useState(false);
   const [collapsed, setCollapsed] = useState({});
   const [expandedSessions, setExpandedSessions] = useState({});
+  const [selectedBatchId, setSelectedBatchId] = useState(null);
+  const [selectedInlineSessionId, setSelectedInlineSessionId] = useState(null);
   const filterWrapRef = useRef(null);
   const todayIso = useTodayIso();
 
@@ -4231,58 +1009,64 @@ function BatchesView({
                       || String(b.starts_at || '').localeCompare(String(a.starts_at || ''))
                       || (Number(b.id || 0) - Number(a.id || 0))
                     ));
+                    const isBatchSelected = selectedBatchId === batch.id;
+                    const toggleBatchCard = () => setSelectedBatchId(curr => (curr === batch.id ? null : batch.id));
+                    const bMeta = getBatchStatusMeta(batch.status);
                     return (
                       <div key={batch.id} className="w-100">
                         <div
-                          role="button"
-                          tabIndex={0}
-                          className="ses-item batch-clickable-row text-start w-100"
-                          onClick={() => onSelectBatch(batch)}
-                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectBatch(batch); } }}
-                          title="Click to view batch details and students"
+                          className={`ses-item batch-clickable-row text-start w-100 ${isBatchSelected ? 'is-selected' : ''}`}
+                          {...cardActionProps(true, isBatchSelected, toggleBatchCard, 'Click for batch details, sessions, and actions')}
                         >
                           <div className="ses-item-main" style={{ minWidth: 0, flex: '1 1 220px' }}>
-                            <div className="d-flex align-items-center gap-2 flex-wrap">
-                              <strong className="text-primary text-break">{batch.name}</strong>
-                              {batch.course_name && <span className="enr-count-chip">{batch.course_name}</span>}
-                              {batch.module_name && <span className="cm-subpill">{batch.module_name}</span>}
-                              {batchFaculty.map((facName, idx) => <span key={idx} className="role-badge role-badge-faculty">🎓 {facName}</span>)}
-                              <span className="role-badge role-badge-student">📚 {studentCount} student{studentCount === 1 ? '' : 's'}</span>
+                            <div className="d-flex align-items-start justify-content-between gap-2">
+                              <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>
+                                <strong className="text-primary text-break">{batch.name}</strong>
+                                {batch.course_name && <span className="enr-count-chip">{batch.course_name}</span>}
+                                {batch.module_name && <span className="cm-subpill">{batch.module_name}</span>}
+                                {batchFaculty.map((facName, idx) => <span key={idx} className="role-badge role-badge-faculty">🎓 {facName}</span>)}
+                                <span className="role-badge role-badge-student">📚 {studentCount} student{studentCount === 1 ? '' : 's'}</span>
+                              </div>
+                              <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                                <span className={`mod-assign-pill ${bMeta.cls}`}>{bMeta.icon} {bMeta.label}</span>
+                                <span className={`cm-chevron ${isBatchSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+                              </div>
                             </div>
                             <small className="muted d-block mt-1">
                               {formatRecordValue('start_date', batch.start_date)} – {batch.end_date ? formatRecordValue('end_date', batch.end_date) : 'Ongoing'}
                             </small>
                           </div>
-                          <div className="stu-actions" onClick={e => e.stopPropagation()}>
-                            {(() => {
-                              const bMeta = getBatchStatusMeta(batch.status);
-                              return <span className={`mod-assign-pill ${bMeta.cls}`}>{bMeta.icon} {bMeta.label}</span>;
-                            })()}
-                            <button
-                              type="button"
-                              className={`btn btn-sm ${sessionsOpen ? 'btn-primary' : 'btn-outline-secondary'} button-icon`}
-                              aria-expanded={sessionsOpen}
-                              onClick={() => toggleBatchSessionsPanel(batch.id)}
-                            >
-                              <AppIcon name="Sessions" size={14} />Sessions ({sortedBatchSessions.length})
-                            </button>
-                            {canManageSessions && (
-                              <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onAddSessionForBatch?.(batch.id)}>
-                                + Session
+                          {isBatchSelected && (
+                            <div className="dir-card-actions stu-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+                              <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectBatch(batch)}>
+                                <AppIcon name="Batches" size={14} />Details
                               </button>
-                            )}
-                            {canEdit && <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditBatch(batch)}><AppIcon name="edit" size={14} />Edit</button>}
-                            {canDelete && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteBatch(batch)}><AppIcon name="trash" size={14} />Delete</button>}
-                          </div>
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${sessionsOpen ? 'btn-primary' : 'btn-outline-secondary'} button-icon`}
+                                aria-expanded={sessionsOpen}
+                                onClick={() => toggleBatchSessionsPanel(batch.id)}
+                              >
+                                <AppIcon name="Sessions" size={14} />Sessions ({sortedBatchSessions.length})
+                              </button>
+                              {canManageSessions && (
+                                <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onAddSessionForBatch?.(batch.id)}>
+                                  <AppIcon name="plus" size={14} />Session
+                                </button>
+                              )}
+                              {canEdit && <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditBatch(batch)}><AppIcon name="edit" size={14} />Edit</button>}
+                              {canDelete && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteBatch(batch)}><AppIcon name="trash" size={14} />Delete</button>}
+                            </div>
+                          )}
                         </div>
 
                         {sessionsOpen && (
                           <div className="enr-tree batch-inline-sessions mt-2 mb-2 p-2 border rounded bg-light">
                             <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-                              <small className="fw-semibold">Sessions for {batch.name}</small>
+                              <small className="fw-semibold d-inline-flex align-items-center gap-1"><AppIcon name="Sessions" size={13} />Sessions for {batch.name}</small>
                               {canManageSessions && (
-                                <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => onAddSessionForBatch?.(batch.id)}>
-                                  + Add session
+                                <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onAddSessionForBatch?.(batch.id)}>
+                                  <AppIcon name="plus" size={13} />Add session
                                 </button>
                               )}
                             </div>
@@ -4292,50 +1076,18 @@ function BatchesView({
                               <small className="muted d-block py-2">No class sessions scheduled for this batch yet.</small>
                             ) : (
                               <div className="ses-items">
-                                {sortedBatchSessions.map(ses => {
-                                  const sMeta = getSessionStatusMeta(ses);
-                                  return (
-                                    <div
-                                      className="ses-item batch-clickable-row"
-                                      key={ses.id}
-                                      role="button"
-                                      tabIndex={0}
-                                      onClick={() => onSelectSession?.(ses)}
-                                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectSession?.(ses); } }}
-                                      title="Click to view session details, attendance & faculty status"
-                                    >
-                                      <div className="ses-item-main" style={{ minWidth: 0, flex: '1 1 200px' }}>
-                                        <div className="d-flex align-items-center gap-2 flex-wrap">
-                                          <strong className="text-break">{ses.topic || 'No topic recorded'}</strong>
-                                          <span className={`mod-assign-pill ${sMeta.cls}`}>
-                                            {sMeta.icon} {sMeta.label}
-                                          </span>
-                                          {ses.faculty_status === 'ABSENT' && (
-                                            <span className="mod-assign-pill is-due">
-                                              Faculty absent{ses.alternate_faculty_name ? ` · Alt: ${ses.alternate_faculty_name}` : ''}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <small className="muted d-block mt-1 text-break">
-                                          {formatRecordValue('date', ses.date)} · {String(ses.starts_at || '').slice(0, 5)}–{String(ses.ends_at || '').slice(0, 5)}
-                                          {ses.notes ? ` · ${ses.notes}` : ''}
-                                        </small>
-                                        {ses.remarks && <small className="ses-remark-line d-block mt-1 text-break"><strong>Remark:</strong> {ses.remarks}</small>}
-                                      </div>
-                                      <div className="stu-actions" onClick={e => e.stopPropagation()}>
-                                        <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectSession?.(ses)}>
-                                          <AppIcon name="Sessions" size={13} />Details
-                                        </button>
-                                        {canManageSessions && (
-                                          <>
-                                            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditSession?.(ses)}><AppIcon name="edit" size={13} />Edit</button>
-                                            <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteSession?.(ses)}><AppIcon name="trash" size={13} />Delete</button>
-                                          </>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
+                                {sortedBatchSessions.map(ses => (
+                                  <SessionRowCard
+                                    key={ses.id}
+                                    ses={ses}
+                                    isSelected={selectedInlineSessionId === ses.id}
+                                    onToggle={() => setSelectedInlineSessionId(curr => (curr === ses.id ? null : ses.id))}
+                                    canManage={canManageSessions}
+                                    onSelect={onSelectSession}
+                                    onEdit={onEditSession}
+                                    onDelete={onDeleteSession}
+                                  />
+                                ))}
                               </div>
                             )}
                           </div>
@@ -4353,7 +1105,7 @@ function BatchesView({
   </div>;
 }
 
-function EnrollmentsView({ items, onSelectEnrollment }) {
+function EnrollmentsView({ items, onSelectEnrollment, canViewFees = true }) {
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [collapsed, setCollapsed] = useState({});
   const deptGroups = new Map();
@@ -4471,14 +1223,15 @@ function EnrollmentsView({ items, onSelectEnrollment }) {
                                         className="enr-student-row batch-clickable-row text-start w-100"
                                         key={enr.id}
                                         onClick={() => onSelectEnrollment?.(enr)}
-                                        title="Click to view student, fee & module details"
+                                        title={canViewFees ? 'Click to view student, fee & module details' : 'Click to view student & module details'}
                                       >
                                         <div className="enr-student-head">
                                           <div>
                                             <strong>{enr.student_name || `Student #${enr.student}`}</strong>
                                             <span className="enr-course-meta">
-                                              {enr.course_name || '-'} · {enr.package_name || enr.selection_type} · Fee {formatINR(enr.fee_summary?.total_fee ?? enr.agreed_fee)}
-                                              {Number(enr.fee_summary?.discount_amount || 0) > 0 && ` (Saved ${formatINR(enr.fee_summary.discount_amount)}${enr.fee_summary.discount_reason ? ` · ${enr.fee_summary.discount_reason}` : ''})`}
+                                              {enr.course_name || '-'} · {enr.package_name || enr.selection_type}
+                                              {canViewFees && (enr.fee_summary || enr.agreed_fee !== undefined) && ` · Fee ${formatINR(enr.fee_summary?.total_fee ?? enr.agreed_fee)}`}
+                                              {canViewFees && Number(enr.fee_summary?.discount_amount || 0) > 0 && ` (Saved ${formatINR(enr.fee_summary.discount_amount)}${enr.fee_summary.discount_reason ? ` · ${enr.fee_summary.discount_reason}` : ''})`}
                                             </span>
                                           </div>
                                           <span className="ses-time">{enr.status}</span>
@@ -4543,217 +1296,6 @@ function writeAuthHint(hasSession) {
   } catch { /* Storage may be disabled in private browser contexts. */ }
 }
 
-function SwipeModalBackdrop({ className = 'modal-backdrop-custom', role, onClose, children }) {
-  const backdropRef = useRef(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    const backdrop = backdropRef.current;
-    const sheet = backdrop?.firstElementChild;
-    if (!backdrop || !sheet) return undefined;
-
-    let dragging = false;
-    let lockedAxis = '';
-    let startX = 0;
-    let startY = 0;
-    let startTime = 0;
-    let currentDy = 0;
-    let pointerId = null;
-    let closeTimer = null;
-
-    const isMobileSheet = () => typeof window !== 'undefined' && window.innerWidth <= 768;
-    const isTopGrabZone = clientY => {
-      const rect = sheet.getBoundingClientRect();
-      return (clientY - rect.top) <= 52;
-    };
-    const isInteractiveTarget = (target, inTopZone) => {
-      if (!target || typeof target.closest !== 'function') return false;
-      if (target.closest('.crop-frame, .form-dropdown-menu, input, textarea, select, option')) return true;
-      if (!inTopZone && target.closest('button, a, label')) return true;
-      return false;
-    };
-
-    const resetStyles = animate => {
-      sheet.style.willChange = '';
-      if (animate) {
-        sheet.style.transition = 'transform .24s cubic-bezier(.22,1,.36,1)';
-        backdrop.style.transition = 'opacity .2s ease';
-      } else {
-        sheet.style.transition = '';
-        backdrop.style.transition = '';
-      }
-      sheet.style.transform = '';
-      backdrop.style.opacity = '';
-      if (animate) {
-        setTimeout(() => {
-          sheet.style.transition = '';
-          backdrop.style.transition = '';
-        }, 250);
-      }
-    };
-
-    const beginDrag = (x, y, target, pId = null) => {
-      if (!isMobileSheet() || target === backdrop) return;
-      const topZone = isTopGrabZone(y);
-      if (isInteractiveTarget(target, topZone)) return;
-      if (!topZone && sheet.scrollTop > 2) return;
-      dragging = true;
-      lockedAxis = topZone ? 'y' : '';
-      startX = x;
-      startY = y;
-      startTime = Date.now();
-      currentDy = 0;
-      pointerId = pId;
-    };
-
-    const updateDrag = (x, y, prevent) => {
-      if (!dragging) return;
-      const dx = x - startX;
-      const dy = y - startY;
-      if (!lockedAxis) {
-        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
-          dragging = false;
-          return;
-        }
-        if (dy > 6 && (sheet.scrollTop <= 1 || isTopGrabZone(startY))) {
-          lockedAxis = 'y';
-        } else if (dy < -4) {
-          dragging = false;
-          return;
-        } else {
-          return;
-        }
-      }
-      const clampedDy = Math.max(0, dy);
-      currentDy = clampedDy;
-      if (clampedDy > 0 && prevent) prevent();
-      sheet.style.willChange = 'transform';
-      sheet.style.transition = 'none';
-      backdrop.style.transition = 'none';
-      sheet.style.transform = `translateY(${clampedDy}px)`;
-      backdrop.style.opacity = String(Math.max(0.25, 1 - clampedDy / 360));
-    };
-
-    const finishDrag = () => {
-      if (!dragging) return;
-      dragging = false;
-      const elapsed = Math.max(16, Date.now() - startTime);
-      const velocity = currentDy / elapsed;
-      const shouldDismiss = lockedAxis === 'y' && (currentDy >= 90 || (currentDy >= 36 && velocity >= 0.42));
-      lockedAxis = '';
-      pointerId = null;
-
-      if (shouldDismiss) {
-        sheet.style.transition = 'transform .2s cubic-bezier(.32,.72,0,1)';
-        backdrop.style.transition = 'opacity .2s ease';
-        sheet.style.transform = 'translateY(105%)';
-        backdrop.style.opacity = '0';
-        closeTimer = setTimeout(() => closeRef.current?.(), 185);
-      } else if (currentDy > 0) {
-        resetStyles(true);
-      } else {
-        resetStyles(false);
-      }
-      currentDy = 0;
-    };
-
-    const onTouchStart = e => {
-      if (e.touches.length !== 1) return;
-      const t = e.touches[0];
-      beginDrag(t.clientX, t.clientY, e.target, null);
-    };
-    const onTouchMove = e => {
-      if (!dragging || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      updateDrag(t.clientX, t.clientY, () => { if (e.cancelable) e.preventDefault(); });
-    };
-    const onTouchEnd = () => finishDrag();
-
-    const onPointerDown = e => {
-      if (e.pointerType === 'touch' || e.button !== 0) return;
-      beginDrag(e.clientX, e.clientY, e.target, e.pointerId);
-    };
-    const onPointerMove = e => {
-      if (e.pointerType === 'touch' || !dragging || (pointerId !== null && e.pointerId !== pointerId)) return;
-      updateDrag(e.clientX, e.clientY, null);
-    };
-    const onPointerUp = e => {
-      if (e.pointerType === 'touch') return;
-      finishDrag();
-    };
-
-    sheet.addEventListener('touchstart', onTouchStart, { passive: true });
-    sheet.addEventListener('touchmove', onTouchMove, { passive: false });
-    sheet.addEventListener('touchend', onTouchEnd, { passive: true });
-    sheet.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    sheet.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
-
-    return () => {
-      clearTimeout(closeTimer);
-      sheet.removeEventListener('touchstart', onTouchStart);
-      sheet.removeEventListener('touchmove', onTouchMove);
-      sheet.removeEventListener('touchend', onTouchEnd);
-      sheet.removeEventListener('touchcancel', onTouchEnd);
-      sheet.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-    };
-  }, []);
-
-  return (
-    <div
-      ref={backdropRef}
-      className={className}
-      role={role}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose?.(); }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function ToastNotification({ toast, onDismiss }) {
-  if (!toast) return null;
-  return <div className="toast-viewport" aria-live={toast.type === 'error' ? 'assertive' : 'polite'}>
-    <section className={`app-toast app-toast-${toast.type}`} role={toast.type === 'error' ? 'alert' : 'status'}>
-      <span className="app-toast-icon" aria-hidden="true"><AppIcon name={toast.type === 'error' ? 'alertCircle' : 'checkCircle'} size={15} /></span>
-      <div className="app-toast-copy"><strong>{toast.title}</strong><p>{toast.message}</p></div>
-      <button type="button" className="app-toast-close" aria-label="Dismiss notification" onClick={onDismiss}><AppIcon name="close" size={14} /></button>
-    </section>
-  </div>;
-}
-
-function PwaBanners({ pwa }) {
-  if (!pwa.isOffline && !pwa.needRefresh && !pwa.showIosGuide) return null;
-  return <div className="pwa-banner-stack">
-    {pwa.isOffline && (
-      <div className="pwa-banner pwa-banner-offline" role="status">
-        <span className="pwa-banner-copy"><AppIcon name="wifiOff" size={15} /><strong>Offline mode</strong><span>Reconnect to sync or save ERP records.</span></span>
-      </div>
-    )}
-    {pwa.needRefresh && (
-      <div className="pwa-banner pwa-banner-update" role="status">
-        <span className="pwa-banner-copy"><AppIcon name="refresh" size={15} /><strong>App update ready</strong><span>Reload to get the latest MIT-ERP features.</span></span>
-        <span className="pwa-banner-actions">
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => pwa.applyUpdate()}>Update</button>
-          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => pwa.setNeedRefresh(false)}>Later</button>
-        </span>
-      </div>
-    )}
-    {pwa.showIosGuide && !pwa.isStandalone && (
-      <div className="pwa-banner pwa-banner-ios" role="status">
-        <span className="pwa-banner-copy"><AppIcon name="download" size={15} /><strong>Install on iPhone / iPad</strong><span>Tap Safari’s Share button, then choose <em>Add to Home Screen</em>.</span></span>
-        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => pwa.setShowIosGuide(false)}>Got it</button>
-      </div>
-    )}
-  </div>;
-}
-
 function visibleStudentRecords(data, includeArchived) {
   const records = data?.results || data || [];
   return includeArchived ? records : records.filter(student => student.status !== 'ARCHIVED');
@@ -4808,41 +1350,59 @@ function CredentialsPage({ credentials, onClear }) {
 }
 
 function DepartmentsView({ items, isAdmin, onEdit, onToggleActive, onDelete }) {
+  const [selectedDeptId, setSelectedDeptId] = useState(null);
+
   return <div className="dir-grid">
-    {items.map(dept => (
-      <article className="dir-card" key={dept.id}>
-        <div className="dir-card-head">
-          <div>
-            <h4>{dept.name}</h4>
-            <span className={`mod-assign-pill mt-1 ${dept.is_active ? 'is-completed' : 'is-unassigned'}`}>
-              {dept.is_active ? '● Active' : '○ Inactive'}
-            </span>
+    {items.map(dept => {
+      const isSelected = Boolean(isAdmin && selectedDeptId === dept.id);
+      const toggleCard = () => setSelectedDeptId(curr => (curr === dept.id ? null : dept.id));
+      return (
+        <article
+          className={`dir-card ${isAdmin ? 'is-clickable' : ''} ${isSelected ? 'is-selected' : ''}`}
+          key={dept.id}
+          {...cardActionProps(isAdmin, isSelected, toggleCard, 'Click for edit, status, and delete actions')}
+        >
+          <div className="dir-card-head">
+            <div className="d-flex align-items-start gap-2" style={{ minWidth: 0 }}>
+              <span className="avatar avatar-faculty" style={{ width: 32, height: 32, fontSize: 12, flex: '0 0 32px' }}><AppIcon name="Departments" size={16} /></span>
+              <div style={{ minWidth: 0 }}>
+                <h4 className="text-break">{dept.name}</h4>
+                <span className={`mod-assign-pill mt-1 ${dept.is_active ? 'is-completed' : 'is-unassigned'}`}>
+                  {dept.is_active ? '● Active' : '○ Inactive'}
+                </span>
+              </div>
+            </div>
+            {isAdmin && (
+              <span className={`cm-chevron ${isSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+            )}
           </div>
-        </div>
-        <p className="dir-card-desc">{dept.description || 'No description provided.'}</p>
-        {isAdmin && (
-          <div className="dir-card-actions">
-            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEdit(dept)}><AppIcon name="edit" size={13} />Edit</button>
-            <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(dept)}><AppIcon name="power" size={13} />{dept.is_active ? 'Deactivate' : 'Activate'}</button>
-            <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDelete(dept)}><AppIcon name="trash" size={13} />Delete</button>
-          </div>
-        )}
-      </article>
-    ))}
+          <p className="dir-card-desc">{dept.description || 'No description provided.'}</p>
+          {isSelected && (
+            <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+              <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEdit(dept)}><AppIcon name="edit" size={13} />Edit</button>
+              <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(dept)}><AppIcon name="power" size={13} />{dept.is_active ? 'Deactivate' : 'Activate'}</button>
+              <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDelete(dept)}><AppIcon name="trash" size={13} />Delete</button>
+            </div>
+          )}
+        </article>
+      );
+    })}
   </div>;
 }
 
 function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentials, onEditStudent, onDeleteStudent, onRestoreStudent }) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
+  const [selectedStudentId, setSelectedStudentId] = useState(null);
   const debouncedSearch = useDebouncedValue(search, 220);
-  const depts = Array.from(new Set(items.map(s => s.department_name).filter(Boolean))).sort();
+  const depts = useMemo(() => Array.from(new Set(items.map(s => s.department_name).filter(Boolean))).sort(), [items]);
   const q = debouncedSearch.trim().toLowerCase();
-  const filtered = items.filter(s => {
+  const filtered = useMemo(() => items.filter(s => {
     if (deptFilter !== 'ALL' && s.department_name !== deptFilter) return false;
     if (!q) return true;
     return [s.name, s.admission_number, s.email, s.mobile, s.department_name].some(v => String(v || '').toLowerCase().includes(q));
-  });
+  }), [items, deptFilter, q]);
+  const stuWindow = useWindowedItems(filtered, 50);
 
   return <div className="ses-wrap">
     <div className="enr-top-bar">
@@ -4861,48 +1421,60 @@ function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentials, onE
       <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Students" size={22} /></span><strong>No matching students</strong><small>Try a different search term or department filter.</small></div>
     ) : (
       <div className="ses-items">
-        {filtered.map(row => (
-          <div
-            key={row.id}
-            className="ses-item batch-clickable-row"
-            onClick={() => onSelectStudent(row)}
-            title="Click to view student profile"
-          >
-            <div className="d-flex align-items-start gap-3 ses-item-main" style={{ minWidth: 0, flex: '1 1 240px' }}>
-              <span className="avatar avatar-student" style={{ width: 36, height: 36, fontSize: 13, flex: '0 0 36px' }}>{(row.name || 'S')[0]?.toUpperCase()}</span>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="d-flex align-items-center gap-2 flex-wrap">
-                  <strong className="text-break">{row.name}</strong>
-                  <RoleBadge role="STUDENT" />
-                  {row.admission_number && <span className="enr-count-chip">#{row.admission_number}</span>}
-                  {row.department_name && <span className="cm-subpill">{row.department_name}</span>}
-                  {row.fee_summary && Number(row.fee_summary.discount_amount || 0) > 0 && (
-                    <span className="mod-assign-pill is-completed">
-                      <AppIcon name="award" size={11} />
-                      Discount {formatINR(row.fee_summary.discount_amount)}{row.fee_summary.discount_reason ? ` · ${row.fee_summary.discount_reason}` : ''}
-                    </span>
-                  )}
-                </div>
-                <div className="card-meta-row mt-1">
-                  <span className="card-meta-item"><AppIcon name="mail" size={12} />{row.email || 'No email'}</span>
-                  <span className="card-meta-item"><AppIcon name="phone" size={12} />{row.mobile || 'No mobile'}</span>
-                  {row.fee_summary && <span className="card-meta-item"><AppIcon name="wallet" size={12} />{row.fee_summary.course_name || 'Course'} Fee: {formatINR(row.fee_summary.total_fee)} (Bal {formatINR(row.fee_summary.balance)})</span>}
+        {stuWindow.visibleItems.map(row => {
+          const isSelected = Boolean(isAdmin && selectedStudentId === row.id);
+          const toggleCard = () => setSelectedStudentId(curr => (curr === row.id ? null : row.id));
+          return (
+            <div
+              key={row.id}
+              className={`ses-item batch-clickable-row ${isSelected ? 'is-selected' : ''}`}
+              {...(isAdmin
+                ? cardActionProps(true, isSelected, toggleCard, 'Click for details, login, edit, and archive actions')
+                : { onClick: () => onSelectStudent(row), title: 'Click to view student profile' })}
+            >
+              <div className="d-flex align-items-start gap-3 ses-item-main" style={{ minWidth: 0, flex: '1 1 240px' }}>
+                <span className="avatar avatar-student" style={{ width: 36, height: 36, fontSize: 13, flex: '0 0 36px' }}>{(row.name || 'S')[0]?.toUpperCase()}</span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="d-flex align-items-center justify-content-between gap-2">
+                    <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>
+                      <strong className="text-break">{row.name}</strong>
+                      <RoleBadge role="STUDENT" />
+                      {row.admission_number && <span className="enr-count-chip">#{row.admission_number}</span>}
+                      {row.department_name && <span className="cm-subpill">{row.department_name}</span>}
+                      {row.fee_summary && Number(row.fee_summary.discount_amount || 0) > 0 && (
+                        <span className="mod-assign-pill is-completed">
+                          <AppIcon name="award" size={11} />
+                          Discount {formatINR(row.fee_summary.discount_amount)}{row.fee_summary.discount_reason ? ` · ${row.fee_summary.discount_reason}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    {isAdmin && (
+                      <span className={`cm-chevron flex-shrink-0 ${isSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+                    )}
+                  </div>
+                  <div className="card-meta-row mt-1">
+                    <span className="card-meta-item"><AppIcon name="mail" size={12} />{row.email || 'No email'}</span>
+                    <span className="card-meta-item"><AppIcon name="phone" size={12} />{row.mobile || 'No mobile'}</span>
+                    {row.fee_summary && <span className="card-meta-item"><AppIcon name="wallet" size={12} />{row.fee_summary.course_name || 'Course'} Fee: {formatINR(row.fee_summary.total_fee)} (Bal {formatINR(row.fee_summary.balance)})</span>}
+                  </div>
                 </div>
               </div>
+              {isSelected && (
+                <div className="dir-card-actions stu-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+                  <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectStudent(row)}><AppIcon name="Students" size={13} />Details</button>
+                  {row.status === 'ARCHIVED' ? (
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onRestoreStudent(row)}><AppIcon name="restore" size={13} />Return to main list</button>
+                  ) : <>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditStudent(row)}><AppIcon name="edit" size={13} />Edit</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteStudent(row)}><AppIcon name="archive" size={13} />Archive</button>
+                  </>}
+                </div>
+              )}
             </div>
-            {isAdmin && (
-              <div className="stu-actions" onClick={e => e.stopPropagation()}>
-                {row.status === 'ARCHIVED' ? (
-                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onRestoreStudent(row)}><AppIcon name="restore" size={13} />Return to main list</button>
-                ) : <>
-                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
-                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditStudent(row)}><AppIcon name="edit" size={13} />Edit</button>
-                  <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteStudent(row)}><AppIcon name="archive" size={13} />Archive</button>
-                </>}
-              </div>
-            )}
-          </div>
-        ))}
+          );
+        })}
+        <WindowSentinel hasMore={stuWindow.hasMore} remainingCount={stuWindow.remainingCount} batchSize={50} onShowMore={stuWindow.showMore} sentinelRef={stuWindow.sentinelRef} />
       </div>
     )}
   </div>;
@@ -4911,6 +1483,7 @@ function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentials, onE
 function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty, onToggleActive, onDeleteFaculty }) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
+  const [selectedFacultyId, setSelectedFacultyId] = useState(null);
   const debouncedSearch = useDebouncedValue(search, 220);
   const depts = Array.from(new Set(items.map(f => f.department).filter(Boolean))).sort();
   const q = debouncedSearch.trim().toLowerCase();
@@ -4937,637 +1510,51 @@ function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty, onTogg
       <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Faculty" size={22} /></span><strong>No matching faculty</strong><small>Try a different search term or department filter.</small></div>
     ) : (
       <div className="dir-grid">
-        {filtered.map(row => (
-          <article className="dir-card" key={row.id}>
-            <div className="d-flex align-items-start justify-content-between gap-2 flex-wrap">
-              <div className="d-flex align-items-center gap-2" style={{ minWidth: 0, flex: '1 1 180px' }}>
-                <span className="avatar avatar-faculty" style={{ width: 38, height: 38, fontSize: 13, flex: '0 0 38px' }}>{(row.name || 'F')[0]?.toUpperCase()}</span>
-                <div style={{ minWidth: 0 }}>
-                  <div className="d-flex align-items-center gap-2 flex-wrap">
-                    <h4 className="m-0 text-break">{row.name}</h4>
-                    <RoleBadge role="FACULTY" />
+        {filtered.map(row => {
+          const isSelected = Boolean(isAdmin && selectedFacultyId === row.id);
+          const toggleCard = () => setSelectedFacultyId(curr => (curr === row.id ? null : row.id));
+          return (
+            <article
+              className={`dir-card ${isAdmin ? 'is-clickable' : ''} ${isSelected ? 'is-selected' : ''}`}
+              key={row.id}
+              {...cardActionProps(isAdmin, isSelected, toggleCard, 'Click for login, edit, status, and delete actions')}
+            >
+              <div className="d-flex align-items-start justify-content-between gap-2 flex-wrap">
+                <div className="d-flex align-items-center gap-2" style={{ minWidth: 0, flex: '1 1 180px' }}>
+                  <span className="avatar avatar-faculty" style={{ width: 38, height: 38, fontSize: 13, flex: '0 0 38px' }}>{(row.name || 'F')[0]?.toUpperCase()}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                      <h4 className="m-0 text-break">{row.name}</h4>
+                      <RoleBadge role="FACULTY" />
+                    </div>
+                    <span className="cm-dept">{row.department || 'Unassigned'}</span>
                   </div>
-                  <span className="cm-dept">{row.department || 'Unassigned'}</span>
+                </div>
+                <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                  <span className={`mod-assign-pill ${row.is_active ? 'is-completed' : 'is-unassigned'}`}>{row.is_active ? '● Active' : '○ Inactive'}</span>
+                  {isAdmin && (
+                    <span className={`cm-chevron ${isSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+                  )}
                 </div>
               </div>
-              <span className={`mod-assign-pill flex-shrink-0 ${row.is_active ? 'is-completed' : 'is-unassigned'}`}>{row.is_active ? '● Active' : '○ Inactive'}</span>
-            </div>
-            <div className="dir-card-desc card-meta-stack">
-              <span className="card-meta-item"><AppIcon name="mail" size={12} />{row.email || 'No email'}</span>
-              <span className="card-meta-item"><AppIcon name="phone" size={12} />{row.mobile || 'No mobile'}</span>
-            </div>
-            {isAdmin && (
-              <div className="dir-card-actions">
-                <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
-                <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditFaculty(row)}><AppIcon name="edit" size={13} />Edit</button>
-                <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(row)}><AppIcon name="power" size={13} />{row.is_active ? 'Deactivate' : 'Activate'}</button>
-                <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteFaculty(row)}><AppIcon name="trash" size={13} />Delete</button>
+              <div className="dir-card-desc card-meta-stack">
+                <span className="card-meta-item"><AppIcon name="mail" size={12} />{row.email || 'No email'}</span>
+                <span className="card-meta-item"><AppIcon name="phone" size={12} />{row.mobile || 'No mobile'}</span>
               </div>
-            )}
-          </article>
-        ))}
+              {isSelected && (
+                <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
+                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditFaculty(row)}><AppIcon name="edit" size={13} />Edit</button>
+                  <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(row)}><AppIcon name="power" size={13} />{row.is_active ? 'Deactivate' : 'Activate'}</button>
+                  <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteFaculty(row)}><AppIcon name="trash" size={13} />Delete</button>
+                </div>
+              )}
+            </article>
+          );
+        })}
       </div>
     )}
   </div>;
-}
-
-function groupPaymentsByDate(payments = []) {
-  const groups = new Map();
-  for (const p of payments) {
-    const dt = p.paid_at ? new Date(p.paid_at) : null;
-    const valid = dt && !Number.isNaN(dt.getTime());
-    const dateKey = valid ? dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : 'Unknown';
-    const dateLabel = valid
-      ? dt.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
-      : 'Unknown date';
-    const timeLabel = valid
-      ? dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
-      : '';
-    if (!groups.has(dateKey)) groups.set(dateKey, { dateKey, dateLabel, rows: [], subtotal: 0 });
-    const grp = groups.get(dateKey);
-    grp.rows.push({ ...p, timeLabel });
-    grp.subtotal += Number(p.amount || 0);
-  }
-  return Array.from(groups.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-}
-
-const PAYMENT_METHOD_META = {
-  CASH: { label: 'Cash', cls: 'is-cash', icon: 'cash' },
-  BANK: { label: 'Bank transfer', cls: 'is-bank', icon: 'bank' },
-  CARD: { label: 'Card', cls: 'is-card', icon: 'creditCard' },
-  OTHER: { label: 'Other', cls: 'is-other', icon: 'wallet' },
-};
-
-function FeesView({ items = [], enrollments = [], batches = [], isAdmin, onEditFee, onEditPayment, onDeletePayment, onSelectStudent }) {
-  const [selectedDepartment, setSelectedDepartment] = useState('ALL');
-  const [selectedFaculty, setSelectedFaculty] = useState('ALL');
-  const [selectedBatch, setSelectedBatch] = useState('ALL');
-  const [selectedModule, setSelectedModule] = useState('ALL');
-  const [selectedStudent, setSelectedStudent] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [search, setSearch] = useState('');
-  const [collapsed, setCollapsed] = useState({});
-  const [expandedFeePayments, setExpandedFeePayments] = useState({});
-  const debouncedSearch = useDebouncedValue(search, 200);
-  const toggleFeePayments = feeId => setExpandedFeePayments(prev => ({ ...prev, [feeId]: !prev[feeId] }));
-  const q = debouncedSearch.trim().toLowerCase();
-
-  const filterCtx = buildFeeFilterContext({
-    items,
-    feeRecords: items,
-    enrollments,
-    batches,
-    selectedDepartment,
-    selectedFaculty,
-    selectedBatch,
-    selectedModule,
-    selectedStudent,
-  });
-
-  useEffect(() => {
-    if (selectedFaculty !== 'ALL' && !filterCtx.faculties.includes(selectedFaculty)) setSelectedFaculty('ALL');
-    if (selectedBatch !== 'ALL' && !filterCtx.filteredBatchOptions.some(b => b.key === selectedBatch)) setSelectedBatch('ALL');
-    if (selectedModule !== 'ALL' && !filterCtx.modules.includes(selectedModule)) setSelectedModule('ALL');
-    if (selectedStudent !== 'ALL' && !filterCtx.students.includes(selectedStudent)) setSelectedStudent('ALL');
-  }, [selectedDepartment, selectedFaculty, selectedBatch, selectedModule]);
-
-  const preStatusFiltered = filterCtx.filtered.filter(fee => {
-    if (!q) return true;
-    const dept = fee.department_name || 'Unassigned';
-    const hay = [fee.student_name, fee.admission_number, fee.course_name, dept, fee.discount_reason];
-    return hay.some(v => String(v || '').toLowerCase().includes(q));
-  });
-
-  const filtered = statusFilter === 'ALL'
-    ? preStatusFiltered
-    : preStatusFiltered.filter(fee => fee.status === statusFilter);
-
-  const totals = filtered.reduce(
-    (acc, f) => {
-      acc.totalFee += Number(f.total_fee || 0);
-      acc.totalPaid += Number(f.total_paid || 0);
-      acc.balance += Number(f.balance || 0);
-      if (f.status === 'PAID') acc.paidCount += 1;
-      else if (f.status === 'WAIVED') acc.waivedCount += 1;
-      else acc.openCount += 1;
-      return acc;
-    },
-    { totalFee: 0, totalPaid: 0, balance: 0, paidCount: 0, waivedCount: 0, openCount: 0 }
-  );
-
-  // Group Department -> Student -> Courses
-  const deptMap = new Map();
-  for (const fee of filtered) {
-    const deptName = fee.department_name || 'Unassigned';
-    if (!deptMap.has(deptName)) deptMap.set(deptName, new Map());
-    const studentMap = deptMap.get(deptName);
-    const stuKey = fee.student_id ? `id:${fee.student_id}` : `adm:${fee.admission_number || fee.student_name || fee.enrollment}`;
-    if (!studentMap.has(stuKey)) {
-      studentMap.set(stuKey, {
-        key: stuKey,
-        studentId: fee.student_id || null,
-        name: fee.student_name || 'Student',
-        admissionNumber: fee.admission_number || '',
-        departmentName: deptName,
-        courses: [],
-      });
-    }
-    studentMap.get(stuKey).courses.push(fee);
-  }
-
-  const deptList = Array.from(deptMap.entries())
-    .map(([deptName, studentMap]) => {
-      const students = Array.from(studentMap.values())
-        .map(stu => {
-          const courses = [...stu.courses].sort((a, b) => String(a.course_name || '').localeCompare(String(b.course_name || '')) || (a.id - b.id));
-          const stuTotalFee = courses.reduce((s, c) => s + Number(c.total_fee || 0), 0);
-          const stuPaid = courses.reduce((s, c) => s + Number(c.total_paid || 0), 0);
-          const stuBal = courses.reduce((s, c) => s + Number(c.balance || 0), 0);
-          return { ...stu, courses, totalFee: stuTotalFee, totalPaid: stuPaid, balance: stuBal };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const deptTotalFee = students.reduce((s, st) => s + st.totalFee, 0);
-      const deptPaid = students.reduce((s, st) => s + st.totalPaid, 0);
-      const deptBal = students.reduce((s, st) => s + st.balance, 0);
-      const courseCount = students.reduce((s, st) => s + st.courses.length, 0);
-      return { name: deptName, students, courseCount, totalFee: deptTotalFee, totalPaid: deptPaid, balance: deptBal };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  return (
-    <div className="fees-wrap">
-      <div className="fees-toolbar">
-        <div className="fees-filters">
-          <div className="search-input-wrap fees-search">
-            <AppIcon name="search" size={14} className="search-input-icon" />
-            <input
-              type="search"
-              className="form-control form-control-sm"
-              placeholder="Search student, admission #, or course..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              aria-label="Search fee records"
-            />
-          </div>
-          <div className="fees-status-pills" role="group" aria-label="Filter fees by status">
-            {[
-              { value: 'ALL', label: `All (${preStatusFiltered.length})`, icon: 'Fees' },
-              { value: 'OPEN', label: 'Pending', icon: 'clock' },
-              { value: 'PAID', label: 'Paid', icon: 'checkCircle' },
-              { value: 'WAIVED', label: 'Waived', icon: 'award' },
-            ].map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`btn btn-sm button-icon ${statusFilter === opt.value ? 'btn-primary' : 'btn-outline-secondary'}`}
-                onClick={() => setStatusFilter(opt.value)}
-              >
-                <AppIcon name={opt.icon} size={12} />
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <AttendanceFilterControl
-          ariaLabel="Fee filters"
-          title="Filter fees"
-          departments={filterCtx.departments}
-          faculties={filterCtx.faculties}
-          filteredBatchOptions={filterCtx.filteredBatchOptions}
-          modules={filterCtx.modules}
-          students={filterCtx.students}
-          selectedDepartment={selectedDepartment}
-          setSelectedDepartment={setSelectedDepartment}
-          selectedFaculty={selectedFaculty}
-          setSelectedFaculty={setSelectedFaculty}
-          selectedBatch={selectedBatch}
-          setSelectedBatch={setSelectedBatch}
-          selectedModule={selectedModule}
-          setSelectedModule={setSelectedModule}
-          selectedStudent={selectedStudent}
-          setSelectedStudent={setSelectedStudent}
-          activeFilterCount={filterCtx.activeFilterCount}
-        />
-      </div>
-
-      <div className="fees-summary-strip">
-        <div className="fees-summary-pill">
-          <small>Total payable</small>
-          <strong>{formatINR(totals.totalFee)}</strong>
-        </div>
-        <div className="fees-summary-pill is-paid">
-          <small>Collected</small>
-          <strong>{formatINR(totals.totalPaid)}</strong>
-        </div>
-        <div className={`fees-summary-pill ${totals.balance > 0 ? 'is-due' : 'is-paid'}`}>
-          <small>Pending balance</small>
-          <strong>{formatINR(totals.balance)}</strong>
-        </div>
-        <div className="fees-summary-pill">
-          <small>Records</small>
-          <strong>{totals.paidCount} paid · {totals.openCount} pending</strong>
-        </div>
-      </div>
-
-      {deptList.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-state-icon"><AppIcon name="Fees" size={22} /></span>
-          <strong>No fee records match this filter</strong>
-          <small>Adjust the search, department, or status filter above.</small>
-        </div>
-      ) : (
-        <div className="fees-dept-list">
-          {deptList.map(dept => {
-            const deptCollapsed = Boolean(collapsed[dept.name]);
-            return (
-              <article className="cm-card" key={dept.name}>
-                <button
-                  type="button"
-                  className="cm-card-head cm-collapse-btn"
-                  aria-expanded={!deptCollapsed}
-                  onClick={() => setCollapsed(prev => ({ ...prev, [dept.name]: !prev[dept.name] }))}
-                  style={deptCollapsed ? { borderBottom: 0, paddingBottom: 0 } : undefined}
-                >
-                  <div className="text-start">
-                    <h4>{dept.name}</h4>
-                    <span className="cm-dept">
-                      {dept.students.length} student{dept.students.length === 1 ? '' : 's'} · {dept.courseCount} course{dept.courseCount === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  <div className="fees-dept-rollup">
-                    <span className="fees-mini-chip">Payable {formatINR(dept.totalFee)}</span>
-                    <span className="fees-mini-chip is-paid">Paid {formatINR(dept.totalPaid)}</span>
-                    <span className={`fees-mini-chip ${dept.balance > 0 ? 'is-due' : 'is-paid'}`}>
-                      Due {formatINR(dept.balance)}
-                    </span>
-                    <span className={`cm-chevron ${deptCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
-                  </div>
-                </button>
-
-                {!deptCollapsed && (
-                  <div className="fees-student-list">
-                    {dept.students.map(stu => (
-                      <section className="fees-student-card" key={stu.key}>
-                        <div className="fees-student-head">
-                          <div className="fees-student-ident">
-                            <span className="avatar avatar-student" style={{ width: 30, height: 30, fontSize: 11, flex: '0 0 30px' }}>
-                              {String(stu.name || 'S')[0]?.toUpperCase() || 'S'}
-                            </span>
-                            <div>
-                              <button
-                                type="button"
-                                className="fees-student-link"
-                                onClick={() => onSelectStudent?.(stu)}
-                                title="View student details & enrollments"
-                              >
-                                {stu.name}
-                              </button>
-                              <small className="d-block muted">
-                                {stu.admissionNumber ? `${stu.admissionNumber} · ` : ''}{stu.courses.length} course{stu.courses.length === 1 ? '' : 's'}
-                              </small>
-                            </div>
-                          </div>
-                          <div className="fees-student-totals">
-                            <span>Paid: <b>{formatINR(stu.totalPaid)}</b></span>
-                            <span className={stu.balance > 0 ? 'text-danger fw-bold' : 'text-success fw-bold'}>
-                              {stu.balance > 0 ? `Balance: ${formatINR(stu.balance)}` : 'Settled'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="fees-course-list">
-                          {stu.courses.map(fee => {
-                            const feeMeta = getFeeStatusMeta(fee.status);
-                            const bal = Number(fee.balance || 0);
-                            const disc = Number(fee.discount_amount || 0);
-                            const paymentsList = Array.isArray(fee.payments) ? fee.payments : [];
-                            const payCount = Number(fee.payment_count ?? paymentsList.length);
-                            const isPayOpen = Boolean(expandedFeePayments[fee.id]);
-                            const paymentsByDate = isPayOpen ? groupPaymentsByDate(paymentsList) : [];
-                            return (
-                              <div className="fees-course-block" key={fee.id}>
-                                <div className="fees-course-row">
-                                  <div className="fees-course-main">
-                                    <div className="fees-course-title">
-                                      <strong>{fee.course_name || 'Course enrollment'}</strong>
-                                      <span className={`mod-assign-pill ${feeMeta.cls}`}>{feeMeta.label}</span>
-                                      {fee.due_date && <small className="muted">Due {formatRecordValue('due_date', fee.due_date)}</small>}
-                                    </div>
-                                    <div className="fees-course-math">
-                                      <span>Base <b>{formatINR(fee.base_fee ?? fee.total_fee)}</b></span>
-                                      {disc > 0 && (
-                                        <span className="text-success">
-                                          Discount <b>-{formatINR(disc)}</b>{fee.discount_reason ? ` (${fee.discount_reason})` : ''}
-                                        </span>
-                                      )}
-                                      <span>Payable <b>{formatINR(fee.total_fee)}</b></span>
-                                      <span>Paid <b className="text-success">{formatINR(fee.total_paid)}</b></span>
-                                      <span className={bal > 0 ? 'text-danger' : 'text-success'}>
-                                        Balance <b>{formatINR(bal)}</b>
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <div className="fees-course-actions">
-                                    <button
-                                      type="button"
-                                      className={`btn btn-sm fees-pay-record-btn button-icon ${isPayOpen ? 'is-open' : ''}`}
-                                      aria-expanded={isPayOpen}
-                                      onClick={() => toggleFeePayments(fee.id)}
-                                    >
-                                      <AppIcon name="receipt" size={13} />
-                                      Payment record ({payCount}) <span aria-hidden="true">{isPayOpen ? '▴' : '▾'}</span>
-                                    </button>
-                                    {isAdmin && (
-                                      <button
-                                        type="button"
-                                        className="btn btn-sm btn-outline-primary button-icon"
-                                        onClick={() => onEditFee?.(fee)}
-                                      >
-                                        <AppIcon name="edit" size={13} />
-                                        Edit / Discount
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {isPayOpen && (
-                                  <div className="fees-payment-history ses-tab-panel" role="region" aria-label={`Payment records for ${stu.name} - ${fee.course_name || 'Course'}`}>
-                                    <div className="fees-pay-history-head">
-                                      <strong>Payment records by date</strong>
-                                      <span>{payCount} payment{payCount === 1 ? '' : 's'} · Total paid {formatINR(fee.total_paid)}</span>
-                                    </div>
-                                    {paymentsByDate.length === 0 ? (
-                                      <div className="fees-pay-empty">
-                                        <span>No payments have been recorded for this course fee yet.</span>
-                                      </div>
-                                    ) : (
-                                      <div className="fees-pay-date-list">
-                                        {paymentsByDate.map(dayGroup => (
-                                            <div className="fees-pay-date-group" key={dayGroup.dateKey}>
-                                              <div className="fees-pay-date-head">
-                                                <span className="d-inline-flex align-items-center gap-1"><AppIcon name="calendar" size={12} />{dayGroup.dateLabel}</span>
-                                                <b>{formatINR(dayGroup.subtotal)}</b>
-                                              </div>
-                                              <div className="fees-pay-tx-list">
-                                                {dayGroup.rows.map(tx => {
-                                                  const mMeta = PAYMENT_METHOD_META[tx.method] || { label: tx.method || 'PAYMENT', cls: 'is-other', icon: 'wallet' };
-                                                  return (
-                                                    <div className="fees-pay-tx-row" key={tx.id}>
-                                                      <div className="fees-pay-tx-meta">
-                                                        <span className={`fees-method-pill ${mMeta.cls}`}><AppIcon name={mMeta.icon} size={11} />{mMeta.label}</span>
-                                                        {tx.timeLabel && <small className="muted">{tx.timeLabel}</small>}
-                                                        {tx.reference && <span className="fees-ref-text">Ref: {tx.reference}</span>}
-                                                        {tx.remarks && <small className="muted">· {tx.remarks}</small>}
-                                                      </div>
-                                                      <div className="d-inline-flex align-items-center gap-2">
-                                                        <strong className="text-success">+{formatINR(tx.amount)}</strong>
-                                                        {isAdmin && (
-                                                          <>
-                                                            <button
-                                                              type="button"
-                                                              className="btn btn-sm btn-outline-primary button-icon py-0 px-2"
-                                                              onClick={() => onEditPayment?.(tx, fee)}
-                                                              title="Edit payment details"
-                                                            >
-                                                              <AppIcon name="edit" size={12} />
-                                                              Edit
-                                                            </button>
-                                                            <button
-                                                              type="button"
-                                                              className="btn btn-sm btn-outline-danger button-icon py-0 px-2"
-                                                              onClick={() => onDeletePayment?.(tx, fee)}
-                                                              title="Delete payment entry"
-                                                            >
-                                                              <AppIcon name="trash" size={12} />
-                                                            </button>
-                                                          </>
-                                                        )}
-                                                      </div>
-                                                    </div>
-                                                  );
-                                                })}
-                                              </div>
-                                            </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    ))}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TransactionsView({ items = [], feeRecords = [], enrollments = [], batches = [], isAdmin, onEditPayment, onDeletePayment }) {
-  const [selectedDepartment, setSelectedDepartment] = useState('ALL');
-  const [selectedFaculty, setSelectedFaculty] = useState('ALL');
-  const [selectedBatch, setSelectedBatch] = useState('ALL');
-  const [selectedModule, setSelectedModule] = useState('ALL');
-  const [selectedStudent, setSelectedStudent] = useState('ALL');
-  const [methodFilter, setMethodFilter] = useState('ALL');
-  const [search, setSearch] = useState('');
-  const debouncedSearch = useDebouncedValue(search, 200);
-  const q = debouncedSearch.trim().toLowerCase();
-
-  const activeItems = (items || []).filter(p => !p.reversed_at);
-  const filterCtx = buildFeeFilterContext({
-    items: activeItems,
-    feeRecords,
-    enrollments,
-    batches,
-    selectedDepartment,
-    selectedFaculty,
-    selectedBatch,
-    selectedModule,
-    selectedStudent,
-  });
-
-  useEffect(() => {
-    if (selectedFaculty !== 'ALL' && !filterCtx.faculties.includes(selectedFaculty)) setSelectedFaculty('ALL');
-    if (selectedBatch !== 'ALL' && !filterCtx.filteredBatchOptions.some(b => b.key === selectedBatch)) setSelectedBatch('ALL');
-    if (selectedModule !== 'ALL' && !filterCtx.modules.includes(selectedModule)) setSelectedModule('ALL');
-    if (selectedStudent !== 'ALL' && !filterCtx.students.includes(selectedStudent)) setSelectedStudent('ALL');
-  }, [selectedDepartment, selectedFaculty, selectedBatch, selectedModule]);
-
-  const preMethodFiltered = filterCtx.filtered.filter(tx => {
-    if (!q) return true;
-    const hay = [tx.student_name, tx.course_name, tx.reference, tx.remarks, tx.method];
-    return hay.some(v => String(v || '').toLowerCase().includes(q));
-  });
-
-  const filtered = methodFilter === 'ALL'
-    ? preMethodFiltered
-    : preMethodFiltered.filter(tx => tx.method === methodFilter);
-
-  const totals = filtered.reduce(
-    (acc, tx) => {
-      const amt = Number(tx.amount || 0);
-      acc.total += amt;
-      if (tx.method === 'CASH') acc.cash += amt;
-      else acc.digital += amt;
-      return acc;
-    },
-    { total: 0, cash: 0, digital: 0 }
-  );
-
-  const dateGroups = groupPaymentsByDate(filtered);
-
-  return (
-    <div className="fees-wrap">
-      <div className="fees-toolbar">
-        <div className="fees-filters">
-          <div className="search-input-wrap fees-search">
-            <AppIcon name="search" size={14} className="search-input-icon" />
-            <input
-              type="search"
-              className="form-control form-control-sm"
-              placeholder="Search student, course, or receipt ref..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              aria-label="Search payment transactions"
-            />
-          </div>
-          <div className="fees-status-pills" role="group" aria-label="Filter transactions by payment method">
-            {[
-              { value: 'ALL', label: `All (${preMethodFiltered.length})`, icon: 'receipt' },
-              { value: 'CASH', label: 'Cash', icon: 'cash' },
-              { value: 'BANK', label: 'Bank', icon: 'bank' },
-              { value: 'CARD', label: 'Card', icon: 'creditCard' },
-              { value: 'OTHER', label: 'Other', icon: 'wallet' },
-            ].map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`btn btn-sm button-icon ${methodFilter === opt.value ? 'btn-primary' : 'btn-outline-secondary'}`}
-                onClick={() => setMethodFilter(opt.value)}
-              >
-                <AppIcon name={opt.icon} size={12} />
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <AttendanceFilterControl
-          ariaLabel="Transaction filters"
-          title="Filter transactions"
-          departments={filterCtx.departments}
-          faculties={filterCtx.faculties}
-          filteredBatchOptions={filterCtx.filteredBatchOptions}
-          modules={filterCtx.modules}
-          students={filterCtx.students}
-          selectedDepartment={selectedDepartment}
-          setSelectedDepartment={setSelectedDepartment}
-          selectedFaculty={selectedFaculty}
-          setSelectedFaculty={setSelectedFaculty}
-          selectedBatch={selectedBatch}
-          setSelectedBatch={setSelectedBatch}
-          selectedModule={selectedModule}
-          setSelectedModule={setSelectedModule}
-          selectedStudent={selectedStudent}
-          setSelectedStudent={setSelectedStudent}
-          activeFilterCount={filterCtx.activeFilterCount}
-        />
-      </div>
-
-      <div className="fees-summary-strip tx-summary-strip">
-        <div className="fees-summary-pill is-paid">
-          <small>Total collected</small>
-          <strong>{formatINR(totals.total)}</strong>
-        </div>
-        <div className="fees-summary-pill">
-          <small>Transactions</small>
-          <strong>{filtered.length} receipt{filtered.length === 1 ? '' : 's'}</strong>
-        </div>
-        <div className="fees-summary-pill">
-          <small>Cash vs Bank / Card</small>
-          <strong>{formatINR(totals.cash)} · {formatINR(totals.digital)}</strong>
-        </div>
-      </div>
-
-      {dateGroups.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-state-icon"><AppIcon name="receipt" size={22} /></span>
-          <strong>No payment transactions found</strong>
-          <small>Payments logged during student enrollment or fee updates appear here automatically.</small>
-        </div>
-      ) : (
-        <div className="tx-date-groups">
-          {dateGroups.map(dayGroup => (
-            <article className="cm-card tx-date-card" key={dayGroup.dateKey}>
-              <div className="tx-date-card-head">
-                <div>
-                  <h4 className="d-inline-flex align-items-center gap-2"><AppIcon name="calendar" size={14} />{dayGroup.dateLabel}</h4>
-                  <small className="d-block">{dayGroup.rows.length} payment{dayGroup.rows.length === 1 ? '' : 's'}</small>
-                </div>
-                <span className="fees-mini-chip is-paid">Total {formatINR(dayGroup.subtotal)}</span>
-              </div>
-              <div className="tx-card-rows">
-                {dayGroup.rows.map(tx => {
-                  const mMeta = PAYMENT_METHOD_META[tx.method] || { label: tx.method || 'Payment', cls: 'is-other', icon: 'wallet' };
-                  return (
-                    <div className="tx-row" key={tx.id}>
-                      <div className="tx-row-left">
-                        <span className="avatar avatar-student" style={{ width: 30, height: 30, fontSize: 11, flex: '0 0 30px' }}>
-                          {String(tx.student_name || 'S')[0]?.toUpperCase() || 'S'}
-                        </span>
-                        <div className="tx-row-info">
-                          <div className="tx-row-title">
-                            <strong>{tx.student_name || `Fee #${tx.fee_record}`}</strong>
-                            {tx.course_name && <small className="muted">· {tx.course_name}</small>}
-                          </div>
-                          <div className="fees-pay-tx-meta mt-1">
-                            <span className={`fees-method-pill ${mMeta.cls}`}><AppIcon name={mMeta.icon} size={11} />{mMeta.label}</span>
-                            {tx.timeLabel && <small className="muted">{tx.timeLabel}</small>}
-                            {tx.reference && <span className="fees-ref-text">Ref: {tx.reference}</span>}
-                            {tx.remarks && <small className="muted">· {tx.remarks}</small>}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="tx-row-right">
-                        <strong className="tx-amount text-success">+{formatINR(tx.amount)}</strong>
-                        {isAdmin && (
-                          <div className="d-inline-flex align-items-center gap-1">
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-outline-primary button-icon"
-                              onClick={() => onEditPayment?.(tx)}
-                            >
-                              <AppIcon name="edit" size={13} />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-outline-danger button-icon"
-                              onClick={() => onDeletePayment?.(tx)}
-                              title="Delete payment"
-                            >
-                              <AppIcon name="trash" size={13} />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAddStudent, onSelectSession }) {
@@ -5794,7 +1781,7 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h3>Attendance &amp; sessions</h3>
+              <h3 className="icon-heading"><AppIcon name="Attendance" size={16} />Attendance &amp; sessions</h3>
               <p>Regularity overview and upcoming class schedule</p>
             </div>
             <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Attendance')}>
@@ -5848,10 +1835,11 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
           )}
         </section>
 
+        {role !== 'FACULTY' && (
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h3>Fee collection &amp; balances</h3>
+              <h3 className="icon-heading"><AppIcon name="Fees" size={16} />Fee collection &amp; balances</h3>
               <p>Billed tuition, receipts, scholarships &amp; due balances</p>
             </div>
             <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Fees')}>
@@ -5905,12 +1893,13 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
             </div>
           )}
         </section>
+        )}
       </div>
 
       <section className="panel records-panel" style={{ marginBottom: 16 }} aria-label="Attendance report & analytics">
         <div className="table-toolbar">
           <div>
-            <h3>Attendance report &amp; analytics</h3>
+            <h3 className="icon-heading"><AppIcon name="barChart" size={16} />Attendance report &amp; analytics</h3>
             <p>KPIs, attendance trends, batch comparisons, and student regularity</p>
           </div>
           <div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">
@@ -5923,7 +1912,9 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
         {loading && attendance.length === 0 && batches.length === 0 && sessions.length === 0 ? (
           <RecordsSkeleton />
         ) : (
-          <AttendanceReportDashboard items={attendance} batches={batches} sessions={sessions} userRole={role} />
+          <Suspense fallback={<RecordsSkeleton />}>
+            <AttendanceReportDashboard items={attendance} batches={batches} sessions={sessions} userRole={role} />
+          </Suspense>
         )}
       </section>
 
@@ -5931,7 +1922,7 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h3>Departments &amp; catalog</h3>
+              <h3 className="icon-heading"><AppIcon name="Departments" size={16} />Departments &amp; catalog</h3>
               <p>{activeDepts.length} departments · {activeCourses.length} active courses</p>
             </div>
             <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Departments')}>
@@ -5959,7 +1950,7 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h3>Running &amp; planned batches</h3>
+              <h3 className="icon-heading"><AppIcon name="Batches" size={16} />Running &amp; planned batches</h3>
               <p>{activeBatches.length} active · {plannedBatches.length} planned · {completedBatches.length} completed</p>
             </div>
             <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Batches & Sessions')}>
@@ -6001,7 +1992,7 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h3>Quick workspaces</h3>
+              <h3 className="icon-heading"><AppIcon name="Overview" size={16} />Quick workspaces</h3>
               <p>Jump directly to any module</p>
             </div>
             <span className="panel-badge">WORKSPACES</span>
@@ -6031,7 +2022,7 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
           </ul>
           <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mt-3">
             <div className="api-status m-0"><span className={`online-dot ${pwa.isOffline ? 'is-offline' : ''}`} /> {pwa.isOffline ? 'Offline mode' : 'API workspace ready'}</div>
-            <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => onNavigate('My Profile')}>My Profile</button>
+            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('My Profile')}><AppIcon name="user" size={14} />My Profile</button>
           </div>
         </section>
       </div>
@@ -6042,6 +2033,7 @@ function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAdd
 function CoursesView({ items, isAdmin, onEditCourse, onDeleteCourse }) {
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [collapsed, setCollapsed] = useState({});
+  const [selectedCourseId, setSelectedCourseId] = useState(null);
   const deptGroups = new Map();
   for (const c of items || []) {
     const dept = c.department_name || 'Unassigned';
@@ -6073,35 +2065,52 @@ function CoursesView({ items, isAdmin, onEditCourse, onDeleteCourse }) {
               onClick={() => setCollapsed(prev => ({ ...prev, [dept]: !prev[dept] }))}
               style={isCollapsed ? { borderBottom: 0, paddingBottom: 0 } : undefined}
             >
-              <div className="text-start">
-                <h4>{dept}</h4>
-                <span className="cm-dept">{list.length} course{list.length === 1 ? '' : 's'}</span>
+              <div className="d-flex align-items-center gap-2 text-start">
+                <span className="avatar avatar-faculty" style={{ width: 32, height: 32, fontSize: 12, flex: '0 0 32px' }}><AppIcon name="Departments" size={16} /></span>
+                <div>
+                  <h4>{dept}</h4>
+                  <span className="cm-dept">{list.length} course{list.length === 1 ? '' : 's'}</span>
+                </div>
               </div>
               <span className={`cm-chevron ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">&#9662;</span>
             </button>
             {!isCollapsed && (
               <div className="dir-grid">
-                {list.map(course => (
-                  <div className="dir-card" key={course.id}>
-                    <div className="dir-card-head">
-                      <div>
-                        <h4>{course.name}</h4>
-                        <div className="d-flex align-items-center gap-2 flex-wrap mt-1">
-                          {course.duration_months && <span className="cm-subpill d-inline-flex align-items-center gap-1"><AppIcon name="clock" size={11} />{course.duration_months} months</span>}
-                          <span className="cm-subpill d-inline-flex align-items-center gap-1"><AppIcon name="wallet" size={11} />₹{Number(course.standard_fee || 0).toLocaleString('en-IN')}</span>
-                          <span className={`mod-assign-pill ${course.is_active ? 'is-completed' : 'is-unassigned'}`}>{course.is_active ? '● Active' : '○ Inactive'}</span>
+                {list.map(course => {
+                  const isSelected = Boolean(isAdmin && selectedCourseId === course.id);
+                  const toggleCard = () => setSelectedCourseId(curr => (curr === course.id ? null : course.id));
+                  return (
+                    <div
+                      className={`dir-card ${isAdmin ? 'is-clickable' : ''} ${isSelected ? 'is-selected' : ''}`}
+                      key={course.id}
+                      {...cardActionProps(isAdmin, isSelected, toggleCard, 'Click for edit and delete actions')}
+                    >
+                      <div className="dir-card-head">
+                        <div className="d-flex align-items-start gap-2" style={{ minWidth: 0 }}>
+                          <span className="avatar avatar-student" style={{ width: 30, height: 30, fontSize: 11, flex: '0 0 30px' }}><AppIcon name="Courses" size={14} /></span>
+                          <div style={{ minWidth: 0 }}>
+                            <h4 className="text-break">{course.name}</h4>
+                            <div className="d-flex align-items-center gap-2 flex-wrap mt-1">
+                              {course.duration_months && <span className="cm-subpill d-inline-flex align-items-center gap-1"><AppIcon name="clock" size={11} />{course.duration_months} months</span>}
+                              <span className="cm-subpill d-inline-flex align-items-center gap-1"><AppIcon name="wallet" size={11} />₹{Number(course.standard_fee || 0).toLocaleString('en-IN')}</span>
+                              <span className={`mod-assign-pill ${course.is_active ? 'is-completed' : 'is-unassigned'}`}>{course.is_active ? '● Active' : '○ Inactive'}</span>
+                            </div>
+                          </div>
                         </div>
+                        {isAdmin && (
+                          <span className={`cm-chevron ${isSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+                        )}
                       </div>
+                      <p className="dir-card-desc">{course.description || 'No description provided.'}</p>
+                      {isSelected && (
+                        <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+                          <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditCourse(course)}><AppIcon name="edit" size={13} />Edit</button>
+                          <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteCourse(course)}><AppIcon name="trash" size={13} />Delete</button>
+                        </div>
+                      )}
                     </div>
-                    <p className="dir-card-desc">{course.description || 'No description provided.'}</p>
-                    {isAdmin && (
-                      <div className="dir-card-actions">
-                        <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditCourse(course)}><AppIcon name="edit" size={13} />Edit</button>
-                        <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteCourse(course)}><AppIcon name="trash" size={13} />Delete</button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </article>
@@ -6111,541 +2120,37 @@ function CoursesView({ items, isAdmin, onEditCourse, onDeleteCourse }) {
   </div>;
 }
 
-function ProfileImageCropper({ imageUrl, onCancel, onApply }) {
-  const imageRef = useRef(null);
-  const frameRef = useRef(null);
-  const dragRef = useRef(null);
-  const pendingDeltaRef = useRef({ dx: 0, dy: 0 });
-  const [crop, setCrop] = useState(null);
-  function initializeCrop(event) {
-    const image = event.currentTarget;
-    const size = frameRef.current?.getBoundingClientRect().width || 280;
-    const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight);
-    setCrop({ size, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, baseScale: scale, zoom: 1, x: (size - image.naturalWidth * scale) / 2, y: (size - image.naturalHeight * scale) / 2 });
+function detectRouteNotFound() {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname || '/';
+  if (path !== '/' && path !== '/index.html') {
+    return `${path}${window.location.search || ''}`;
   }
-  function clampPosition(x, y, state) {
-    const scaled = state.baseScale * state.zoom;
-    return { x: Math.min(0, Math.max(state.size - state.naturalWidth * scaled, x)), y: Math.min(0, Math.max(state.size - state.naturalHeight * scaled, y)) };
+  const params = new URLSearchParams(window.location.search);
+  const sec = params.get('section');
+  if (sec && !sections.includes(sec) && sec !== 'My Profile') {
+    return `${path}${window.location.search || ''}`;
   }
-  const [flushCropMove, cancelCropMove] = useRafThrottle(() => {
-    const { dx, dy } = pendingDeltaRef.current;
-    pendingDeltaRef.current = { dx: 0, dy: 0 };
-    if (!dx && !dy) return;
-    setCrop(current => {
-      if (!current) return current;
-      return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
-    });
-  });
-  function moveCrop(event) {
-    if (!dragRef.current) return;
-    pendingDeltaRef.current.dx += event.clientX - dragRef.current.clientX;
-    pendingDeltaRef.current.dy += event.clientY - dragRef.current.clientY;
-    dragRef.current = { clientX: event.clientX, clientY: event.clientY };
-    flushCropMove();
-  }
-  function endCropDrag() {
-    dragRef.current = null;
-    cancelCropMove();
-    const { dx, dy } = pendingDeltaRef.current;
-    pendingDeltaRef.current = { dx: 0, dy: 0 };
-    if (dx || dy) {
-      setCrop(current => {
-        if (!current) return current;
-        return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
-      });
-    }
-  }
-  function changeZoom(value) {
-    setCrop(current => {
-      if (!current) return current;
-      const zoom = Number(value);
-      const factor = zoom / current.zoom;
-      const x = current.size / 2 + (current.x - current.size / 2) * factor;
-      const y = current.size / 2 + (current.y - current.size / 2) * factor;
-      return { ...current, zoom, ...clampPosition(x, y, { ...current, zoom }) };
-    });
-  }
-  function applyCrop() {
-    const image = imageRef.current;
-    if (!crop || !image) return;
-    const scale = crop.baseScale * crop.zoom;
-    const sourceX = -crop.x / scale;
-    const sourceY = -crop.y / scale;
-    const sourceSize = crop.size / scale;
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    canvas.getContext('2d')?.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, 512, 512);
-    canvas.toBlob(blob => {
-      if (!blob) return;
-      const file = new File([blob], 'profile-picture.jpg', { type: 'image/jpeg' });
-      onApply(file, canvas.toDataURL('image/jpeg', 0.92));
-    }, 'image/jpeg', 0.92);
-  }
-  return <SwipeModalBackdrop className="crop-modal-backdrop" role="presentation" onClose={onCancel}><section className="crop-modal" role="dialog" aria-modal="true" aria-labelledby="crop-title"><div className="crop-modal-heading"><div><h3 id="crop-title">Crop profile picture</h3><p>Drag the image and adjust zoom to frame your photo.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={onCancel}><AppIcon name="close" size={15} />Close</button></div><div className="crop-frame" ref={frameRef} onPointerDown={event => { if (!crop) return; event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { clientX: event.clientX, clientY: event.clientY }; }} onPointerMove={moveCrop} onPointerUp={endCropDrag} onPointerCancel={endCropDrag}>
-    <img ref={imageRef} src={imageUrl} alt="Crop preview" onLoad={initializeCrop} draggable="false" style={crop ? { left: crop.x, top: crop.y, width: crop.naturalWidth * crop.baseScale * crop.zoom, height: crop.naturalHeight * crop.baseScale * crop.zoom } : undefined} />
-  </div><label className="crop-zoom-label">Zoom<input type="range" min="1" max="3" step="0.01" value={crop?.zoom || 1} disabled={!crop} onChange={event => changeZoom(event.target.value)} /></label><div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={onCancel}>Cancel</button><button type="button" className="btn btn-primary" disabled={!crop} onClick={applyCrop}>Use cropped photo</button></div></section></SwipeModalBackdrop>;
-}
-
-function ProfilePage({ user, onSave, saving, onLogout }) {
-  const [editing, setEditing] = useState(false);
-  const [photoPreview, setPhotoPreview] = useState(user?.profile_picture || '');
-  const [photoFile, setPhotoFile] = useState(null);
-  const [cropSource, setCropSource] = useState('');
-  const [clearPicture, setClearPicture] = useState(false);
-  const [name, setName] = useState(user?.display_name || '');
-  const [email, setEmail] = useState(user?.email || '');
-  const [mobile, setMobile] = useState(user?.mobile || '');
-  const [profileError, setProfileError] = useState('');
-  const videoRef = useRef(null);
-  const cameraStream = useRef(null);
-  const galleryInput = useRef(null);
-  const cameraInput = useRef(null);
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [cameraError, setCameraError] = useState('');
-  useEffect(() => {
-    setPhotoPreview(user?.profile_picture || '');
-    setPhotoFile(null);
-    setCropSource('');
-    setClearPicture(false);
-    setName(user?.display_name || '');
-    setEmail(user?.email || '');
-    setMobile(user?.mobile || '');
-    setProfileError('');
-  }, [user?.id, user?.display_name, user?.email, user?.mobile, user?.profile_picture]);
-  function choosePhoto(event) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setCropSource(String(reader.result || ''));
-    reader.readAsDataURL(file);
-  }
-  function stopCamera() {
-    cameraStream.current?.getTracks().forEach(track => track.stop());
-    cameraStream.current = null;
-    setCameraOpen(false);
-  }
-  async function openCamera() {
-    setCameraError('');
-    if (!navigator.mediaDevices?.getUserMedia) {
-      if (cameraInput.current) {
-        cameraInput.current.click();
-        return;
-      }
-      setCameraError('Camera live preview requires a secure page (HTTPS or localhost). Tap below to take a photo directly with your device camera.');
-      setCameraOpen(true);
-      return;
-    }
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      if (!devices.some(device => device.kind === 'videoinput')) {
-        setCameraError('No camera is available on this device. Connect or enable a camera, then try again.');
-        setCameraOpen(true);
-        return;
-      }
-      cameraStream.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
-      setCameraOpen(true);
-    } catch (error) {
-      const message = error?.name === 'NotAllowedError' ? 'Camera permission was denied. Allow camera access for this site in your browser settings, then try again.' : error?.name === 'NotFoundError' ? 'No camera is available on this device. Connect or enable a camera, then try again.' : error?.name === 'NotReadableError' ? 'A camera is available but cannot be opened. Close other apps using the camera and try again.' : `Could not open the camera. ${error?.message || 'Check browser camera permissions.'}`;
-      setCameraError(message);
-      setCameraOpen(true);
-    }
-  }
-  useEffect(() => {
-    if (!cameraOpen || !videoRef.current || !cameraStream.current) return;
-    videoRef.current.srcObject = cameraStream.current;
-    videoRef.current.play().catch(() => {});
-  }, [cameraOpen]);
-  useEffect(() => () => cameraStream.current?.getTracks().forEach(track => track.stop()), []);
-  function captureCameraPhoto() {
-    const video = videoRef.current;
-    if (!video?.videoWidth || !video.videoHeight) {
-      setCameraError('The camera is still starting. Wait a moment and try again.');
-      return;
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob(blob => {
-      if (!blob) {
-        setCameraError('Could not capture the camera image. Please try again.');
-        return;
-      }
-      const file = new File([blob], 'camera-photo.jpg', { type: 'image/jpeg' });
-      const reader = new FileReader();
-      reader.onload = () => {
-        setCropSource(String(reader.result || ''));
-        setCameraError('');
-      };
-      reader.readAsDataURL(file);
-      stopCamera();
-    }, 'image/jpeg', 0.92);
-  }
-  async function submit(event) {
-    event.preventDefault();
-    if (['STUDENT', 'FACULTY'].includes(user?.role) && mobile.trim()) {
-      const digits = mobile.replace(/\D/g, '');
-      if (!/^\+?[\d\s().-]+$/.test(mobile.trim()) || digits.length < 7 || digits.length > 15) {
-        setProfileError('Enter a valid phone number with 7 to 15 digits. You may use a leading +, spaces, parentheses, periods, or hyphens.');
-        return;
-      }
-    }
-    setProfileError('');
-    const data = new FormData();
-    data.set('name', name.trim());
-    data.set('email', email.trim());
-    if (['STUDENT', 'FACULTY'].includes(user?.role)) data.set('mobile', mobile.trim());
-    if (photoFile) data.set('profile_picture', photoFile);
-    if (clearPicture) data.set('clear_profile_picture', 'true');
-    if (await onSave(data)) setEditing(false);
-  }
-  function cancelEdit() {
-    setName(user?.display_name || '');
-    setEmail(user?.email || '');
-    setMobile(user?.mobile || '');
-    setProfileError('');
-    setPhotoPreview(user?.profile_picture || '');
-    setPhotoFile(null);
-    setCropSource('');
-    setClearPicture(false);
-    setEditing(false);
-  }
-  const initials = (user?.display_name || user?.username || 'U')[0]?.toUpperCase();
-  const details = [['Full name', user?.display_name], ['Email', user?.email], ['Username', user?.username], ['Role', user?.role], ['Mobile', user?.mobile], ['Department', user?.department], ['Admission number', user?.admission_number], ['Admission date', user?.admission_date], ['Admission recorded at', user?.admission_recorded_at], ['Account status', user?.profile_status]].filter(([label]) => {
-    if (label === 'Role' && user?.role === 'STUDENT') return false;
-    if (['Admission number', 'Admission date', 'Admission recorded at'].includes(label) && ['ADMIN', 'FACULTY'].includes(user?.role)) return false;
-    if (['Department', 'Mobile'].includes(label) && user?.role === 'ADMIN') return false;
-    return true;
-  });
-  if (!editing) return <section className="panel profile-panel">
-    <div className="profile-heading"><div className="profile-avatar-wrapper"><div className={`avatar profile-avatar avatar-${(user?.role || '').toLowerCase()}`}>{user?.profile_picture ? <img src={user.profile_picture} alt="Profile" /> : initials}</div>{user?.role === 'ADMIN' && <span className="avatar-corner-badge badge-admin" title="Administrator"><AppIcon name="shield" size={12} /></span>}{user?.role === 'FACULTY' && <span className="avatar-corner-badge badge-faculty" title="Faculty"><AppIcon name="graduation" size={12} /></span>}{user?.role === 'STUDENT' && <span className="avatar-corner-badge badge-student" title="Student"><AppIcon name="user" size={12} /></span>}</div><div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">{user?.display_name || 'Profile information'}</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{user?.role ? `${user.role === 'ADMIN' ? 'Administrator' : user.role === 'FACULTY' ? 'Faculty Member' : 'Student'} account` : 'User account'}</p></div><div className="profile-action-group"><button type="button" className="btn btn-primary button-icon" onClick={() => setEditing(true)}><AppIcon name="edit" size={16} />Edit profile</button><button type="button" className="btn btn-outline-secondary button-icon profile-signout-btn" onClick={onLogout}><AppIcon name="logout" size={16} />Sign out</button></div></div>
-    <dl className="profile-details">{details.map(([label, value]) => <div className="profile-detail" key={label}><dt>{label}</dt><dd>{value ? formatRecordValue(label, value) : 'Not provided'}</dd></div>)}</dl>
-  </section>;
-  return <form className="panel profile-panel" onSubmit={submit}>
-    <div className="profile-heading"><div className="profile-avatar-wrapper"><div className={`avatar profile-avatar avatar-${(user?.role || '').toLowerCase()}`}>{photoPreview ? <img src={photoPreview} alt="Profile preview" /> : initials}</div>{user?.role === 'ADMIN' && <span className="avatar-corner-badge badge-admin" title="Administrator"><AppIcon name="shield" size={12} /></span>}{user?.role === 'FACULTY' && <span className="avatar-corner-badge badge-faculty" title="Faculty"><AppIcon name="graduation" size={12} /></span>}{user?.role === 'STUDENT' && <span className="avatar-corner-badge badge-student" title="Student"><AppIcon name="user" size={12} /></span>}</div><div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">Edit profile</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{user?.role ? `${user.role === 'ADMIN' ? 'Administrator' : user.role === 'FACULTY' ? 'Faculty Member' : 'Student'} account` : 'User account'}</p></div></div>
-    <div className="profile-photo-control"><span className="form-label">Profile picture</span><input ref={galleryInput} className="visually-hidden" type="file" accept="image/*" onChange={choosePhoto} /><input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="user" onChange={choosePhoto} /><div className="profile-photo-actions"><button type="button" className="btn btn-outline-primary button-icon" onClick={openCamera}><AppIcon name="camera" size={16} />Use camera</button><button type="button" className="btn btn-outline-secondary button-icon" onClick={() => galleryInput.current?.click()}><AppIcon name="image" size={16} />Choose from gallery</button>{photoPreview && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => { setPhotoPreview(''); setPhotoFile(null); setClearPicture(true); }}><AppIcon name="trash" size={15} />Remove picture</button>}</div><small>PNG, JPG, GIF, or WebP. Up to 5 MB.</small></div>
-    {profileError && <div className="alert alert-danger mt-3 mb-0" role="alert">{profileError}</div>}
-    <div className="profile-form-grid"><label className="profile-field"><span className="form-label">Full name</span><input className="form-control" value={name} onChange={event => setName(event.target.value)} autoComplete="name" maxLength={200} required /></label><label className="profile-field"><span className="form-label">Email</span><input className="form-control" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required /></label>{['STUDENT', 'FACULTY'].includes(user?.role) && <label className="profile-field"><span className="form-label">Mobile</span><input className="form-control" type="tel" value={mobile} onChange={event => { setMobile(event.target.value); setProfileError(''); }} autoComplete="tel" maxLength={30} aria-invalid={Boolean(profileError)} /></label>}<label className="profile-field"><span className="form-label">Username</span><input className="form-control" value={user?.username || ''} readOnly aria-readonly="true" /></label></div>
-    <div className="profile-save-row"><button type="button" className="btn btn-outline-secondary" onClick={cancelEdit} disabled={saving}>Cancel</button><button className="btn btn-primary button-icon" disabled={saving}><AppIcon name="save" size={16} />{saving ? 'Saving...' : 'Save profile'}</button></div>
-    {cameraOpen && <SwipeModalBackdrop className="camera-modal-backdrop" role="presentation" onClose={stopCamera}><section className="camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="crop-modal-heading"><div><h3 id="camera-title">Take profile photo</h3><p>Position yourself in the camera preview.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={stopCamera}><AppIcon name="close" size={15} />Close</button></div>{cameraError && <div className="alert alert-warning mt-3 mb-0" role="alert"><div>{cameraError}</div><div className="mt-2"><button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { stopCamera(); cameraInput.current?.click(); }}><AppIcon name="camera" size={15} />Take photo with device camera</button></div></div>}{cameraStream.current && <video ref={videoRef} className="camera-preview" autoPlay playsInline muted />}{cameraStream.current && <div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={stopCamera}>Cancel</button><button type="button" className="btn btn-primary" onClick={captureCameraPhoto}>Capture photo</button></div>}</section></SwipeModalBackdrop>}    {cropSource && <ProfileImageCropper imageUrl={cropSource} onCancel={() => setCropSource('')} onApply={(file, preview) => { setPhotoFile(file); setPhotoPreview(preview); setClearPicture(false); setCropSource(''); }} />}
-  </form>;
-}
-function CredentialsSettings({ user, onSave, saving }) {
-  const [editing, setEditing] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newUsername, setNewUsername] = useState(user?.username || '');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
-  const isFaculty = user?.role === 'FACULTY';
-  async function submit(event) {
-    event.preventDefault();
-    if (newPassword.length < 8) {
-      setError('Use a password with at least 8 characters.');
-      return;
-    }
-    if (/^\d+$/.test(newPassword)) {
-      setError('The password cannot contain only numbers.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('The new password and confirmation do not match.');
-      return;
-    }
-    const payload = { current_password: currentPassword, new_password: newPassword, confirm_password: confirmPassword };
-    if (isFaculty) payload.new_username = newUsername.trim();
-    if (await onSave(payload)) {
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setEditing(false);
-    }
-  }
-  function cancel() {
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setNewUsername(user?.username || '');
-    setError('');
-    setEditing(false);
-  }
-  return <section className="panel credential-settings">
-    <div className="security-heading"><div><h3 className="icon-heading"><AppIcon name="shield" size={18} />Account security</h3><p>{isFaculty ? 'Change your temporary username and password.' : 'Change your temporary password.'}</p></div>{!editing && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => setEditing(true)}><AppIcon name={isFaculty ? 'key' : 'shield'} size={16} />{isFaculty ? 'Change credentials' : 'Change password'}</button>}</div>
-    {editing && <form onSubmit={submit} className="credential-edit-form">
-      {isFaculty && <label className="profile-field"><span className="form-label">New username</span><input className="form-control" autoComplete="username" value={newUsername} onChange={event => { setNewUsername(event.target.value); setError(''); }} maxLength={150} required /></label>}
-      <label className="profile-field"><span className="form-label">Current password</span><input className="form-control" type="password" autoComplete="current-password" value={currentPassword} onChange={event => { setCurrentPassword(event.target.value); setError(''); }} required /></label>
-      <label className="profile-field"><span className="form-label">New password</span><input className="form-control" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={event => { setNewPassword(event.target.value); setError(''); }} required /><small>Use at least 8 characters. Numeric-only and commonly used passwords are rejected.</small></label>
-      <label className="profile-field"><span className="form-label">Confirm new password</span><input className="form-control" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={event => { setConfirmPassword(event.target.value); setError(''); }} required /></label>
-      {error && <div className="alert alert-danger mb-0" role="alert">{error}</div>}
-      <div className="profile-save-row"><button type="button" className="btn btn-outline-secondary" onClick={cancel} disabled={saving}>Cancel</button><button className="btn btn-primary button-icon" disabled={saving}><AppIcon name="save" size={16} />{saving ? 'Saving...' : 'Save security changes'}</button></div>
-    </form>}
-  </section>;
-}
-
-function useFloatingMenuStyle(open, triggerRef, menuRef) {
-  const [menuStyle, setMenuStyle] = useState(null);
-
-  useLayoutEffect(() => {
-    if (!open || typeof window === 'undefined') {
-      setMenuStyle(null);
-      return undefined;
-    }
-
-    const updatePosition = () => {
-      const trigger = triggerRef.current;
-      if (!trigger) return;
-      const rect = trigger.getBoundingClientRect();
-      const inModal = Boolean(trigger.closest('.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop'));
-      const topbarRect = inModal ? null : document.querySelector('.topbar')?.getBoundingClientRect();
-      const topFloor = topbarRect ? Math.max(12, Math.round(topbarRect.bottom) + 6) : 12;
-      const viewportH = window.innerHeight;
-      const viewportW = window.innerWidth;
-      const spaceBelow = viewportH - rect.bottom - 12;
-      const spaceAbove = rect.top - topFloor - 6;
-      const placeAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
-      const availableHeight = placeAbove ? spaceAbove : spaceBelow;
-      const maxHeight = Math.max(110, Math.min(340, Math.floor(availableHeight)));
-      const menuWidth = Math.min(Math.max(Math.round(rect.width), 190), viewportW - 24);
-      const left = Math.max(12, Math.min(Math.round(rect.left), viewportW - menuWidth - 12));
-      const baseTop = Math.round(rect.bottom + 6);
-
-      setMenuStyle({
-        position: 'fixed',
-        top: placeAbove ? 'auto' : Math.max(inModal ? 12 : Math.max(12, Math.round(topbarRect?.bottom || 0)), baseTop),
-        bottom: placeAbove ? Math.max(12, Math.round(viewportH - rect.top + 6)) : 'auto',
-        left,
-        right: 'auto',
-        width: menuWidth,
-        minWidth: menuWidth,
-        maxWidth: viewportW - 24,
-        maxHeight,
-        zIndex: inModal ? 1090 : 80,
-        margin: 0,
-        transformOrigin: placeAbove ? 'bottom left' : 'top left',
-      });
-    };
-
-    updatePosition();
-    const handleScroll = event => {
-      if (menuRef.current && menuRef.current.contains(event.target)) return;
-      updatePosition();
-    };
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', handleScroll, true);
-    return () => {
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', handleScroll, true);
-    };
-  }, [open, triggerRef, menuRef]);
-
-  return menuStyle;
-}
-
-function ThemedSelect({ name, value, defaultValue, onChange, required = false, multiple = false, disabled = false, children }) {
-  const [open, setOpen] = useState(false);
-  const [localValue, setLocalValue] = useState(() => multiple ? (Array.isArray(defaultValue) ? defaultValue.map(String) : []) : String(defaultValue ?? ''));
-  const wrapperRef = useRef(null);
-  const triggerRef = useRef(null);
-  const menuRef = useRef(null);
-  const menuStyle = useFloatingMenuStyle(open, triggerRef, menuRef);
-  const options = React.Children.toArray(children).filter(option => React.isValidElement(option) && option.type === 'option');
-  const rawValue = value === undefined ? localValue : value;
-  const selectedValues = multiple
-    ? (Array.isArray(rawValue) ? rawValue : rawValue == null || rawValue === '' ? [] : [rawValue]).map(String)
-    : [String(rawValue ?? '')];
-  const selectedOptions = options.filter(option => selectedValues.includes(String(option.props.value ?? '')));
-  const hasSelection = multiple ? selectedValues.length > 0 : selectedValues[0] !== '';
-  const placeholderOption = options.find(option => option.props.disabled && String(option.props.value ?? '') === '');
-  const labels = (multiple ? selectedOptions : selectedOptions.slice(0, 1)).map(option => option.props.children);
-  const triggerText = multiple
-    ? (labels.length ? labels.length > 2 ? `${labels.slice(0, 2).join(', ')} +${labels.length - 2}` : labels.join(', ') : 'Choose one or more')
-    : (labels[0] ?? placeholderOption?.props.children ?? 'Select an option');
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleOutsideMouseDown = event => {
-      if (wrapperRef.current?.contains(event.target) || menuRef.current?.contains(event.target)) return;
-      setOpen(false);
-    };
-    const handleEscape = event => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideMouseDown);
-    window.addEventListener('keydown', handleEscape, true);
-    return () => {
-      document.removeEventListener('mousedown', handleOutsideMouseDown);
-      window.removeEventListener('keydown', handleEscape, true);
-    };
-  }, [open]);
-
-  function changeSelection(optionValue) {
-    if (multiple) {
-      const next = selectedValues.includes(optionValue)
-        ? selectedValues.filter(selected => selected !== optionValue)
-        : [...selectedValues, optionValue];
-      if (value === undefined) setLocalValue(next);
-      onChange?.({ target: { name, value: next, selectedOptions: next.map(val => ({ value: val })) } });
-      return;
-    }
-    if (value === undefined) setLocalValue(optionValue);
-    onChange?.({ target: { name, value: optionValue } });
-    setOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus());
-  }
-
-  function handleKeyDown(event) {
-    if (event.key === 'Escape' && open) {
-      event.stopPropagation();
-      setOpen(false);
-      return;
-    }
-    if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      setOpen(true);
-    }
-  }
-
-  const menuNode = open ? (
-    <div
-      ref={menuRef}
-      data-portal-dropdown="true"
-      className="workspace-dropdown department-dropdown form-dropdown-menu is-portal"
-      style={menuStyle || { visibility: 'hidden' }}
-      role="listbox"
-      aria-label={placeholderOption?.props.children || name || 'Options'}
-      aria-multiselectable={multiple || undefined}
-    >
-      {options.map((option, index) => {
-        const optionValue = String(option.props.value ?? '');
-        const isSelected = selectedValues.includes(optionValue);
-        return <button
-          key={option.key ?? `${optionValue}-${index}`}
-          type="button"
-          role="option"
-          aria-selected={isSelected}
-          className={isSelected ? 'active' : ''}
-          disabled={option.props.disabled}
-          onClick={() => changeSelection(optionValue)}
-        >{option.props.children}</button>;
-      })}
-    </div>
-  ) : null;
-
-  return <div
-    ref={wrapperRef}
-    className="form-dropdown"
-    data-form-dropdown="true"
-    data-required={required ? 'true' : 'false'}
-    data-selected={hasSelection ? 'true' : 'false'}
-    data-field-label={placeholderOption?.props.children || name || 'option'}
-    onBlur={event => {
-      if (wrapperRef.current?.contains(event.relatedTarget) || menuRef.current?.contains(event.relatedTarget)) return;
-      setOpen(false);
-    }}
-  >
-    {name && <select className="form-dropdown-native" name={name} multiple={multiple} value={multiple ? selectedValues : selectedValues[0]} onChange={() => {}} aria-hidden="true" tabIndex={-1}>{options}</select>}
-    <button
-      ref={triggerRef}
-      type="button"
-      className={`form-select form-dropdown-trigger ${hasSelection ? '' : 'placeholder'}`}
-      aria-label={placeholderOption?.props.children || name || 'Select an option'}
-      aria-haspopup="listbox"
-      aria-expanded={open}
-      aria-required={required}
-      aria-invalid={required && !hasSelection}
-      aria-multiselectable={multiple || undefined}
-      disabled={disabled}
-      onClick={() => setOpen(current => !current)}
-      onKeyDown={handleKeyDown}
-    >
-      <span className="form-dropdown-value">{triggerText}</span>
-    </button>
-    {menuNode && typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode}
-  </div>;
-}
-
-function validateFormDropdowns(form, setError) {
-  const missing = Array.from(form.querySelectorAll('[data-form-dropdown="true"][data-required="true"]'))
-    .find(dropdown => dropdown.dataset.selected !== 'true');
-  if (!missing) return true;
-  const label = String(missing.dataset.fieldLabel || 'option').replace(/^Select (a |an )?/i, '').replace(/[.:]$/, '');
-  setError(`Please select ${label.toLowerCase()}.`);
-  missing.querySelector('button')?.focus();
-  return false;
-}
-
-function DepartmentSelect({ value, options }) {
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState(value || '');
-  const wrapperRef = useRef(null);
-  const triggerRef = useRef(null);
-  const menuRef = useRef(null);
-  const menuStyle = useFloatingMenuStyle(open, triggerRef, menuRef);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleOutsideMouseDown = event => {
-      if (wrapperRef.current?.contains(event.target) || menuRef.current?.contains(event.target)) return;
-      setOpen(false);
-    };
-    const handleEscape = event => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideMouseDown);
-    window.addEventListener('keydown', handleEscape, true);
-    return () => {
-      document.removeEventListener('mousedown', handleOutsideMouseDown);
-      window.removeEventListener('keydown', handleEscape, true);
-    };
-  }, [open]);
-
-  const menuNode = open ? (
-    <div
-      ref={menuRef}
-      data-portal-dropdown="true"
-      className="workspace-dropdown department-dropdown form-dropdown-menu is-portal"
-      style={menuStyle || { visibility: 'hidden' }}
-      role="listbox"
-      aria-label="Departments"
-    >
-      <button type="button" role="option" aria-selected={!selected} className={!selected ? 'active' : ''} onClick={() => { setSelected(''); setOpen(false); }}>No department</button>
-      {options.map(name => <button type="button" role="option" aria-selected={selected === name} className={selected === name ? 'active' : ''} key={name} onClick={() => { setSelected(name); setOpen(false); }}>{name}</button>)}
-    </div>
-  ) : null;
-
-  return <div
-    ref={wrapperRef}
-    className="workspace-switcher department-switcher"
-    onBlur={event => {
-      if (wrapperRef.current?.contains(event.relatedTarget) || menuRef.current?.contains(event.relatedTarget)) return;
-      setOpen(false);
-    }}
-  >
-    <input type="hidden" name="department" value={selected} />
-    <button ref={triggerRef} type="button" className="crumb-select department-select" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>{selected || 'Select department'}</button>
-    {menuNode && typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode}
-  </div>;
+  return null;
 }
 
 export default function App() {
-  const pwa = usePwa();
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const pwa = usePwa({ onReconnect: () => setReloadNonce(n => n + 1) });
   const [authenticated, setAuthenticated] = useState(false);
   const [authChecking, setAuthChecking] = useState(readAuthHint);
   const [user, setUser] = useState(null);
+  const [routeNotFound, setRouteNotFound] = useState(detectRouteNotFound);
+  const [isMobileViewport, setIsMobileViewport] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)').matches : false));
+  const [loadError, setLoadError] = useState(null);
+  const initialSearch = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const initialSectionParam = initialSearch?.get('section');
+  const initialViewParam = initialSearch?.get('view');
   const [section, setSection] = useState(() => {
-    if (typeof window === 'undefined') return 'Overview';
-    const requested = new URLSearchParams(window.location.search).get('section');
-    return requested && sections.includes(requested) && requested !== 'Account Credentials' ? requested : 'Overview';
+    if (!initialSectionParam) return 'Overview';
+    if (sections.includes(initialSectionParam) && initialSectionParam !== 'Account Credentials') return initialSectionParam;
+    if (initialSectionParam === 'My Profile') return 'My Profile';
+    return 'Overview';
   });
   const [studentStatusFilter, setStudentStatusFilter] = useState('ALL');
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
@@ -6683,9 +2188,9 @@ export default function App() {
   const [editingFaculty, setEditingFaculty] = useState(null);
   const [showRecordForm, setShowRecordForm] = useState(false);
   const [recordFormKind, setRecordFormKind] = useState(null);
-  const [batchesViewMode, setBatchesViewMode] = useState('batches');
-  const [studentsViewMode, setStudentsViewMode] = useState('directory');
-  const [feesViewMode, setFeesViewMode] = useState('fees');
+  const [batchesViewMode, setBatchesViewMode] = useState(() => (initialSectionParam === 'Batches & Sessions' && initialViewParam === 'sessions' ? 'sessions' : 'batches'));
+  const [studentsViewMode, setStudentsViewMode] = useState(() => (initialSectionParam === 'Students' && initialViewParam === 'enrollments' ? 'enrollments' : 'directory'));
+  const [feesViewMode, setFeesViewMode] = useState(() => (initialSectionParam === 'Fees' && initialViewParam === 'transactions' ? 'transactions' : 'fees'));
   const [paymentsItems, setPaymentsItems] = useState([]);
   const [feeEnrollments, setFeeEnrollments] = useState([]);
   const [feeBatches, setFeeBatches] = useState([]);
@@ -6722,7 +2227,9 @@ export default function App() {
   const [selectedStudentDetail, setSelectedStudentDetail] = useState(null);
   const [overviewData, setOverviewData] = useState({ loading: false, departments: [], courses: [], faculty: [], students: [], batches: [], sessions: [], attendance: [], fees: [] });
   const [moduleFormMode, setModuleFormMode] = useState('modules');
-  const [attendanceView, setAttendanceView] = useState('calendar');
+  const [attendanceView, setAttendanceView] = useState(() => (initialSectionParam === 'Attendance' && initialViewParam === 'table' ? 'table' : 'calendar'));
+  const navHistoryDepthRef = useRef(0);
+  const latestNavRef = useRef({});
   const [attendanceBatches, setAttendanceBatches] = useState([]);
   const [attendanceSessions, setAttendanceSessions] = useState([]);
   const [updatingAttendanceId, setUpdatingAttendanceId] = useState(null);
@@ -6734,7 +2241,69 @@ export default function App() {
     try { return JSON.parse(readSessionValue('issuedCredentials', '[]')).map(credential => ({ ...credential, id: credential.id || randomId() })); }
     catch { return []; }
   });
-  const visibleSections = sections.filter(name => name !== 'Account Credentials');
+  const canViewFees = user?.role !== 'FACULTY';
+  const visibleSections = sections.filter(name => name !== 'Account Credentials' && (canViewFees || name !== 'Fees'));
+
+  function buildNavSnapshot(overrides = {}) {
+    return {
+      section: overrides.section ?? section,
+      studentsViewMode: overrides.studentsViewMode ?? studentsViewMode,
+      batchesViewMode: overrides.batchesViewMode ?? batchesViewMode,
+      attendanceView: overrides.attendanceView ?? effectiveAttendanceView,
+      feesViewMode: overrides.feesViewMode ?? feesViewMode,
+      studentStatusFilter: overrides.studentStatusFilter ?? studentStatusFilter,
+    };
+  }
+
+  function buildNavUrl(snapshot) {
+    if (typeof window === 'undefined') return '/';
+    const params = new URLSearchParams();
+    if (snapshot.section && snapshot.section !== 'Overview') {
+      params.set('section', snapshot.section);
+    }
+    const nonDefaultView = (
+      (snapshot.section === 'Students' && snapshot.studentsViewMode === 'enrollments' && 'enrollments')
+      || (snapshot.section === 'Batches & Sessions' && snapshot.batchesViewMode === 'sessions' && 'sessions')
+      || (snapshot.section === 'Attendance' && snapshot.attendanceView === 'table' && 'table')
+      || (snapshot.section === 'Fees' && snapshot.feesViewMode === 'transactions' && 'transactions')
+      || ''
+    );
+    if (nonDefaultView) params.set('view', nonDefaultView);
+    const qs = params.toString();
+    return qs ? `/?${qs}` : '/';
+  }
+
+  function pushNavHistory(overrides = {}) {
+    if (typeof window === 'undefined') return;
+    const prev = buildNavSnapshot();
+    const next = buildNavSnapshot(overrides);
+    const changed = (
+      prev.section !== next.section
+      || prev.studentsViewMode !== next.studentsViewMode
+      || prev.batchesViewMode !== next.batchesViewMode
+      || prev.attendanceView !== next.attendanceView
+      || prev.feesViewMode !== next.feesViewMode
+      || prev.studentStatusFilter !== next.studentStatusFilter
+    );
+    if (!changed && !routeNotFound) return;
+    const nextIdx = (Number(window.history.state?.mitErp ? window.history.state.idx : navHistoryDepthRef.current) || 0) + 1;
+    navHistoryDepthRef.current = nextIdx;
+    window.history.pushState({ mitErp: true, idx: nextIdx, ...next }, '', buildNavUrl(next));
+  }
+
+  latestNavRef.current = {
+    authenticated,
+    hasOverlay: Boolean(
+      selectedStudentDetail
+      || selectedBatch
+      || selectedSessionDetail
+      || showCreate
+      || showFacultyForm
+      || showRecordForm
+      || mobileSidebarOpen
+      || workspaceMenuOpen
+    ),
+  };
 
   function notifyToast(title, message, type = 'success') {
     setToast({ id: Date.now(), title, message, type });
@@ -6775,7 +2344,7 @@ export default function App() {
     setIssuedCredentials(current => {
       const next = current.filter(credential => credential.id !== id);
       writeSessionValue('issuedCredentials', JSON.stringify(next));
-      if (next.length === 0 && section === 'Account Credentials') setSection('Overview');
+      if (next.length === 0 && section === 'Account Credentials') navigateToSection('Overview');
       return next;
     });
   }
@@ -6868,10 +2437,11 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.search.includes('section=')) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('section');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    if (typeof window !== 'undefined' && !detectRouteNotFound()) {
+      const initialNav = buildNavSnapshot();
+      const idx = Number(window.history.state?.mitErp ? window.history.state.idx : 0) || 0;
+      navHistoryDepthRef.current = idx;
+      window.history.replaceState({ mitErp: true, idx, ...initialNav }, '', buildNavUrl(initialNav));
     }
     let active = true;
     let dismissTimer;
@@ -6910,10 +2480,64 @@ export default function App() {
         if (active) setAuthChecking(false);
         hideSplash();
       });
+    const onPopState = event => {
+      const nextNotFound = detectRouteNotFound();
+      setRouteNotFound(nextNotFound);
+      setLoadError(null);
+      if (nextNotFound) return;
+      const st = event.state;
+      if (!st?.mitErp) return;
+      dismissOpenModals();
+      setMobileSidebarOpen(false);
+      setWorkspaceMenuOpen(false);
+      navHistoryDepthRef.current = Number(st.idx || 0);
+      if (st.section) setSection(st.section);
+      if (st.studentsViewMode) setStudentsViewMode(st.studentsViewMode);
+      if (st.batchesViewMode) setBatchesViewMode(st.batchesViewMode);
+      if (st.attendanceView) setAttendanceView(st.attendanceView);
+      if (st.feesViewMode) setFeesViewMode(st.feesViewMode);
+      if (st.studentStatusFilter) setStudentStatusFilter(st.studentStatusFilter);
+    };
+    const onAuthExpired = () => {
+      if (!active) return;
+      writeAuthHint(false);
+      setAuthenticated(false);
+      setUser(null);
+      notifyToast('Session expired', 'Please sign in again to continue.', 'error');
+    };
+    window.addEventListener('mit:auth-expired', onAuthExpired);
+    const mq = typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)') : null;
+    const onMediaChange = event => setIsMobileViewport(event.matches);
+    mq?.addEventListener?.('change', onMediaChange);
+    const onBackKeyDown = event => {
+      if (event.key !== 'Backspace' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      const snap = latestNavRef.current;
+      if (!snap?.authenticated) return;
+      if (snap.hasOverlay) {
+        event.preventDefault();
+        dismissOpenModals();
+        setMobileSidebarOpen(false);
+        setWorkspaceMenuOpen(false);
+        return;
+      }
+      event.preventDefault();
+      if (navHistoryDepthRef.current > 0) {
+        window.history.back();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('keydown', onBackKeyDown);
     return () => {
       active = false;
       clearTimeout(dismissTimer);
       clearTimeout(removeTimer);
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('keydown', onBackKeyDown);
+      window.removeEventListener('mit:auth-expired', onAuthExpired);
+      mq?.removeEventListener?.('change', onMediaChange);
     };
   }, []);
 
@@ -6944,7 +2568,7 @@ export default function App() {
             setAttendanceSessions(sesRows);
           })
           .catch(() => {});
-      } else if (section === 'Fees') {
+      } else if (section === 'Fees' && canViewFees) {
         Promise.all([
           fetchAllPages('/fee-records/', { signal }),
           fetchAllPages('/payments/', { signal }),
@@ -6973,9 +2597,19 @@ export default function App() {
   }, [authenticated, section, showRecordForm, showCreate]);
 
   useEffect(() => {
-    if (!authenticated) return undefined;
+    if (!authenticated || routeNotFound) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
+    setLoadError(null);
+    const handleSectionLoadError = e => {
+      if (e?.name === 'AbortError') return;
+      setError(e.message);
+      setLoadError({
+        status: e?.status,
+        message: e.message,
+        isOffline: Boolean(e?.isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)),
+      });
+    };
 
     if (section === 'Overview') {
       setItems([]);
@@ -6986,7 +2620,7 @@ export default function App() {
       const cB = peekCachedPages('/batches/');
       const cSes = peekCachedPages('/sessions/');
       const cA = peekCachedPages('/attendance/');
-      const cFee = peekCachedPages('/fee-records/');
+      const cFee = canViewFees ? peekCachedPages('/fee-records/') : [];
       const hasWarm = Boolean(cD && cC && cF && cS && cB && cSes && cA && cFee);
       if (hasWarm) {
         setOverviewData({
@@ -7012,9 +2646,17 @@ export default function App() {
           fetchAllPages('/batches/', { signal }),
           fetchAllPages('/sessions/', { signal }),
           fetchAllPages('/attendance/', { signal }),
-          fetchAllPages('/fee-records/', { signal }),
-        ]).then(([dRes, cRes, fRes, sRes, bRes, sesRes, aRes, feeRes]) => {
+          canViewFees ? fetchAllPages('/fee-records/', { signal }) : Promise.resolve([]),
+        ]).then(results => {
           if (signal.aborted) return;
+          const [dRes, cRes, fRes, sRes, bRes, sesRes, aRes, feeRes] = results;
+          const coreResults = canViewFees ? results : results.slice(0, 7);
+          const firstErr = coreResults.every(r => r.status === 'rejected')
+            ? coreResults.find(r => r.reason?.name !== 'AbortError')?.reason
+            : null;
+          if (firstErr && !hasWarm) {
+            handleSectionLoadError(firstErr);
+          }
           setOverviewData({
             loading: false,
             departments: dRes.status === 'fulfilled' ? dRes.value : [],
@@ -7034,6 +2676,10 @@ export default function App() {
       };
     }
 
+    if (section === 'Fees' && !canViewFees) {
+      setSection('Overview');
+      return () => controller.abort();
+    }
     if (['Account Credentials', 'My Profile'].includes(section)) {
       setItems([]);
       return () => controller.abort();
@@ -7061,7 +2707,7 @@ export default function App() {
         const st = peekCachedPages(`/students/${query}`);
         const enr = peekCachedPages('/enrollments/');
         if (st && enr) { setItems(visibleStudentRecords(st, studentStatusFilter === 'ARCHIVED')); setStudentEnrollments(enr); return true; }
-      } else if (section === 'Fees') {
+      } else if (section === 'Fees' && canViewFees) {
         const fee = peekCachedPages('/fee-records/');
         const pay = peekCachedPages('/payments/');
         const enr = peekCachedPages('/enrollments/');
@@ -7098,7 +2744,7 @@ export default function App() {
             setItems(batchData);
             setSessionsItems(sessionData);
           })
-          .catch(e => { if (e?.name !== 'AbortError') setError(e.message); })
+          .catch(handleSectionLoadError)
           .finally(() => { if (!signal.aborted) setLoading(false); });
         return;
       }
@@ -7110,7 +2756,7 @@ export default function App() {
             setItems(modData);
             setLookups(current => ({ ...current, 'module-packages': pkgData, courses: courseData }));
           })
-          .catch(e => { if (e?.name !== 'AbortError') setError(e.message); })
+          .catch(handleSectionLoadError)
           .finally(() => { if (!signal.aborted) setLoading(false); });
         return;
       }
@@ -7123,7 +2769,7 @@ export default function App() {
             setAttendanceBatches(batchRows);
             setAttendanceSessions(sesRows);
           })
-          .catch(e => { if (e?.name !== 'AbortError') setError(e.message); })
+          .catch(handleSectionLoadError)
           .finally(() => { if (!signal.aborted) setLoading(false); });
         return;
       }
@@ -7135,7 +2781,7 @@ export default function App() {
             setItems(visibleStudentRecords(stuData, studentStatusFilter === 'ARCHIVED'));
             setStudentEnrollments(enrData);
           })
-          .catch(e => { if (e?.name !== 'AbortError') setError(e.message); })
+          .catch(handleSectionLoadError)
           .finally(() => { if (!signal.aborted) setLoading(false); });
         return;
       }
@@ -7155,7 +2801,7 @@ export default function App() {
             setFeeBatches(batchRows);
             setLookups(current => ({ ...current, 'fee-records': feeRows, enrollments: enrRows, batches: batchRows }));
           })
-          .catch(e => { if (e?.name !== 'AbortError') setError(e.message); })
+          .catch(handleSectionLoadError)
           .finally(() => { if (!signal.aborted) setLoading(false); });
         return;
       }
@@ -7165,7 +2811,7 @@ export default function App() {
           if (signal.aborted) return;
           setItems(data);
         })
-        .catch(e => { if (e?.name !== 'AbortError') setError(e.message); })
+        .catch(handleSectionLoadError)
         .finally(() => { if (!signal.aborted) setLoading(false); });
     }, hasWarmSection ? 0 : 40);
 
@@ -7173,7 +2819,7 @@ export default function App() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [authenticated, section, studentStatusFilter, user?.role]);
+  }, [authenticated, section, studentStatusFilter, user?.role, reloadNonce, routeNotFound]);
 
   useEffect(() => {
     if (!showRecordForm || effectiveFormSection !== 'Sessions' || !selectedSessionBatch) {
@@ -7246,7 +2892,22 @@ export default function App() {
 
   async function logout() {
     try { await api('/auth/logout/', { method: 'POST' }); }
-    finally { invalidateApiCache(); writeAuthHint(false); removeSessionValue('issuedCredentials'); removeSessionValue('mit-sidebar-width'); setIssuedCredentials([]); setSidebarWidth(SIDEBAR_DEFAULT_WIDTH); sidebarWidthRef.current = SIDEBAR_DEFAULT_WIDTH; setMobileSidebarOpen(false); setAuthenticated(false); setUser(null); setItems([]); }
+    finally {
+      invalidateApiCache();
+      writeAuthHint(false);
+      removeSessionValue('issuedCredentials');
+      removeSessionValue('mit-sidebar-width');
+      setIssuedCredentials([]);
+      setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+      sidebarWidthRef.current = SIDEBAR_DEFAULT_WIDTH;
+      setMobileSidebarOpen(false);
+      setAuthenticated(false);
+      setUser(null);
+      setItems([]);
+      setSection('Overview');
+      navHistoryDepthRef.current = 0;
+      if (typeof window !== 'undefined') window.history.replaceState(null, '', '/');
+    }
   }
 
   function syncStudentFeeFromEnrollment(enr) {
@@ -7689,6 +3350,7 @@ export default function App() {
     dismissOpenModals();
     setSection('Attendance');
     setAttendanceView('calendar');
+    pushNavHistory({ section: 'Attendance', attendanceView: 'calendar' });
     if (knownDate) {
       setSessionFocusTarget({ id, date: knownDate, key: Date.now() });
     }
@@ -7745,6 +3407,7 @@ export default function App() {
     setError('');
     setSection('Batches & Sessions');
     setBatchesViewMode('batches');
+    pushNavHistory({ section: 'Batches & Sessions', batchesViewMode: 'batches' });
     try {
       const batch = await api(`/batches/${batchId}/`);
       setSelectedBatch(batch);
@@ -7924,16 +3587,6 @@ export default function App() {
     });
   }
 
-  if (authChecking) return <div className="auth-boot-screen" aria-busy="true" aria-label="Restoring session" />;
-
-  if (!authenticated) return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><main className="login-screen"><PwaBanners pwa={pwa} /><form className="login-card" onSubmit={login}>
-    <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
-    <label className="form-label mt-4">Username</label><input className="form-control" name="username" autoComplete="username" required />
-    <label className="form-label mt-3">Password</label><input className="form-control" name="password" type="password" autoComplete="current-password" required />
-    <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Signing in...' : 'Sign in'}</button>
-    {pwa.canInstall && <button type="button" className="btn btn-outline-secondary w-100 mt-2 button-icon justify-content-center" onClick={() => pwa.promptInstall()}><AppIcon name="download" size={15} />Install MIT-ERP app</button>}
-  </form></main></>;
-
   function dismissOpenModals() {
     setSelectedStudentDetail(null);
     setSelectedBatch(null);
@@ -7948,24 +3601,88 @@ export default function App() {
     setEditingPayment(null);
   }
 
-  function navigateToSection(name) {
+  function navigateToSection(name, options = {}) {
     dismissOpenModals();
-    if (name === 'Batches & Sessions') { setSessionBatchFilter('ALL'); setBatchesViewMode('batches'); }
-    if (name === 'Students') { setStudentsViewMode('directory'); }
-    if (name === 'Fees') { setFeesViewMode('fees'); }
+    setRouteNotFound(null);
+    setLoadError(null);
+    const overrides = { section: name };
+    if (name === 'Batches & Sessions') {
+      const nextMode = options.batchesViewMode || 'batches';
+      setSessionBatchFilter(options.batchFilter ?? 'ALL');
+      setBatchesViewMode(nextMode);
+      overrides.batchesViewMode = nextMode;
+    }
+    if (name === 'Students') {
+      const nextMode = options.studentsViewMode || 'directory';
+      setStudentsViewMode(nextMode);
+      overrides.studentsViewMode = nextMode;
+    }
+    if (name === 'Fees') {
+      const nextMode = options.feesViewMode || 'fees';
+      setFeesViewMode(nextMode);
+      overrides.feesViewMode = nextMode;
+    }
+    if (name === 'Attendance' && options.attendanceView) {
+      setAttendanceView(options.attendanceView);
+      overrides.attendanceView = options.attendanceView;
+    }
+    pushNavHistory(overrides);
     setSection(name);
     setWorkspaceMenuOpen(false);
     setMobileSidebarOpen(false);
   }
 
-  return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><div ref={shellRef} className="shell" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
-    <aside id="primary-sidebar" className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}><div className="side-brand"><img className="sidebar-logo" src="/mit-footer-logo.webp" alt="Milestone Institute of Technology" /><span className="mobile-mark-crop"><img src="/mit-footer-logo.webp" alt="MIT" /></span><div><strong>MIT-ERP</strong><small>Institute workspace</small></div></div>
+  if (authChecking) return <><OfflineAppGate pwa={pwa} /><div className="auth-boot-screen" aria-busy="true" aria-label="Restoring session" /></>;
+
+  const keepNavOnNotFound = Boolean(authenticated && (pwa.isStandalone || isMobileViewport));
+
+  if (routeNotFound && !keepNavOnNotFound) {
+    return (
+      <>
+        <ToastNotification toast={toast} onDismiss={() => setToast(null)} />
+        <OfflineAppGate pwa={pwa} canContinueOffline={authenticated} />
+        <main className="login-screen" style={{ background: 'var(--mit-canvas)' }}>
+          <div style={{ width: 'min(480px, 100%)' }}>
+            <AppStatusPage
+              status={404}
+              pathLabel={routeNotFound}
+              onHome={() => {
+                if (authenticated) {
+                  navigateToSection('Overview');
+                } else {
+                  setRouteNotFound(null);
+                  if (typeof window !== 'undefined') {
+                    window.history.replaceState({ mitErp: true, idx: 0, section: 'Overview' }, '', '/');
+                  }
+                }
+              }}
+              onBack={() => {
+                setRouteNotFound(null);
+                if (typeof window !== 'undefined') window.history.back();
+              }}
+            />
+          </div>
+        </main>
+      </>
+    );
+  }
+
+  if (!authenticated) return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} /><main className="login-screen"><PwaBanners pwa={pwa} /><form className="login-card" onSubmit={login}>
+    <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
+    <label className="form-label mt-4">Username</label><input className="form-control" name="username" autoComplete="username" required />
+    <label className="form-label mt-3">Password</label><input className="form-control" name="password" type="password" autoComplete="current-password" required />
+    <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Signing in...' : 'Sign in'}</button>
+    {pwa.canInstall && <button type="button" className="btn btn-outline-secondary w-100 mt-2 button-icon justify-content-center" onClick={() => pwa.promptInstall()}><AppIcon name="download" size={15} />Install MIT-ERP app</button>}
+  </form></main></>;
+
+  return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} canContinueOffline={authenticated} /><div ref={shellRef} className="shell" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
+    <aside id="primary-sidebar" className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}><div className="side-brand"><img className="sidebar-logo" src="/mit-footer-logo.webp" alt="Milestone Institute of Technology" decoding="async" /><span className="mobile-mark-crop"><img src="/mit-footer-logo.webp" alt="MIT" decoding="async" /></span><div><strong>MIT-ERP</strong><small>Institute workspace</small></div></div>
       <nav>{visibleSections.map(name => <button key={name} className={`nav-item ${section === name ? 'selected' : ''}`} onClick={() => navigateToSection(name)}><span className="nav-icon"><AppIcon name={name} /></span>{name}</button>)}</nav>
       <div className="side-footer"><span className={`online-dot ${pwa.isOffline ? 'is-offline' : ''}`} /> {pwa.isOffline ? 'Offline mode' : pwa.isStandalone ? 'Installed PWA' : 'Shared ERP workspace'}</div>
       <div className="sidebar-resize-handle" role="separator" tabIndex={0} aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={SIDEBAR_MIN_WIDTH} aria-valuemax={SIDEBAR_MAX_WIDTH} aria-valuenow={Math.round(sidebarWidth)} onPointerDown={startSidebarResize} onPointerMove={moveSidebarResize} onPointerUp={finishSidebarResize} onPointerCancel={finishSidebarResize} onKeyDown={resizeSidebarWithKeyboard} />
     </aside>
     {mobileSidebarOpen && <button type="button" className="mobile-sidebar-backdrop" aria-label="Close navigation menu" onClick={() => setMobileSidebarOpen(false)} />}
-    <main className="main"><header className="topbar"><div className="topbar-heading"><button type="button" className="mobile-menu-button" aria-label={mobileSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileSidebarOpen} aria-controls="primary-sidebar" onClick={() => setMobileSidebarOpen(open => !open)}><span /><span /><span /></button><span className="eyebrow">MILESTONE INSTITUTE OF TECHNOLOGY</span><nav className="crumb" aria-label="Breadcrumb"><button type="button" className="crumb-link" onClick={() => navigateToSection('Overview')}>Workspace</button><span aria-hidden="true">/</span><div className="workspace-switcher" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setWorkspaceMenuOpen(false); }}><button type="button" className="crumb-select" aria-label="Switch workspace page" aria-haspopup="listbox" aria-expanded={workspaceMenuOpen} onClick={() => setWorkspaceMenuOpen(open => !open)} onKeyDown={event => { if (event.key === 'Escape') setWorkspaceMenuOpen(false); }}>{section}</button>{workspaceMenuOpen && <div className="workspace-dropdown" role="listbox" aria-label="Workspace pages">{visibleSections.map(name => <button type="button" role="option" aria-selected={section === name} className={`d-flex align-items-center gap-2 ${section === name ? 'active' : ''}`} key={name} onClick={() => navigateToSection(name)}><AppIcon name={name} size={14} /><span>{name}</span></button>)}</div>}</div></nav></div>
+    <main className="main"><header className="topbar"><div className="topbar-heading"><button type="button" className="mobile-menu-button" aria-label={mobileSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileSidebarOpen} aria-controls="primary-sidebar" onClick={() => setMobileSidebarOpen(open => !open)}><span /><span /><span /></button><span className="eyebrow">MILESTONE INSTITUTE OF TECHNOLOGY</span><nav className="crumb" aria-label="Breadcrumb"><button type="button" className="crumb-link" onClick={() => navigateToSection('Overview')}>Workspace</button><span aria-hidden="true">/</span><div className="workspace-switcher" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setWorkspaceMenuOpen(false); }}><button type="button" className="crumb-select" aria-label="Switch workspace page" aria-haspopup="listbox" aria-expanded={workspaceMenuOpen} onClick={() => setWorkspaceMenuOpen(open => !open)} onKeyDown={event => { if (event.key === 'Escape') setWorkspaceMenuOpen(false); }}>{routeNotFound ? '404 Not found' : section}</button>{workspaceMenuOpen && <div className="workspace-dropdown" role="listbox" aria-label="Workspace pages">{visibleSections.map(name => <button type="button" role="option" aria-selected={!routeNotFound && section === name} className={`d-flex align-items-center gap-2 ${!routeNotFound && section === name ? 'active' : ''}`} key={name} onClick={() => navigateToSection(name)}><AppIcon name={name} size={14} /><span>{name}</span></button>)}</div>}</div></nav></div>
       <div className="user-menu">
         {pwa.canInstall && (
           <button
@@ -7990,22 +3707,43 @@ export default function App() {
             <span className="header-cred-count">{issuedCredentials.length}</span>
           </button>
         )}
-        <button type="button" className="account-profile-button" aria-label="Open account profile" onClick={() => navigateToSection('My Profile')}><span className={`avatar avatar-${(user?.role || '').toLowerCase()}`}>{user?.profile_picture ? <img src={user.profile_picture} alt="" /> : (user?.display_name || user?.username || user?.email || 'U')[0]?.toUpperCase() || 'U'}</span><span className="account-profile-copy"><span className="d-flex align-items-center gap-2"><strong>{user?.display_name || user?.username || 'Account'}</strong>{user?.role && <RoleBadge role={user.role} />}</span><small>{user?.email || ''}</small></span></button>
+        <button type="button" className="account-profile-button" aria-label="Open account profile" onClick={() => navigateToSection('My Profile')}><span className={`avatar avatar-${(user?.role || '').toLowerCase()}`}>{user?.profile_picture ? <img src={user.profile_picture} alt="" loading="lazy" decoding="async" /> : (user?.display_name || user?.username || user?.email || 'U')[0]?.toUpperCase() || 'U'}</span><span className="account-profile-copy"><span className="d-flex align-items-center gap-2"><strong>{user?.display_name || user?.username || 'Account'}</strong>{user?.role && <RoleBadge role={user.role} />}</span><small>{user?.email || ''}</small></span></button>
       </div>
     </header>
     <PwaBanners pwa={pwa} />
-    <div className="content"><div key={section} className="page-stage"><div className="page-title"><div><p className="eyebrow">{section === 'Overview' ? 'YOUR INSTITUTE AT A GLANCE' : section === 'My Profile' ? 'YOUR ACCOUNT' : 'MANAGE RECORDS'}</p><h1>{section}</h1><p className="muted">{section === 'Overview' ? 'A clear view of students, programs, and daily operations.' : section === 'Account Credentials' ? 'Review student and faculty login details from this session.' : section === 'My Profile' ? 'View your account and profile information.' : `Browse ${section.toLowerCase()} available to your account.`}</p></div>
-      {section === 'Students' && user?.role === 'ADMIN' && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className={`btn button-icon ${studentStatusFilter === 'ARCHIVED' ? 'btn-outline-secondary' : 'btn-outline-primary'}`} onClick={() => { setItems([]); setStudentsViewMode('directory'); setStudentStatusFilter(current => current === 'ARCHIVED' ? 'ALL' : 'ARCHIVED'); }}><AppIcon name={studentStatusFilter === 'ARCHIVED' ? 'Students' : 'archive'} size={15} />{studentStatusFilter === 'ARCHIVED' ? 'View all students' : 'View archived'}</button><button className="btn btn-primary button-icon" onClick={() => openStudentForm()}><AppIcon name="plus" size={15} />Add student</button></div>}
+    <div className="content">{routeNotFound ? (
+      <div className="page-stage">
+        <AppStatusPage
+          status={404}
+          pathLabel={routeNotFound}
+          onHome={() => navigateToSection('Overview')}
+          onBack={() => {
+            setRouteNotFound(null);
+            if (typeof window !== 'undefined') window.history.back();
+          }}
+        />
+      </div>
+    ) : loadError && ((section === 'Overview' && overviewData.departments.length === 0) || (section !== 'Overview' && items.length === 0 && (section !== 'Students' || studentEnrollments.length === 0))) ? (
+      <div className="page-stage">
+        <AppStatusPage
+          status={loadError.isOffline ? 'offline' : (loadError.status || 'error')}
+          message={loadError.message}
+          onRetry={() => setReloadNonce(n => n + 1)}
+          onHome={() => navigateToSection('Overview')}
+        />
+      </div>
+    ) : (<div key={section} className="page-stage"><div className="page-title"><div><p className="eyebrow">{section === 'Overview' ? 'YOUR INSTITUTE AT A GLANCE' : section === 'My Profile' ? 'YOUR ACCOUNT' : 'MANAGE RECORDS'}</p><h1>{section}</h1><p className="muted">{section === 'Overview' ? 'A clear view of students, programs, and daily operations.' : section === 'Account Credentials' ? 'Review student and faculty login details from this session.' : section === 'My Profile' ? 'View your account and profile information.' : `Browse ${section.toLowerCase()} available to your account.`}</p></div>
+      {section === 'Students' && user?.role === 'ADMIN' && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className={`btn button-icon ${studentStatusFilter === 'ARCHIVED' ? 'btn-outline-secondary' : 'btn-outline-primary'}`} onClick={() => { const nextStatus = studentStatusFilter === 'ARCHIVED' ? 'ALL' : 'ARCHIVED'; setItems([]); setStudentsViewMode('directory'); setStudentStatusFilter(nextStatus); pushNavHistory({ section: 'Students', studentsViewMode: 'directory', studentStatusFilter: nextStatus }); }}><AppIcon name={studentStatusFilter === 'ARCHIVED' ? 'Students' : 'archive'} size={15} />{studentStatusFilter === 'ARCHIVED' ? 'View all students' : 'View archived'}</button><button className="btn btn-primary button-icon" onClick={() => openStudentForm()}><AppIcon name="plus" size={15} />Add student</button></div>}
       {section === 'Faculty' && user?.role === 'ADMIN' && <button className="btn btn-primary button-icon" onClick={() => openFacultyForm()}><AppIcon name="plus" size={15} />Add faculty</button>}
       {section === 'Modules' && user?.role === 'ADMIN' && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className="btn btn-outline-primary button-icon" onClick={() => { setModuleFormMode('package'); openRecordForm(); }}><AppIcon name="Module packages" size={15} />Add package</button><button className="btn btn-primary button-icon" onClick={() => { setModuleFormMode('modules'); openRecordForm(); }}><AppIcon name="plus" size={15} />Add modules</button></div>}
       {['Courses', 'Departments'].includes(section) && user?.role === 'ADMIN' && <button className="btn btn-primary button-icon" onClick={openRecordForm}><AppIcon name="plus" size={15} />Add {recordLabel}</button>}
       {['Batches & Sessions'].includes(section) && ['ADMIN', 'FACULTY'].includes(user?.role) && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className="btn btn-outline-primary button-icon" onClick={() => openRecordForm('session')}><AppIcon name="Sessions" size={15} />Add session</button><button className="btn btn-primary button-icon" onClick={() => openRecordForm('batch')}><AppIcon name="plus" size={15} />Add batch</button></div>}
       {section === 'Fees' && feesViewMode === 'transactions' && user?.role === 'ADMIN' && <button className="btn btn-primary button-icon" onClick={() => openRecordForm('payment')}><AppIcon name="plus" size={15} />Add payment</button>}
     </div>
-    {section === 'My Profile' ? <><ProfilePage user={user} onSave={saveProfile} saving={profileSaving} onLogout={logout} />{['STUDENT', 'FACULTY'].includes(user?.role) && <CredentialsSettings user={user} onSave={saveCredentials} saving={credentialSaving} />}</> : section === 'Overview' ? <OverviewDashboard user={user} data={overviewData} visibleSections={visibleSections} pwa={pwa} onNavigate={navigateToSection} onAddStudent={() => openStudentForm()} onSelectSession={openSessionModal} />
+    {section === 'My Profile' ? <Suspense fallback={<RecordsSkeleton />}><ProfilePage user={user} onSave={saveProfile} saving={profileSaving} onLogout={logout} />{['STUDENT', 'FACULTY'].includes(user?.role) && <CredentialsSettings user={user} onSave={saveCredentials} saving={credentialSaving} />}</Suspense> : section === 'Overview' ? <OverviewDashboard user={user} data={overviewData} visibleSections={visibleSections} pwa={pwa} onNavigate={navigateToSection} onAddStudent={() => openStudentForm()} onSelectSession={openSessionModal} />
       : section === 'Account Credentials' && user?.role === 'ADMIN' ? <CredentialsPage credentials={issuedCredentials} onClear={clearCredentials} />
-      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Syncs automatically with fees' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={setStudentsViewMode} tabs={[{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={setBatchesViewMode} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={setAttendanceView} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={setFeesViewMode} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={user?.role === 'ADMIN'} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={user?.role === 'ADMIN'} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={user?.role === 'ADMIN'} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={user?.role === 'ADMIN'} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={user?.role === 'ADMIN'} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={user?.role === 'ADMIN'} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={user?.role === 'ADMIN'} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'FACULTY'].includes(user?.role)} canDelete={user?.role === 'ADMIN'} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && user?.role === 'ADMIN' && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} onClick={section === 'Batches' ? () => setSelectedBatch(row) : section === 'Students' ? () => setSelectedStudentDetail(row) : undefined} title={section === 'Batches' ? 'Click to view batch details' : section === 'Students' ? 'Click to view student details' : undefined}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-faculty" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && user?.role === 'ADMIN' && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</section>}
-    </div></div>
+      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Syncs automatically with fees' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={user?.role === 'ADMIN'} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Fees' ? (<Suspense fallback={<RecordsSkeleton />}>{feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={user?.role === 'ADMIN'} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={user?.role === 'ADMIN'} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>}</Suspense>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (<Suspense fallback={<RecordsSkeleton />}>{effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>}</Suspense>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={user?.role === 'ADMIN'} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={user?.role === 'ADMIN'} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={user?.role === 'ADMIN'} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={user?.role === 'ADMIN'} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'FACULTY'].includes(user?.role)} canDelete={user?.role === 'ADMIN'} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && user?.role === 'ADMIN' && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} onClick={section === 'Batches' ? () => setSelectedBatch(row) : section === 'Students' ? () => setSelectedStudentDetail(row) : undefined} title={section === 'Batches' ? 'Click to view batch details' : section === 'Students' ? 'Click to view student details' : undefined}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-faculty" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && user?.role === 'ADMIN' && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</section>}
+    </div>)}</div>
     {showFacultyForm && <SwipeModalBackdrop onClose={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><form className="create-card" onSubmit={saveFaculty}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">FACULTY DIRECTORY</p><h2>{editingFaculty ? 'Edit faculty profile' : 'Add faculty'}</h2><p className="muted">Manage faculty contact and department details.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><AppIcon name="close" size={15} />Close</button></div><label className="form-label mt-3">Faculty name</label><input className="form-control" name="name" defaultValue={editingFaculty?.name || ''} required/><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingFaculty?.email || ''}/><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingFaculty?.mobile || ''}/><label className="form-label mt-3">Department</label><DepartmentSelect value={editingFaculty?.department} options={lookups.departments.map(item => item.name)}/><label className="form-label mt-3">Profile status</label><ThemedSelect className="form-select" name="is_active" defaultValue={editingFaculty?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingFaculty ? 'Save changes' : 'Create faculty profile'}</button></div></form></SwipeModalBackdrop>}
     {showRecordForm && <SwipeModalBackdrop onClose={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); }}><form className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} onSubmit={createRecord}>
       <div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">ACADEMIC RECORDS</p><h2>{editingDepartment ? 'Edit department' : editingCourse ? 'Edit course' : editingModule ? 'Edit module' : editingPackage ? 'Edit package' : editingBatch ? 'Edit batch' : editingSession ? 'Edit session' : editingFeeRecord ? 'Edit fee & discount' : editingPayment ? 'Edit payment' : section === 'Modules' && moduleFormMode === 'package' ? 'Add module package' : `Add ${recordLabel}`}</h2><p className="muted">Enter the details to {editingDepartment || editingCourse || editingModule || editingPackage || editingBatch || editingSession || editingFeeRecord || editingPayment ? 'update' : 'add'} this record.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); setEditingDepartment(null); setEditingCourse(null); setEditingModule(null); setEditingPackage(null); setEditingBatch(null); setEditingSession(null); setEditingFeeRecord(null); }}><AppIcon name="close" size={15} />Close</button></div>
@@ -8453,7 +4191,7 @@ export default function App() {
 
       <div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowCreate(false); setEditingStudent(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStudent ? (studentFormEnrolling ? 'Save & enroll in course' : 'Save student') : 'Create student'}</button></div></form></SwipeModalBackdrop>;
     })()}
-    {selectedBatch && <SwipeModalBackdrop onClose={() => setSelectedBatch(null)}><section className="create-card" role="dialog" aria-modal="true" aria-labelledby="batch-detail-title"><div className="d-flex justify-content-between align-items-start gap-2"><div><p className="eyebrow">BATCH DETAILS</p><h2 id="batch-detail-title">{selectedBatch.name}</h2><p className="muted">{selectedBatch.module_name || 'Module'} · {getBatchStatusMeta(selectedBatch.status).label}</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="close" size={15} />Close</button></div><dl className="profile-details mt-2"><div className="profile-detail"><dt>Module</dt><dd>{selectedBatch.module_name || '-'}</dd></div><div className="profile-detail"><dt>Status</dt><dd>{getBatchStatusMeta(selectedBatch.status).label}</dd></div><div className="profile-detail"><dt>Start date</dt><dd>{formatRecordValue('start_date', selectedBatch.start_date)}</dd></div><div className="profile-detail"><dt>End date</dt><dd>{selectedBatch.end_date ? formatRecordValue('end_date', selectedBatch.end_date) : 'Ongoing'}</dd></div></dl><div className="mt-3"><div className="cm-label mb-2">Assigned faculty</div>{(selectedBatch.faculty_names || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.faculty_names.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty role-badge-lg">🎓 {name}</span>)}</div> : <small className="muted">No faculty assigned yet.</small>}</div><div className="mt-3"><div className="cm-label mb-2">Students in this batch ({(selectedBatch.students || []).length})</div>{(selectedBatch.students || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.students.map((name, idx) => <button type="button" key={idx} className="role-badge role-badge-student role-badge-lg border-0" style={{ cursor: 'pointer' }} title={`Click to view ${name}'s details`} onClick={() => { setSelectedBatch(null); openStudentModal({ studentName: name }); }}>📚 {name}</button>)}</div> : <small className="muted">No students assigned to this batch yet.</small>}</div><div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">{user?.role === 'ADMIN' && <button type="button" className="btn btn-outline-danger button-icon" onClick={() => { const b = selectedBatch; setSelectedBatch(null); deleteRecord('Batches', b); }}><AppIcon name="trash" size={15} />Delete</button>}<button type="button" className="btn btn-outline-secondary button-icon" onClick={() => { const id = String(selectedBatch.id); setSelectedBatch(null); setSessionBatchFilter(id); setBatchesViewMode('sessions'); }}><AppIcon name="Sessions" size={15} />View sessions</button>{['ADMIN', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { const id = selectedBatch.id; setSelectedBatch(null); openRecordForm('session', id); }}>+ Add session</button>}{['ADMIN', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => editBatch(selectedBatch)}><AppIcon name="edit" size={15} />Edit batch</button>}<button type="button" className="btn btn-primary" onClick={() => setSelectedBatch(null)}>Done</button></div></section></SwipeModalBackdrop>}
+    {selectedBatch && <SwipeModalBackdrop onClose={() => setSelectedBatch(null)}><section className="create-card" role="dialog" aria-modal="true" aria-labelledby="batch-detail-title"><div className="d-flex justify-content-between align-items-start gap-2"><div><p className="eyebrow">BATCH DETAILS</p><h2 id="batch-detail-title">{selectedBatch.name}</h2><p className="muted">{selectedBatch.module_name || 'Module'} · {getBatchStatusMeta(selectedBatch.status).label}</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="close" size={15} />Close</button></div><dl className="profile-details mt-2"><div className="profile-detail"><dt>Module</dt><dd>{selectedBatch.module_name || '-'}</dd></div><div className="profile-detail"><dt>Status</dt><dd>{getBatchStatusMeta(selectedBatch.status).label}</dd></div><div className="profile-detail"><dt>Start date</dt><dd>{formatRecordValue('start_date', selectedBatch.start_date)}</dd></div><div className="profile-detail"><dt>End date</dt><dd>{selectedBatch.end_date ? formatRecordValue('end_date', selectedBatch.end_date) : 'Ongoing'}</dd></div></dl><div className="mt-3"><div className="cm-label mb-2">Assigned faculty</div>{(selectedBatch.faculty_names || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.faculty_names.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty role-badge-lg">🎓 {name}</span>)}</div> : <small className="muted">No faculty assigned yet.</small>}</div><div className="mt-3"><div className="cm-label mb-2">Students in this batch ({(selectedBatch.students || []).length})</div>{(selectedBatch.students || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.students.map((name, idx) => <button type="button" key={idx} className="role-badge role-badge-student role-badge-lg border-0" style={{ cursor: 'pointer' }} title={`Click to view ${name}'s details`} onClick={() => { setSelectedBatch(null); openStudentModal({ studentName: name }); }}>📚 {name}</button>)}</div> : <small className="muted">No students assigned to this batch yet.</small>}</div><div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">{user?.role === 'ADMIN' && <button type="button" className="btn btn-outline-danger button-icon" onClick={() => { const b = selectedBatch; setSelectedBatch(null); deleteRecord('Batches', b); }}><AppIcon name="trash" size={15} />Delete</button>}<button type="button" className="btn btn-outline-secondary button-icon" onClick={() => { const id = String(selectedBatch.id); navigateToSection('Batches & Sessions', { batchesViewMode: 'sessions', batchFilter: id }); }}><AppIcon name="Sessions" size={15} />View sessions</button>{['ADMIN', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { const id = selectedBatch.id; setSelectedBatch(null); openRecordForm('session', id); }}><AppIcon name="plus" size={14} />Add session</button>}{['ADMIN', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => editBatch(selectedBatch)}><AppIcon name="edit" size={15} />Edit batch</button>}<button type="button" className="btn btn-primary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="checkCircle" size={14} />Done</button></div></section></SwipeModalBackdrop>}
     {selectedStudentDetail && (() => {
       const st = selectedStudentDetail.student || {};
       const enrs = selectedStudentDetail.enrollments || [];
@@ -8493,35 +4231,39 @@ export default function App() {
                 </div>
                 <div className="d-flex align-items-center gap-2">
                   {user?.role === 'ADMIN' && st.id && st.status !== 'ARCHIVED' && (
-                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st, { targetEnrollmentId: enr.id }); }}>Manage fee</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st, { targetEnrollmentId: enr.id }); }}><AppIcon name="Fees" size={13} />Manage fee</button>
                   )}
                   <span className="ses-time">{enr.status}</span>
                 </div>
               </div>
-              <div className="d-flex align-items-center justify-content-between mb-2">
-                <div className="cm-label m-0">Fee summary</div>
-                {(() => {
-                  const feeMeta = getFeeStatusMeta(fee.status);
-                  return (
-                    <span className={`mod-assign-pill ${feeMeta.cls}`}>
-                      {feeMeta.label}{fee.due_date ? ` · Due ${formatRecordValue('due_date', fee.due_date)}` : ''}
-                    </span>
-                  );
-                })()}
-              </div>
-              {Number(fee.discount_amount || 0) > 0 && (
-                <div className="mb-2">
-                  <span className="mod-assign-pill is-completed">
-                    Occasion discount: -{formatINR(fee.discount_amount)}{fee.discount_reason ? ` (${fee.discount_reason})` : ''}
-                  </span>
-                </div>
+              {user?.role !== 'FACULTY' && (
+                <>
+                  <div className="d-flex align-items-center justify-content-between mb-2">
+                    <div className="cm-label m-0">Fee summary</div>
+                    {(() => {
+                      const feeMeta = getFeeStatusMeta(fee.status);
+                      return (
+                        <span className={`mod-assign-pill ${feeMeta.cls}`}>
+                          {feeMeta.label}{fee.due_date ? ` · Due ${formatRecordValue('due_date', fee.due_date)}` : ''}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  {Number(fee.discount_amount || 0) > 0 && (
+                    <div className="mb-2">
+                      <span className="mod-assign-pill is-completed">
+                        Occasion discount: -{formatINR(fee.discount_amount)}{fee.discount_reason ? ` (${fee.discount_reason})` : ''}
+                      </span>
+                    </div>
+                  )}
+                  <div className="enr-fee-grid mb-3">
+                    <div className="enr-fee-card"><small>Base fee</small><strong>{formatINR(fee.base_fee ?? fee.total_fee)}</strong></div>
+                    <div className="enr-fee-card"><small>Net payable</small><strong>{formatINR(fee.total_fee)}</strong></div>
+                    <div className="enr-fee-card is-paid"><small>Paid</small><strong>{formatINR(fee.total_paid)}</strong></div>
+                    <div className="enr-fee-card is-balance"><small>Balance</small><strong>{formatINR(fee.balance)}</strong></div>
+                  </div>
+                </>
               )}
-              <div className="enr-fee-grid mb-3">
-                <div className="enr-fee-card"><small>Base fee</small><strong>{formatINR(fee.base_fee ?? fee.total_fee)}</strong></div>
-                <div className="enr-fee-card"><small>Net payable</small><strong>{formatINR(fee.total_fee)}</strong></div>
-                <div className="enr-fee-card is-paid"><small>Paid</small><strong>{formatINR(fee.total_paid)}</strong></div>
-                <div className="enr-fee-card is-balance"><small>Balance</small><strong>{formatINR(fee.balance)}</strong></div>
-              </div>
               <div className="cm-label mb-2">Enrolled modules &amp; batch status ({(enr.modules || []).length})</div>
               <div className="ses-items">
                 {(enr.modules || []).map((m, idx) => {
@@ -8573,7 +4315,7 @@ export default function App() {
     {(() => {
       const preferredOrder = ['Overview', 'Students', 'Attendance', 'Fees', 'Batches & Sessions'];
       const quickTabs = preferredOrder.filter(name => visibleSections.includes(name)).slice(0, 4);
-      const isMoreActive = !quickTabs.includes(section) && section !== 'My Profile';
+      const isMoreActive = !routeNotFound && !quickTabs.includes(section) && section !== 'My Profile';
       const shortLabels = {
         Overview: 'Home',
         Students: 'Students',
@@ -8584,7 +4326,7 @@ export default function App() {
       return (
         <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
           {quickTabs.map(name => {
-            const active = section === name;
+            const active = !routeNotFound && section === name;
             return (
               <button
                 key={name}
@@ -8613,3 +4355,4 @@ export default function App() {
     })()}
   </div></>;
 }
+

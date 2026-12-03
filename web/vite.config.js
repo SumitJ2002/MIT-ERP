@@ -10,8 +10,8 @@ export default defineConfig({
         name: 'MIT-ERP',
         short_name: 'MIT-ERP',
         description: 'Milestone Institute of Technology — Student, Faculty, Batch & Attendance Management Portal',
-        theme_color: '#292a2c',
-        background_color: '#f6f5f2',
+        theme_color: '#1d1d1d',
+        background_color: '#f8f7f4',
         display: 'standalone',
         orientation: 'any',
         scope: '/',
@@ -65,6 +65,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
         cleanupOutdatedCaches: true,
         navigateFallback: '/index.html',
@@ -121,6 +123,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            if (/[/\\](react|react-dom|scheduler)[/\\]/.test(id)) {
+              return 'vendor-react';
+            }
             return 'vendor';
           }
         },

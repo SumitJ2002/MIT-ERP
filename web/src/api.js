@@ -65,9 +65,11 @@ function formatApiError(body, statusCode, retryAfter) {
 
   if (statusCode === 401) return 'Your session has expired or you are not signed in. Sign in again, then retry the action.';
   if (statusCode === 403) return 'You do not have permission to complete this action, or your session could not be verified. Refresh the page and sign in again.';
-  if (statusCode === 404) return 'The requested record or page could not be found. Refresh the page and try again.';
-  if (statusCode >= 500) return `The server encountered an unexpected error (HTTP ${statusCode}). Refresh the record list before retrying. If the problem continues, share this message with the administrator.`;
-  return `The request could not be completed (HTTP ${statusCode}). Review the form fields and try again.`;
+  if (statusCode === 404) return 'The requested record or page could not be found (404). Return to the workspace or refresh and try again.';
+  if (statusCode === 408) return 'The request took too long to respond. Check your internet connection and try again.';
+  if (statusCode === 413) return 'The uploaded file is too large. Choose a file smaller than 5 MB and retry.';
+  if (statusCode >= 500) return `The server encountered a temporary error (HTTP ${statusCode}). Refresh or try again in a moment.`;
+  return `The request could not be completed (HTTP ${statusCode}). Review the details and try again.`;
 }
 
 const listCache = new Map();
@@ -99,24 +101,61 @@ export function invalidateApiCache(prefix = '') {
   }
 }
 
-export async function api(path, { token, ...options } = {}) {
+export async function api(path, { token, timeoutMs = 15000, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const csrf = document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1];
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const callerSignal = options.signal;
+  const abortFromCaller = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener('abort', abortFromCaller, { once: true });
+  }
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
+
   let response;
   try {
     response = await fetch(`${base}${path}`, {
       ...options,
+      signal: controller.signal,
       credentials: 'include',
       headers: { ...(!isFormData ? { 'Content-Type': 'application/json' } : {}), ...(csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-CSRFToken': decodeURIComponent(csrf) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options?.headers },
     });
   } catch (error) {
-    if (error?.name === 'AbortError') throw error;
-    throw new Error('Could not reach the ERP server. Check that the API is running, then refresh the page and retry.');
+    if (error?.name === 'AbortError' && !timedOut) throw error;
+    const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (browserOffline && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mit:network-offline'));
+    }
+    const netError = new Error(
+      timedOut
+        ? 'Request timed out. Check your internet connection and try again.'
+        : browserOffline
+          ? 'No internet connection. Turn on Wi-Fi or mobile data and try again.'
+          : 'Could not reach the ERP server. Check your internet connection or try again shortly.'
+    );
+    netError.status = timedOut ? 408 : 0;
+    netError.isOffline = browserOffline;
+    netError.isNetworkError = true;
+    throw netError;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener('abort', abortFromCaller);
   }
 
   const body = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw new Error(formatApiError(body, response.status, response.headers.get('Retry-After')));
+  if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/auth/session/') && !path.startsWith('/auth/me/') && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mit:auth-expired'));
+    }
+    const err = new Error(formatApiError(body, response.status, response.headers.get('Retry-After')));
+    err.status = response.status;
+    err.body = body;
+    throw err;
+  }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) invalidateApiCache();
   return body;
 }

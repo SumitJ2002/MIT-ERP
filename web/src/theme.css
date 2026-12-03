@@ -1,23 +1,37 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap');
 
 :root {
-  --mit-orange: #ef8722;
-  --mit-orange-hover: #dc7414;
-  --mit-orange-tint: #fff1df;
-  --mit-charcoal: #292a2c;
-  --mit-charcoal-soft: #414244;
-  --mit-ink: #25282b;
-  --mit-muted: #7c8287;
-  --mit-line: #e7e5e1;
-  --mit-canvas: #f6f5f2;
+  --mit-orange: #ec6502;
+  --mit-orange-hover: #bb5002;
+  --mit-orange-dark: #963f00;
+  --mit-orange-soft: #e9a97d;
+  --mit-orange-tint: #ffeddf;
+  --mit-charcoal: #1d1d1d;
+  --mit-charcoal-deep: #171717;
+  --mit-charcoal-soft: #4c4c4c;
+  --mit-emerald: #143b35;
+  --mit-emerald-tint: #e8f2ef;
+  --mit-ink: #171717;
+  --mit-muted: #6f6d69;
+  --mit-line: #e7e3dc;
+  --mit-canvas: #f8f7f4;
   --mit-surface: #ffffff;
-  --mit-success: #2f8a5f;
+  --mit-success: #143b35;
   --mit-radius-sm: 8px;
   --mit-radius: 14px;
   --mit-radius-lg: 20px;
-  --mit-shadow: 0 10px 28px rgb(37 40 43 / 7%);
-  --mit-shadow-raised: 0 18px 48px rgb(37 40 43 / 14%);
-  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  --mit-shadow: 0 6px 20px rgb(23 23 23 / 6%);
+  --mit-shadow-raised: 0 18px 44px rgb(23 23 23 / 14%);
+  --bs-primary: #ec6502;
+  --bs-primary-rgb: 236, 101, 2;
+  --bs-link-color: #bb5002;
+  --bs-link-color-rgb: 187, 80, 2;
+  --bs-link-hover-color: #ec6502;
+  --bs-link-hover-color-rgb: 236, 101, 2;
+  --bs-body-font-family: 'Inter', 'Segoe UI', sans-serif;
+  --bs-body-color: #171717;
+  --bs-body-bg: #f8f7f4;
+  font-family: 'Inter', 'Segoe UI', sans-serif;
   color: var(--mit-ink);
   background: var(--mit-canvas);
   font-synthesis: none;
@@ -25,7 +39,6 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 0; min-height: 100vh; min-height: 100dvh; background: var(--mit-canvas); }
+body { margin: 0; min-width: 0; min-height: 100vh; min-height: 100dvh; background: var(--mit-canvas); color: var(--mit-ink); }
 button, input, select, textarea { font: inherit; }
-h1, h2, h3, h4 { font-family: 'Manrope', 'Segoe UI', sans-serif; }
-
+h1, h2, h3, h4 { font-family: 'Manrope', 'Inter', 'Segoe UI', sans-serif; }

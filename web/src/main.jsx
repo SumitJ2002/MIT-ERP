@@ -5,5 +5,12 @@ import './theme.css';
 import './style.css';
 import './modal.css';
 import App from './App.jsx';
+import { AppErrorBoundary } from './shared.jsx';
 
-createRoot(document.getElementById('root')).render(<React.StrictMode><App /></React.StrictMode>);
+createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
+  </React.StrictMode>
+);
