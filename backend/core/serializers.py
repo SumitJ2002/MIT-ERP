@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from .batch_sync import ensure_session_attendance_defaults, student_edit_window_state
+from .batch_sync import ensure_session_attendance_defaults, get_available_alternate_faculty, student_edit_window_state
 from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
 
 User = get_user_model()
@@ -649,10 +649,13 @@ class ClassSessionSerializer(serializers.ModelSerializer):
     department_name=serializers.SerializerMethodField()
     faculty_names=serializers.SerializerMethodField()
     session_status=serializers.SerializerMethodField()
+    alternate_faculty_name=serializers.CharField(source="alternate_faculty.name",read_only=True,allow_null=True)
+    faculty_marked_by_name=serializers.SerializerMethodField()
+    can_mark_faculty=serializers.SerializerMethodField()
     class Meta:
         model=ClassSession
         fields="__all__"
-        read_only_fields=["created_by"]
+        read_only_fields=["created_by","faculty_marked_by","faculty_marked_at"]
     def get_department_name(self, session):
         if session.batch_id and session.batch.course_id and session.batch.course.department_id:
             return session.batch.course.department.name
@@ -662,6 +665,44 @@ class ClassSessionSerializer(serializers.ModelSerializer):
     def get_session_status(self, session):
         state = student_edit_window_state(session)
         return "PLANNED" if state == "UPCOMING" else "ONGOING" if state == "ACTIVE" else "COMPLETED"
+    def get_faculty_marked_by_name(self, session):
+        marker = getattr(session, "faculty_marked_by", None)
+        if not marker:
+            return None
+        full = f"{marker.first_name} {marker.last_name}".strip()
+        return full or marker.username
+    def get_can_mark_faculty(self, session):
+        request = self.context.get("request")
+        if not request or not request.user.is_authenticated:
+            return False
+        if request.user.role in ("ADMIN", "FACULTY"):
+            return True
+        if request.user.role == "STUDENT":
+            return student_edit_window_state(session) == "ACTIVE"
+        return False
+    def validate(self, attrs):
+        faculty_status = attrs.get("faculty_status", getattr(self.instance, "faculty_status", ClassSession.FacultyStatus.PRESENT))
+        alt = attrs.get("alternate_faculty", getattr(self.instance, "alternate_faculty", None))
+        if faculty_status != ClassSession.FacultyStatus.ABSENT:
+            attrs["alternate_faculty"] = None
+        elif alt is not None:
+            if not alt.is_active:
+                raise serializers.ValidationError({"alternate_faculty": "Choose an active faculty member as alternate."})
+            if self.instance:
+                avail_ids = {item["id"] for item in get_available_alternate_faculty(self.instance)}
+                if alt.id not in avail_ids:
+                    raise serializers.ValidationError({"alternate_faculty": "Selected faculty is not available at this session time."})
+        return attrs
+    def update(self, instance, validated_data):
+        touch_faculty = any(field in validated_data for field in ("faculty_status", "alternate_faculty"))
+        session = super().update(instance, validated_data)
+        if touch_faculty:
+            request = self.context.get("request")
+            actor = request.user if request and request.user.is_authenticated else None
+            session.faculty_marked_by = actor
+            session.faculty_marked_at = timezone.now()
+            session.save(update_fields=["faculty_marked_by", "faculty_marked_at"])
+        return session
 
 class AttendanceSerializer(serializers.ModelSerializer):
     enrollment_module=serializers.PrimaryKeyRelatedField(queryset=EnrollmentModule.objects.select_related("batch").all(),required=False,allow_null=True)

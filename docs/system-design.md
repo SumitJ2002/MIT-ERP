@@ -1,4 +1,4 @@
-# MIT Student ERP — Enrollment and Attendance Design
+# MIT-ERP — Enrollment and Attendance Design
 
 ## Core rule
 

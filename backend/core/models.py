@@ -137,8 +137,15 @@ class EnrollmentModule(models.Model):
     def __str__(self): return f"{self.enrollment.student.name} — {self.module.name}"
 
 class ClassSession(models.Model):
+    class FacultyStatus(models.TextChoices):
+        PRESENT="PRESENT","Present"
+        ABSENT="ABSENT","Absent"
     batch=models.ForeignKey(Batch,on_delete=models.PROTECT,related_name="sessions"); date=models.DateField(db_index=True); starts_at=models.TimeField(); ends_at=models.TimeField()
     topic=models.CharField(max_length=250,blank=True); notes=models.TextField(blank=True); remarks=models.TextField(blank=True); created_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
+    faculty_status=models.CharField(max_length=10,choices=FacultyStatus.choices,default=FacultyStatus.PRESENT,db_index=True)
+    alternate_faculty=models.ForeignKey(Faculty,null=True,blank=True,on_delete=models.SET_NULL,related_name="substitute_sessions")
+    faculty_marked_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,blank=True,on_delete=models.SET_NULL,related_name="marked_faculty_sessions")
+    faculty_marked_at=models.DateTimeField(null=True,blank=True)
     class Meta:
         ordering=["date","starts_at"]
         indexes=[

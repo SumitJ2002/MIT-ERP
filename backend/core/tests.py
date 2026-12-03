@@ -204,6 +204,93 @@ class AttendanceWorkflowTests(TestCase):
             self.assertEqual(fac_res.status_code, 200)
             self.assertEqual(fac_res.data["status"], "LATE")
 
+    def test_session_details_and_faculty_absent_alternate_workflow(self):
+        tz = timezone.get_current_timezone()
+        active_now = timezone.make_aware(datetime(2026, 12, 5, 10, 30), tz)
+        after_end = timezone.make_aware(datetime(2026, 12, 5, 12, 0), tz)
+
+        session = ClassSession.objects.create(
+            batch=self.batch, date=date(2026, 12, 5), starts_at=time(10, 0), ends_at=time(11, 0), topic="Graphs", created_by=self.admin
+        )
+        alt_free_user = User.objects.create_user(username="fac_alt", email="alt@example.test", password="safe-test-password", role=User.Role.FACULTY)
+        alt_free = Faculty.objects.create(user=alt_free_user, name="Prof. Alternate", department="AI & Data")
+        busy_user = User.objects.create_user(username="fac_busy", email="busy@example.test", password="safe-test-password", role=User.Role.FACULTY)
+        busy_fac = Faculty.objects.create(user=busy_user, name="Prof. Busy", department="AI & Data")
+        busy_batch = Batch.objects.create(course=self.course, module=self.other_module, name="Concurrent Batch", start_date=date(2026, 12, 1), status=Batch.Status.ACTIVE)
+        busy_batch.faculty.add(busy_fac)
+        ClassSession.objects.create(
+            batch=busy_batch, date=date(2026, 12, 5), starts_at=time(10, 15), ends_at=time(11, 15), topic="Busy Slot", created_by=self.admin
+        )
+
+        stu_client = APIClient()
+        stu_client.force_authenticate(self.student1_user)
+        outsider_client = APIClient()
+        outsider_client.force_authenticate(self.outsider_user)
+
+        with patch("core.batch_sync.timezone.now", return_value=active_now):
+            details_res = stu_client.get(f"/api/v1/sessions/{session.id}/details/")
+            self.assertEqual(details_res.status_code, 200)
+            self.assertEqual(details_res.data["session"]["faculty_status"], "PRESENT")
+            avail_ids = [item["id"] for item in details_res.data["available_alternate_faculty"]]
+            self.assertIn(alt_free.id, avail_ids)
+            self.assertNotIn(self.faculty.id, avail_ids)
+            self.assertNotIn(busy_fac.id, avail_ids)
+            self.assertTrue(details_res.data["permissions"]["can_mark_faculty"])
+            self.assertTrue(details_res.data["permissions"]["can_mark_own_attendance"])
+
+            # Selecting a busy faculty is rejected
+            bad_alt = stu_client.post(
+                f"/api/v1/sessions/{session.id}/faculty-attendance/",
+                {"faculty_status": "ABSENT", "alternate_faculty": busy_fac.id},
+                format="json",
+            )
+            self.assertEqual(bad_alt.status_code, 400)
+
+            # Student marks faculty absent and chooses available alternate faculty
+            ok_alt = stu_client.post(
+                f"/api/v1/sessions/{session.id}/faculty-attendance/",
+                {"faculty_status": "ABSENT", "alternate_faculty": alt_free.id},
+                format="json",
+            )
+            self.assertEqual(ok_alt.status_code, 200)
+            self.assertEqual(ok_alt.data["session"]["faculty_status"], "ABSENT")
+            self.assertEqual(ok_alt.data["session"]["alternate_faculty"], alt_free.id)
+            self.assertEqual(ok_alt.data["session"]["alternate_faculty_name"], "Prof. Alternate")
+
+            # Student marks own attendance only, blocked on peer
+            own_att = next(row for row in ok_alt.data["attendance"] if row["is_own"])
+            peer_att = next(row for row in ok_alt.data["attendance"] if not row["is_own"])
+            self.assertEqual(stu_client.patch(f"/api/v1/attendance/{own_att['id']}/", {"status": "PRESENT"}, format="json").status_code, 200)
+            self.assertEqual(stu_client.patch(f"/api/v1/attendance/{peer_att['id']}/", {"status": "PRESENT"}, format="json").status_code, 403)
+
+            # Non-enrolled student cannot mark faculty absent
+            self.assertEqual(
+                outsider_client.post(f"/api/v1/sessions/{session.id}/faculty-attendance/", {"faculty_status": "ABSENT"}, format="json").status_code,
+                403,
+            )
+
+            # Alternate faculty can view session details
+            alt_client = APIClient()
+            alt_client.force_authenticate(alt_free_user)
+            self.assertEqual(alt_client.get(f"/api/v1/sessions/{session.id}/details/").status_code, 200)
+
+        # Student blocked from marking faculty after session ends, Admin can restore to PRESENT
+        with patch("core.batch_sync.timezone.now", return_value=after_end):
+            self.assertEqual(
+                stu_client.post(f"/api/v1/sessions/{session.id}/faculty-attendance/", {"faculty_status": "ABSENT"}, format="json").status_code,
+                403,
+            )
+            admin_client = APIClient()
+            admin_client.force_authenticate(self.admin)
+            restore_res = admin_client.post(
+                f"/api/v1/sessions/{session.id}/faculty-attendance/",
+                {"faculty_status": "PRESENT"},
+                format="json",
+            )
+            self.assertEqual(restore_res.status_code, 200)
+            self.assertEqual(restore_res.data["session"]["faculty_status"], "PRESENT")
+            self.assertIsNone(restore_res.data["session"]["alternate_faculty"])
+
 
 class BatchAutoSessionAndValidationTests(TestCase):
     def setUp(self):

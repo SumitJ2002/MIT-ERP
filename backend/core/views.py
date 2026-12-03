@@ -7,6 +7,8 @@ from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.text import slugify
 import secrets
 import re
@@ -21,7 +23,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
-from .batch_sync import ensure_session_attendance_defaults, student_edit_window_state, sync_due_batches
+from .batch_sync import ensure_session_attendance_defaults, get_available_alternate_faculty, student_edit_window_state, sync_due_batches
 from .permissions import AdminOrReadOnly
 from .serializers import AttendanceSerializer, BatchSerializer, ClassSessionSerializer, CourseModulePackageSerializer, CourseModuleSerializer, CourseSerializer, DepartmentSerializer, EnrollmentSerializer, FacultySerializer, FeeRecordSerializer, PaymentSerializer, StudentSerializer, sync_fee_record_status
 
@@ -337,14 +339,23 @@ class DepartmentViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, viewsets.Mo
     search_fields=["name","description"]
     filterset_fields=["is_active"]
 
+def _user_teaches_session(user, session=None, batch=None):
+    target_batch = batch or getattr(session, "batch", None)
+    if target_batch and target_batch.faculty.filter(user=user).exists():
+        return True
+    alt = getattr(session, "alternate_faculty", None)
+    return bool(alt and alt.user_id == user.id)
+
+
 class AssignedTeachingPermission(permissions.BasePermission):
     def has_permission(self, request, view):
         if not request.user.is_authenticated: return False
         return request.method in permissions.SAFE_METHODS or request.user.role in ("ADMIN", "FACULTY")
     def has_object_permission(self, request, view, obj):
         if request.method in permissions.SAFE_METHODS or request.user.role == "ADMIN": return True
-        batch = getattr(obj, "batch", None) or getattr(getattr(obj, "session", None), "batch", None)
-        return bool(batch and batch.faculty.filter(user=request.user).exists())
+        session = obj if isinstance(obj, ClassSession) else getattr(obj, "session", None)
+        batch = getattr(obj, "batch", None) or getattr(session, "batch", None)
+        return _user_teaches_session(request.user, session=session, batch=batch)
 
 class AttendancePermission(permissions.BasePermission):
     def has_permission(self, request, view):
@@ -359,9 +370,10 @@ class AttendancePermission(permissions.BasePermission):
     def has_object_permission(self, request, view, obj):
         if request.user.role == "ADMIN":
             return True
-        batch = getattr(obj, "batch", None) or getattr(getattr(obj, "session", None), "batch", None)
+        session = getattr(obj, "session", None)
+        batch = getattr(obj, "batch", None) or getattr(session, "batch", None)
         if request.user.role == "FACULTY":
-            return bool(batch and batch.faculty.filter(user=request.user).exists())
+            return _user_teaches_session(request.user, session=session, batch=batch)
         if request.user.role == "STUDENT":
             own_user_id = None
             if obj.enrollment_module_id and obj.enrollment_module.enrollment_id and obj.enrollment_module.enrollment.student_id:
@@ -381,11 +393,11 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
     permission_classes=[AssignedTeachingPermission]
     filterset_fields=["batch","date"]
     def get_queryset(self):
-        if getattr(self, "action", None) in ("list", "retrieve"):
+        if getattr(self, "action", None) in ("list", "retrieve", "details"):
             sync_due_batches(actor=self.request.user)
-        qs=ClassSession.objects.select_related("batch","batch__course","batch__course__department","batch__module").prefetch_related("batch__faculty")
+        qs=ClassSession.objects.select_related("batch","batch__course","batch__course__department","batch__module","alternate_faculty","faculty_marked_by").prefetch_related("batch__faculty")
         if self.request.user.role=="STUDENT": return qs.filter(batch__module_enrollments__enrollment__student__user=self.request.user).distinct()
-        if self.request.user.role=="FACULTY": return qs.filter(batch__faculty__user=self.request.user).distinct()
+        if self.request.user.role=="FACULTY": return qs.filter(Q(batch__faculty__user=self.request.user)|Q(alternate_faculty__user=self.request.user)).distinct()
         return qs
     def perform_create(self, serializer):
         batch=serializer.validated_data["batch"]
@@ -395,10 +407,120 @@ class ClassSessionViewSet(viewsets.ModelViewSet):
         bump_cache("attendance")
     def perform_update(self, serializer):
         batch=serializer.validated_data.get("batch", serializer.instance.batch)
-        if self.request.user.role == "FACULTY" and not batch.faculty.filter(user=self.request.user).exists(): raise PermissionDenied("You can only update sessions for your assigned batches.")
+        if self.request.user.role == "FACULTY" and not _user_teaches_session(self.request.user, session=serializer.instance, batch=batch): raise PermissionDenied("You can only update sessions for your assigned batches.")
         session=serializer.save()
         ensure_session_attendance_defaults(session, self.request.user)
         bump_cache("attendance")
+    def _build_details_payload(self, session, request):
+        window_state = student_edit_window_state(session)
+        if window_state != "UPCOMING":
+            ensure_session_attendance_defaults(session, request.user)
+        att_qs = (
+            Attendance.objects.filter(session=session)
+            .select_related(
+                "session__batch__module",
+                "session__batch__course__department",
+                "enrollment_module__enrollment__student__user",
+                "enrollment_module__module",
+                "enrollment_module__batch",
+                "enrollment__student__user",
+            )
+            .prefetch_related("session__batch__faculty")
+        )
+        serialized_att = AttendanceSerializer(att_qs, many=True, context={"request": request}).data
+        serialized_att.sort(key=lambda row: (not bool(row.get("is_own")), (row.get("student_name") or "").lower(), row.get("id") or 0))
+        summary = {
+            "total": len(serialized_att),
+            "present": sum(1 for row in serialized_att if row.get("status") == "PRESENT"),
+            "absent": sum(1 for row in serialized_att if row.get("status") == "ABSENT"),
+            "late": sum(1 for row in serialized_att if row.get("status") == "LATE"),
+            "leave": sum(1 for row in serialized_att if row.get("status") == "LEAVE"),
+        }
+        is_student_enrolled = bool(
+            request.user.role == "STUDENT"
+            and session.batch_id
+            and EnrollmentModule.objects.filter(
+                batch_id=session.batch_id,
+                enrollment__status=Enrollment.Status.ACTIVE,
+                enrollment__student__user=request.user,
+            ).exists()
+        )
+        is_teaching = request.user.role == "FACULTY" and _user_teaches_session(request.user, session=session)
+        can_mark_faculty = request.user.role == "ADMIN" or is_teaching or (is_student_enrolled and window_state == "ACTIVE")
+        can_mark_own_attendance = bool(is_student_enrolled and window_state == "ACTIVE" and any(row.get("is_own") for row in serialized_att))
+        can_mark_all_attendance = bool((request.user.role == "ADMIN" or is_teaching) and window_state != "UPCOMING")
+        return {
+            "session": ClassSessionSerializer(session, context={"request": request}).data,
+            "attendance": serialized_att,
+            "summary": summary,
+            "available_alternate_faculty": get_available_alternate_faculty(session),
+            "permissions": {
+                "window_state": window_state,
+                "is_student_enrolled": is_student_enrolled,
+                "can_mark_faculty": can_mark_faculty,
+                "can_mark_own_attendance": can_mark_own_attendance,
+                "can_mark_all_attendance": can_mark_all_attendance,
+            },
+        }
+
+    @action(detail=True, methods=["get"], url_path="details")
+    def details(self, request, pk=None):
+        session = self.get_object()
+        return Response(self._build_details_payload(session, request), status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="faculty-attendance", permission_classes=[permissions.IsAuthenticated])
+    def faculty_attendance(self, request, pk=None):
+        session = get_object_or_404(
+            ClassSession.objects.select_related(
+                "batch", "batch__course", "batch__course__department", "batch__module", "alternate_faculty", "faculty_marked_by"
+            ).prefetch_related("batch__faculty"),
+            pk=pk,
+        )
+        window_state = student_edit_window_state(session)
+        if request.user.role == "STUDENT":
+            enrolled = EnrollmentModule.objects.filter(
+                batch_id=session.batch_id,
+                enrollment__status=Enrollment.Status.ACTIVE,
+                enrollment__student__user=request.user,
+            ).exists()
+            if not enrolled:
+                raise PermissionDenied("You are not enrolled in this session's batch.")
+            if window_state == "UPCOMING":
+                raise PermissionDenied("Faculty status can only be updated once the session has started.")
+            if window_state == "ENDED":
+                raise PermissionDenied("This session has ended. Ask faculty or admin to update faculty details.")
+        elif request.user.role == "FACULTY":
+            if not _user_teaches_session(request.user, session=session):
+                raise PermissionDenied("You can only update sessions for your assigned batches.")
+        elif request.user.role != "ADMIN":
+            raise PermissionDenied("Permission denied.")
+
+        next_status = str(request.data.get("faculty_status") or "").upper()
+        if next_status not in (ClassSession.FacultyStatus.PRESENT, ClassSession.FacultyStatus.ABSENT):
+            return Response({"faculty_status": "Choose PRESENT or ABSENT."}, status=status.HTTP_400_BAD_REQUEST)
+
+        next_alternate = None
+        if next_status == ClassSession.FacultyStatus.ABSENT:
+            raw_alt = request.data.get("alternate_faculty")
+            if raw_alt not in (None, "", "null"):
+                try:
+                    alt_id = int(raw_alt)
+                except (TypeError, ValueError):
+                    return Response({"alternate_faculty": "Choose a valid alternate faculty member."}, status=status.HTTP_400_BAD_REQUEST)
+                available_ids = {item["id"] for item in get_available_alternate_faculty(session)}
+                if alt_id not in available_ids:
+                    return Response({"alternate_faculty": "Selected faculty is unavailable at this session time or already assigned."}, status=status.HTTP_400_BAD_REQUEST)
+                next_alternate = Faculty.objects.filter(pk=alt_id, is_active=True).first()
+                if not next_alternate:
+                    return Response({"alternate_faculty": "Selected faculty could not be found."}, status=status.HTTP_400_BAD_REQUEST)
+
+        session.faculty_status = next_status
+        session.alternate_faculty = next_alternate
+        session.faculty_marked_by = request.user
+        session.faculty_marked_at = timezone.now()
+        session.save(update_fields=["faculty_status", "alternate_faculty", "faculty_marked_by", "faculty_marked_at"])
+        bump_cache("attendance")
+        return Response(self._build_details_payload(session, request), status=status.HTTP_200_OK)
 
 class AttendanceViewSet(viewsets.ModelViewSet):
     serializer_class=AttendanceSerializer
@@ -410,6 +532,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         qs=Attendance.objects.select_related(
             "session__batch__module",
             "session__batch__course__department",
+            "session__alternate_faculty",
             "enrollment_module__enrollment__student__user",
             "enrollment_module__module",
             "enrollment_module__batch",
@@ -421,11 +544,11 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 | Q(enrollment_module__enrollment__student__user=self.request.user)
                 | Q(enrollment__student__user=self.request.user)
             ).distinct()
-        if self.request.user.role=="FACULTY": return qs.filter(session__batch__faculty__user=self.request.user).distinct()
+        if self.request.user.role=="FACULTY": return qs.filter(Q(session__batch__faculty__user=self.request.user)|Q(session__alternate_faculty__user=self.request.user)).distinct()
         return qs
     def perform_create(self, serializer):
         session=serializer.validated_data["session"]
-        if self.request.user.role == "FACULTY" and not session.batch.faculty.filter(user=self.request.user).exists(): raise PermissionDenied("You can only mark attendance for your assigned batches.")
+        if self.request.user.role == "FACULTY" and not _user_teaches_session(self.request.user, session=session): raise PermissionDenied("You can only mark attendance for your assigned batches.")
         membership=serializer.validated_data["enrollment_module"]
         if membership.batch_id != session.batch_id: raise PermissionDenied("Attendance must match the selected module batch.")
         serializer.save(marked_by=self.request.user)
@@ -441,9 +564,9 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         if request.user.role not in ("ADMIN", "FACULTY"):
             raise PermissionDenied("Only faculty or admins can mark attendance for an entire session.")
         session_id=request.data.get("session")
-        try: session=ClassSession.objects.select_related("batch","batch__module").get(pk=session_id)
+        try: session=ClassSession.objects.select_related("batch","batch__module","alternate_faculty").get(pk=session_id)
         except (ClassSession.DoesNotExist,TypeError,ValueError): return Response({"session":"Choose a valid class session."},status=status.HTTP_400_BAD_REQUEST)
-        if request.user.role=="FACULTY" and not session.batch.faculty.filter(user=request.user).exists(): raise PermissionDenied("You can only mark attendance for your assigned batches.")
+        if request.user.role=="FACULTY" and not _user_teaches_session(request.user, session=session): raise PermissionDenied("You can only mark attendance for your assigned batches.")
         if student_edit_window_state(session) == "UPCOMING":
             raise PermissionDenied("Attendance cannot be marked for a future planned session before it starts.")
         roster=list(EnrollmentModule.objects.filter(batch=session.batch,enrollment__status="ACTIVE").select_related("enrollment__student"))

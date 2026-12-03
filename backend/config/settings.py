@@ -51,7 +51,7 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 SIMPLE_JWT = {"ACCESS_TOKEN_LIFETIME": timedelta(minutes=15), "REFRESH_TOKEN_LIFETIME": timedelta(days=7)}
-SPECTACULAR_SETTINGS = {"TITLE": "MIT Student ERP API", "VERSION": "1.0.0"}
+SPECTACULAR_SETTINGS = {"TITLE": "MIT-ERP API", "VERSION": "1.0.0"}
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("WEB_ORIGIN", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:5175,http://127.0.0.1:5175").split(",") if origin.strip()]
 CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS

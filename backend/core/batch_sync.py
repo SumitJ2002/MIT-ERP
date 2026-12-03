@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
-from .models import Attendance, Batch, ClassSession, Enrollment, EnrollmentModule
+from .models import Attendance, Batch, ClassSession, Enrollment, EnrollmentModule, Faculty
 
 WEEKDAY_MAP = {
     "mon": 0, "monday": 0,
@@ -35,6 +35,57 @@ def student_edit_window_state(session, now=None):
     if current > end_dt:
         return "ENDED"
     return "ACTIVE"
+
+
+def _sessions_overlap(start_a, end_a, start_b, end_b):
+    if not (start_a and end_a and start_b and end_b):
+        return False
+
+    def to_range(start_t, end_t):
+        start_m = start_t.hour * 60 + start_t.minute
+        end_m = end_t.hour * 60 + end_t.minute
+        if end_m <= start_m:
+            end_m += 24 * 60
+        return start_m, end_m
+
+    sa, ea = to_range(start_a, end_a)
+    sb, eb = to_range(start_b, end_b)
+    return sa < eb and sb < ea
+
+
+def get_available_alternate_faculty(session):
+    if not session or not session.batch_id:
+        return []
+    regular_ids = set(session.batch.faculty.values_list("id", flat=True))
+    busy_ids = set()
+    same_day_sessions = (
+        ClassSession.objects.filter(date=session.date)
+        .exclude(pk=session.pk)
+        .prefetch_related("batch__faculty")
+    )
+    for other in same_day_sessions:
+        if not _sessions_overlap(session.starts_at, session.ends_at, other.starts_at, other.ends_at):
+            continue
+        if other.alternate_faculty_id:
+            busy_ids.add(other.alternate_faculty_id)
+        if other.faculty_status != ClassSession.FacultyStatus.ABSENT and other.batch_id:
+            busy_ids.update(other.batch.faculty.values_list("id", flat=True))
+
+    session_dept = ""
+    if session.batch.course_id and session.batch.course.department_id:
+        session_dept = session.batch.course.department.name
+
+    candidates = list(Faculty.objects.filter(is_active=True).exclude(id__in=(regular_ids | busy_ids)))
+    candidates.sort(key=lambda fac: (fac.department != session_dept, (fac.name or "").lower(), fac.id))
+    return [
+        {
+            "id": fac.id,
+            "name": fac.name,
+            "department": fac.department or "General",
+            "same_department": bool(session_dept and fac.department == session_dept),
+        }
+        for fac in candidates
+    ]
 
 
 def ensure_session_attendance_defaults(session, actor, now=None):

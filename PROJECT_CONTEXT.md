@@ -1,10 +1,10 @@
-# MIT Student ERP — Project Handoff
+# MIT-ERP — Project Handoff
 
 This file captures the project and conversation context needed to continue work in another session or on another device. Read it together with `README.md` and `docs/system-design.md`.
 
 ## Project overview
 
-MIT Student ERP is a student and training management system with:
+MIT-ERP is a student and training management system with:
 
 - Django and Django REST Framework API in `backend/`
 - React/Vite Progressive Web App (PWA) in `web/`
@@ -50,7 +50,7 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - SQLite was used temporarily during the initial startup, then removed. The project is now configured and migrated for MySQL; no SQLite database should be used for the running app.
 - One web server should be live on port 5174. Port 5175 was stopped as a duplicate. Django API runs on port 8000.
 - The local web admin account was set to username `admin`, email `datascience.milestone@gmail.com`, and password `admin` at the user's request. This is for local development only. Recreate/reset it if using a different database.
-- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0019` applied. `backend/core/management/commands/seed_demo_data.py` wipes non-admin records (preserving the active `admin` superuser) and seeds realistic synthetic demo data (departments, faculty, courses, modules, packages, batches, students, enrollments, fees, payments, sessions, and attendance).
+- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0020` applied. `backend/core/management/commands/seed_demo_data.py` wipes non-admin records (preserving the active `admin` superuser) and seeds realistic synthetic demo data (departments, faculty, courses, modules, packages, batches, students, enrollments, fees, payments, sessions, and attendance).
 
 ## Recent changes
 
@@ -91,13 +91,24 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - **Automated Session Sync & Attendance Windows**: Added `backend/core/batch_sync.py` (`sync_due_batches`, `session_window_bounds`, `student_edit_window_state`, `ensure_session_attendance_defaults`) and `manage.py sync_sessions`, plus migrations `0012`–`0014` (`Attendance.status`, `Batch.status`, `ClassSession.remarks`) so due batch sessions auto-generate, default attendance initializes cleanly, and students can update their own attendance only within the active session edit window.
 - **Course Packages, Discounts & Fees UI**: Migrations `0015`–`0017` move pricing to course/module packages (`CourseModulePackage.courses`, fees, and occasion discounts); `backend/core/serializers.py` and `backend/core/tests.py` cover multi-course packages, deferred student enrollments, and course-level payment status updates.
 - **Database & Query Optimization**: Migrations `0018_optimize_model_indexes_and_ordering` and `0019_optimize_ordering_indexes_and_constraints` add model indexes, constraints, and ordering optimizations alongside query preloading in `backend/core/views.py`.
-- **Attendance Report Dashboard**: Added `AttendanceReportView` (`web/src/App.jsx`) with KPI cards, SVG charts/progress rings, period tabs, department/batch filters, and drilldown rows.
+- **Attendance Report Analytics**: `AttendanceReportDashboard` (`web/src/App.jsx`) renders on **Overview** (`OverviewDashboard`) directly below the Attendance & Fees summary cards, featuring period toggles, cascading `Filter`, CSV export, 5 clickable KPI cards with sparklines & drilldowns, SVG Trend/Donut charts, batch comparison bars, and student regularity watchlists, plus an **Open attendance** button linking to **Attendance**.
+- **Session Details, Faculty Substitute & Self-Attendance (`0020`)**:
+  - `backend/core/models.py` & `backend/core/migrations/0020_classsession_alternate_faculty_and_more.py`: Added `ClassSession.faculty_status` (`PRESENT`/`ABSENT`), `alternate_faculty`, `faculty_marked_by`, and `faculty_marked_at`.
+  - `backend/core/batch_sync.py`, `backend/core/serializers.py`, `backend/core/views.py`: Added `get_available_alternate_faculty`, `GET /api/sessions/<id>/details/`, and `POST /api/sessions/<id>/faculty-attendance/`. Session details expose full student Present/Absent lists, faculty attendance status, available alternate faculty, and edit-window checks. Students can mark an unavailable instructor `ABSENT`, select an available alternate faculty member, and update only their own attendance within the active session window.
+  - `web/src/App.jsx`: Added inline `SessionDetailsPanel` on **Attendance -> Calendar**; clicking any session/details link across Overview, Batches, All sessions, Calendar, or Table navigates directly to **Attendance -> Calendar** with that session's date auto-selected. Attendance Calendar day batch cards and Attendance Table register cells are read-only with `Session details` links for viewing and marking attendance.
+- **Fees & Sessions UI Enhancements**:
+  - Added cascading `Filter` (`Department -> Faculty -> Batch -> Module -> Student`) to `FeesView` and `TransactionsView`.
+  - Placed `All sessions` first under `Batches & Sessions`, removed Year/Month/Week accordions in favor of `Department -> Batch -> sessions`, added a Calendar date filter popover (`All dates` / `Selected month` / `Today` + session dots), and sorted `All sessions` newest-first in `Planned -> Ongoing -> Completed` sequence; `AttendanceCalendar` tracks the live India date (`useTodayIso`) and re-selects `Today` on returning to the current month.
+- **Portaled Dropdowns & Z-Index Layering (`web/src/App.jsx`, `web/src/style.css`)**:
+  - Refactored `ThemedSelect` and `DepartmentSelect` (`useFloatingMenuStyle` + `createPortal(..., document.body)`, `data-portal-dropdown="true"`) so dropdown menus position with `position: fixed`, flip above triggers near viewport edges, reposition on scroll, and never get clipped inside `.ses-filter-popover` or scrollable `.create-card` modals. Updated `useDismissOnOutsideClick` to ignore portaled dropdown clicks so sub-filter selections keep parent filter popovers open.
+  - Unified layering so sticky `.topbar` (`z-index: 100`) stays above page dropdowns (`80`) and filter popovers (`60`), while modals (`1050`), modal dropdowns (`1090`), mobile bottom nav (`1060`), mobile sidebar (`1100`), and toasts (`1200`) layer cleanly.
+- **MIT-ERP Rebranding**: Renamed application `<title>`, splash screen, sidebar/login headings, PWA manifest (`MIT-ERP`), package metadata (`mit-erp-web`), OpenAPI title (`MIT-ERP API`), and docs to **MIT-ERP** (keeping MySQL schema `mit_student_erp` intact).
 - **Mobile App-Style Responsive UI (`web/src/App.jsx`, `web/src/style.css`, `web/src/modal.css`, `web/src/theme.css`)**:
   - Viewport-scaled typography and SVG `iconPaths` (`--ui-icon-scale`) with icons across stats, cards, filters, forms, and actions.
   - Frosted single-row mobile topbar (`<= 768px`) with working `.workspace-dropdown` switcher next to the menu button and a fixed 5-tab `.mobile-bottom-nav`.
   - Swipe-down-to-close mobile modal sheets (`SwipeModalBackdrop`) covering `.topbar` down to `.mobile-bottom-nav`, overflow-safe Calendar/Table/Report/Badges grids, rim-locked `60x60px` profile avatar + badge, and unified `100dvh` / dark-canvas `.login-screen` rules eliminating any bottom white strip on narrow mobile screens.
 
-Verified `.\.venv\Scripts\python.exe backend\manage.py test core --verbosity 2` (`19/19` tests passing) and `npm --prefix web run build`.
+Verified `.\.venv\Scripts\python.exe backend\manage.py test core --verbosity 2` (`20/20` tests passing) and `npm --prefix web run build`.
 
 ## Run locally
 
@@ -129,7 +140,7 @@ The user then asked how to model students who have a home department while choos
 
 In earlier passes, the user asked to reset non-admin data and seed dummy data, integrate backend throttling and frontend debouncing/throttling, fetch and display live batch details (faculty teaching and student count/list) in the Session form, organize batches and sessions department-wise, merge Batches and Sessions into a unified `Batches & Sessions` workspace with matching filter popovers, animate status tab selections and page/panel transitions, and update **Attendance** so both **Calendar** and **Table** views display **batches** and batch student registers.
 
-In the latest passes, the project consolidated mobile support into the installable `web/` PWA (removing `mobile/`), added `batch_sync` session automation, multi-course packages/discounts and optimized DB indexes (`0012`–`0019`), added an Attendance Report dashboard and `seed_demo_data` management command, and overhauled the mobile responsive UI (adaptive icon/font scaling, frosted topbar + workspace dropdown, 5-tab bottom bar, swipe-down full-top modal sheets, overflow-free Calendar/Table/Report/Badges/Profile views, and full-height `100dvh` login framing).
+In the latest passes, the project consolidated mobile support into the installable `web/` PWA (removing `mobile/`), added `batch_sync` session automation, multi-course packages/discounts and optimized DB indexes (`0012`–`0019`), added an Attendance Report dashboard and `seed_demo_data` management command, and overhauled the mobile responsive UI (adaptive icon/font scaling, frosted topbar + workspace dropdown, 5-tab bottom bar, swipe-down full-top modal sheets, overflow-free Calendar/Table/Report/Badges/Profile views, and full-height `100dvh` login framing). Afterward, the project added Fees/Transactions cascading filters, expanded `All sessions` (`Planned -> Ongoing -> Completed`, newest-first) with Calendar filtering, live current-date calendar selection, inline **Attendance -> Calendar** session details with faculty absence/alternate faculty tracking and student self-only attendance (`0020`), moved the Attendance **Report** dashboard onto **Overview**, fixed portaled sub-dropdown clipping and sticky header `z-index` layering, and renamed the project branding to **MIT-ERP**.
 
 ## Known follow-up considerations
 

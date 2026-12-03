@@ -1,4 +1,4 @@
-# MIT Student ERP
+# MIT-ERP
 
 Shared student and training management system. The responsive React/Vite Progressive Web App (PWA) and Django REST API share one backend and database across desktop and mobile devices.
 

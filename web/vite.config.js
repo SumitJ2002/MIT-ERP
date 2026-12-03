@@ -7,8 +7,8 @@ export default defineConfig({
       registerType: 'prompt',
       manifest: {
         id: '/',
-        name: 'MIT Student ERP',
-        short_name: 'MIT ERP',
+        name: 'MIT-ERP',
+        short_name: 'MIT-ERP',
         description: 'Milestone Institute of Technology — Student, Faculty, Batch & Attendance Management Portal',
         theme_color: '#292a2c',
         background_color: '#f6f5f2',
