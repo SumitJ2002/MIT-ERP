@@ -2022,7 +2022,7 @@ export default function App() {
   if (!authenticated) return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} /><main className="login-screen"><PwaBanners pwa={pwa} />
     {authMode === 'login' && (
       <form className="login-card" onSubmit={login}>
-        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
+        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp" /><img src="/mit-header-logo.webp" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
         {resetNotice && <div className="alert alert-success py-2 px-3 mt-3 mb-0" style={{ fontSize: 13 }}>{resetNotice}</div>}
         <label className="form-label mt-4">Username</label><input className="form-control" name="username" autoComplete="username" required />
         <label className="form-label mt-3">Password</label><input className="form-control" name="password" type="password" autoComplete="current-password" required />
@@ -2036,7 +2036,7 @@ export default function App() {
     )}
     {authMode === 'forgot' && (
       <form className="login-card" onSubmit={requestPasswordReset}>
-        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SELF-SERVICE RECOVERY</p><h1>Reset password</h1><p className="muted">Enter your username or registered email address to request a password reset link.</p>
+        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp" /><img src="/mit-header-logo.webp" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SELF-SERVICE RECOVERY</p><h1>Reset password</h1><p className="muted">Enter your username or registered email address to request a password reset link.</p>
         {resetNotice && <div className="alert alert-info py-2 px-3 mt-3 mb-0" style={{ fontSize: 13 }}>{resetNotice}</div>}
         <label className="form-label mt-4">Username or email</label><input className="form-control" name="identifier" placeholder="e.g. username or name@example.com" required />
         <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Submitting...' : 'Send reset instructions'}</button>
@@ -2048,7 +2048,7 @@ export default function App() {
     )}
     {authMode === 'confirmReset' && (
       <form className="login-card" onSubmit={confirmPasswordReset}>
-        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SET NEW PASSWORD</p><h1>Complete reset</h1><p className="muted">Enter your reset UID, token, and a strong new password.</p>
+        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp" /><img src="/mit-header-logo.webp" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SET NEW PASSWORD</p><h1>Complete reset</h1><p className="muted">Enter your reset UID, token, and a strong new password.</p>
         <label className="form-label mt-3">UID</label><input className="form-control" name="uid" value={resetUid} onChange={e => setResetUid(e.target.value)} required />
         <label className="form-label mt-3">Reset token</label><input className="form-control" name="token" value={resetToken} onChange={e => setResetToken(e.target.value)} required />
         <label className="form-label mt-3">New password</label><input className="form-control" name="new_password" type="password" autoComplete="new-password" required />
