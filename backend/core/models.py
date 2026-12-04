@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.core.validators import MinValueValidator
@@ -8,6 +9,7 @@ from django.utils import timezone
 class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = "ADMIN", "Admin"
+        STAFF = "STAFF", "Managing Staff"
         FACULTY = "FACULTY", "Faculty"
         STUDENT = "STUDENT", "Student"
     email = models.EmailField(unique=True)
@@ -45,6 +47,23 @@ class Faculty(models.Model):
         ordering=["name","id"]
         indexes=[models.Index(fields=["is_active","department"],name="idx_faculty_active_dept")]
     def __str__(self): return self.name
+
+
+class ManagingStaff(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="staff_profile")
+    name = models.CharField(max_length=200, db_index=True)
+    mobile = models.CharField(max_length=30, blank=True)
+    email = models.EmailField(blank=True)
+    designation = models.CharField(max_length=120, blank=True, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+        indexes = [models.Index(fields=["is_active", "designation"], name="idx_staff_active_desig")]
+
+    def __str__(self):
+        return self.name
 
 class Department(models.Model):
     name=models.CharField(max_length=120,unique=True); description=models.TextField(blank=True); is_active=models.BooleanField(default=True,db_index=True)
@@ -252,3 +271,137 @@ class AuditLog(models.Model):
             models.Index(fields=["object_type","object_id"],name="idx_audit_object"),
             models.Index(fields=["created_at"],name="idx_audit_created"),
         ]
+
+
+class Announcement(models.Model):
+    class Kind(models.TextChoices):
+        NOTICE = "NOTICE", "Notice"
+        EVENT = "EVENT", "Event"
+        NEWS = "NEWS", "News"
+        HOLIDAY = "HOLIDAY", "Holiday"
+
+    class Audience(models.TextChoices):
+        ALL = "ALL", "Everyone"
+        STAFF = "STAFF", "Managing Staff"
+        FACULTY = "FACULTY", "Faculty"
+        STUDENTS = "STUDENTS", "Students"
+        BATCH = "BATCH", "Specific Batch"
+
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.NOTICE, db_index=True)
+    audience = models.CharField(max_length=12, choices=Audience.choices, default=Audience.ALL, db_index=True)
+    batch = models.ForeignKey(Batch, null=True, blank=True, on_delete=models.CASCADE, related_name="announcements")
+    event_date = models.DateField(null=True, blank=True, db_index=True)
+    is_pinned = models.BooleanField(default=False, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="announcements")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-is_pinned", "-created_at", "-id"]
+        indexes = [models.Index(fields=["is_active", "audience", "created_at"], name="idx_ann_active_aud")]
+
+    def __str__(self):
+        return self.title
+
+
+class Enquiry(models.Model):
+    class Status(models.TextChoices):
+        NEW = "NEW", "New"
+        CONTACTED = "CONTACTED", "Contacted"
+        DEMO_SCHEDULED = "DEMO_SCHEDULED", "Demo scheduled"
+        FOLLOW_UP = "FOLLOW_UP", "Follow up"
+        CONVERTED = "CONVERTED", "Converted"
+        CLOSED = "CLOSED", "Closed"
+
+    name = models.CharField(max_length=200, db_index=True)
+    phone = models.CharField(max_length=30, blank=True)
+    email = models.EmailField(blank=True)
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.SET_NULL, related_name="enquiries")
+    course = models.ForeignKey(Course, null=True, blank=True, on_delete=models.SET_NULL, related_name="enquiries")
+    source = models.CharField(max_length=80, blank=True, default="Walk-in")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.NEW, db_index=True)
+    follow_up_date = models.DateField(null=True, blank=True, db_index=True)
+    notes = models.TextField(blank=True)
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_enquiries")
+    converted_student = models.ForeignKey(Student, null=True, blank=True, on_delete=models.SET_NULL, related_name="source_enquiries")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_enquiries")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["status", "follow_up_date"], name="idx_enq_status_followup")]
+
+    def __str__(self):
+        return self.name
+
+
+class Assessment(models.Model):
+    class Kind(models.TextChoices):
+        TEST = "TEST", "Unit Test"
+        ASSIGNMENT = "ASSIGNMENT", "Assignment"
+        PROJECT = "PROJECT", "Project"
+        FINAL_EXAM = "FINAL_EXAM", "Final Exam"
+
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="assessments")
+    module = models.ForeignKey(CourseModule, null=True, blank=True, on_delete=models.SET_NULL, related_name="assessments")
+    batch = models.ForeignKey(Batch, null=True, blank=True, on_delete=models.SET_NULL, related_name="assessments")
+    title = models.CharField(max_length=200)
+    kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.TEST)
+    max_marks = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("100.00"), validators=[MinValueValidator(1)])
+    passing_marks = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("40.00"), validators=[MinValueValidator(0)])
+    held_on = models.DateField(default=timezone.localdate, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="created_assessments")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-held_on", "-id"]
+        indexes = [models.Index(fields=["course", "held_on"], name="idx_assess_course_date")]
+
+    def __str__(self):
+        return f"{self.course.name} - {self.title}"
+
+
+class AssessmentScore(models.Model):
+    assessment = models.ForeignKey(Assessment, on_delete=models.CASCADE, related_name="scores")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="assessment_scores")
+    marks_obtained = models.DecimalField(max_digits=6, decimal_places=2, validators=[MinValueValidator(0)])
+    remarks = models.CharField(max_length=300, blank=True)
+    graded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="graded_scores")
+    graded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-graded_at", "-id"]
+        constraints = [models.UniqueConstraint(fields=["assessment", "student"], name="unique_score_per_assessment_student")]
+
+    def __str__(self):
+        return f"{self.student.name} - {self.assessment.title}: {self.marks_obtained}"
+
+
+class LeaveRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    requester = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="leave_requests")
+    student = models.ForeignKey(Student, null=True, blank=True, on_delete=models.CASCADE, related_name="leave_requests")
+    faculty = models.ForeignKey(Faculty, null=True, blank=True, on_delete=models.CASCADE, related_name="leave_requests")
+    batch = models.ForeignKey(Batch, null=True, blank=True, on_delete=models.SET_NULL, related_name="leave_requests")
+    start_date = models.DateField(db_index=True)
+    end_date = models.DateField(db_index=True)
+    reason = models.TextField()
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+    review_notes = models.CharField(max_length=400, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="reviewed_leaves")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["status", "start_date"], name="idx_leave_status_start")]
+
+    def __str__(self):
+        return f"{self.requester.username} ({self.start_date} to {self.end_date})"

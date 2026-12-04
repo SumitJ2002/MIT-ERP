@@ -10,7 +10,7 @@ MIT-ERP is a student and training management system with:
 - React/Vite Progressive Web App (PWA) in `web/`
 - MySQL as the configured database
 
-The desktop browser view and installed mobile PWA use the same API. Roles are Admin, Faculty, and Student.
+The desktop browser view and installed mobile PWA use the same API. Roles are Admin, Managing Staff (`STAFF`), Faculty, and Student.
 
 ## Agreed academic model
 
@@ -50,7 +50,7 @@ The existing enrollment model supports one course per enrollment. Selecting modu
 - SQLite was used temporarily during the initial startup, then removed. The project is now configured and migrated for MySQL; no SQLite database should be used for the running app.
 - One web server should be live on port 5174. Port 5175 was stopped as a duplicate. Django API runs on port 8000.
 - The local web admin account was set to username `admin`, email `datascience.milestone@gmail.com`, and password `admin` at the user's request. This is for local development only. Recreate/reset it if using a different database.
-- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0020` applied. `backend/core/management/commands/seed_demo_data.py` wipes non-admin records (preserving the active `admin` superuser) and seeds realistic synthetic demo data (departments, faculty, courses, modules, packages, batches, students, enrollments, fees, payments, sessions, and attendance).
+- The configured MySQL database (`mit_student_erp`) has migrations `0001`–`0022` applied. `backend/core/management/commands/seed_demo_data.py` wipes non-admin records (preserving the active `admin` superuser) and seeds realistic synthetic demo data (departments, faculty, managing staff, courses, modules, packages, batches, students, enrollments, fees, payments, sessions, attendance, notices/events, enquiries, syllabus progress, faculty tasks/reports, assessments, leave requests, and status history).
 
 ## Recent changes
 
@@ -127,7 +127,22 @@ The existing enrollment model supports one course per enrollment. Selecting modu
   - Locked `/api/schema/` and `/api/docs/` behind `IsAdminRole`, randomized profile picture upload filenames (`uuid`), enabled `ROTATE_REFRESH_TOKENS: True` and production HTTPS/HSTS/security headers.
   - Wrapped Django Admin login with cache-backed brute-force lockout (`install_admin_security`, `ADMIN_LOGIN_MAX_ATTEMPTS=5`, `ADMIN_LOGIN_LOCKOUT_SECONDS=900`) and made `DJANGO_ADMIN_URL` configurable via `.env` (disabled in production unless set).
 
-Verified `.\.venv\Scripts\python.exe backend\manage.py test core` (`25/25` tests passing, including `OptimizationRegressionTests`) and `npm --prefix web run build`.
+- **Admin Audit & Access Logs (`backend/core/audit.py`, `backend/core/views.py`, `backend/core/serializers.py`, `backend/core/security.py`, `backend/config/settings.py`, `backend/config/urls.py`, `web/src/AuditLogsView.jsx`, `web/src/shared.jsx`, `web/src/App.jsx`)**:
+  - Automatically logs data mutations (`CREATE`, `UPDATE`, `DELETE`, `ARCHIVE`, `RESTORE`, `MARK_ATTENDANCE`, `FACULTY_STATUS`, `PROFILE_UPDATE` with scalar field old->new diffs) and access/security events (`LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGOUT`, `TOKEN_ISSUED`, `CREDENTIAL_RESET`, `CREDENTIAL_UPDATE`, `REPORT_VIEWED`, `ACCESS_DENIED` on `403`, and Django Admin `ADMIN_LOGIN_*`) into `AuditLog` without storing passwords or tokens.
+  - Added Admin-only `AuditLogViewSet` at `/api/v1/audit-logs/` (`IsAdminRole`) supporting `scope=mine|others|all`, `actor_role=ADMIN|STAFF|FACULTY|STUDENT|SYSTEM`, `category=DATA|ACCESS`, `action`, `object_type`, `actor`, IST `date`/`date_from`/`date_to`, and `search`.
+  - Added the lazy-loaded Admin **Audit Logs** workspace (`AuditLogsView.jsx`) separating **My logs** from **Other users** (and **All logs**) with role filter pills (`Managing Staff`, `Faculty`, `Student`, `Admin`, `System / Guest`), event category pills (`Data changes`, `Access & security`), `CalendarDateFilter` (`All`/`Yearly`/`Monthly`/`Daily`), `Filter` popover, and click-to-reveal field diff/metadata inspection.
+
+- **Managing Staff Role (`backend/core/models.py`, `backend/core/migrations/0021_alter_user_role_managingstaff.py`, `backend/core/permissions.py`, `backend/core/serializers.py`, `backend/core/views.py`, `backend/core/audit.py`, `backend/core/admin.py`, `backend/config/urls.py`, `web/src/DirectoryViews.jsx`, `web/src/App.jsx`, `web/src/ProfileViews.jsx`, `web/src/OverviewDashboard.jsx`, `web/src/AuditLogsView.jsx`, `web/src/shared.jsx`, `web/src/style.css`)**:
+  - Added `User.Role.STAFF` (`Managing Staff`) and `ManagingStaff` profile model (`name`, `mobile`, `email`, `designation`, `is_active`, `created_at`).
+  - Added `MANAGER_ROLES = ("ADMIN", "STAFF")` in `permissions.py` and `views.py` so Managing Staff share full operational Admin permissions across catalog, faculty CRUD, student admissions/enrollments/archive/restore/credentials, batches/sessions/attendance, and fees/discounts/payments, plus self-service profile & username/password updates (`WhoAmIView`, `MyCredentialsView`), while keeping `IsAdminRole` strictly `ADMIN` / `is_staff` only (blocking `STAFF` from `/api/v1/audit-logs/`, `/api/v1/managing-staff/`, `/api/schema/`, `/api/docs/`, and Django Admin).
+  - Added the Admin-only **Managing Staff** section (`ManagingStaffView` + `ManagingStaffViewSet` at `/api/v1/managing-staff/` with `/credentials/`, indigo `STAFF` role badges/avatars, designation presets, and Audit Logs `STAFF` attribution under `Other users -> Managing Staff`).
+
+- **Comprehensive Feature Expansion (`0022_assessment_assessmentscore_enquiry_leaverequest_and_more`, `OperationsViews.jsx`, `AcademicExtrasViews.jsx`, `web/src/__tests__/erp.test.js`)**:
+  - Exposed existing DB models in DRF ViewSets & React UI: **Course Syllabus Tracker** (`Course -> Syllabus tracker` via `/syllabus-topics/` & `/syllabus-progress/`), **Faculty Tasks & Periodic Reports** (`Faculty -> Tasks & Reports` via `/faculty-tasks/` & `/faculty-reports/`), **Lifecycle Status History** (`/status-history/?student=<id>` logged automatically on student/enrollment transitions and displayed inside **Student Details**), and **Payment Reversal** (`POST /api/v1/payments/{id}/reverse/` preserving receipt history while recalculating fee balance/status).
+  - Added **Notices & Events** (`/announcements/`, role/batch-scoped feed, Overview notice strip), **Pre-Admission Enquiries & Leads** (`Students -> Enquiries` with `/enquiries/{id}/convert/` prefilling student admission), **Exams & Assessments** (`Courses -> Exams & Marks` + **Completion Certificate Eligibility** `GET /api/v1/students/{id}/certificate-eligibility/`), **Leave Requests** (`Attendance -> Leave requests` with `/leave-requests/{id}/review/` syncing approved student leaves into `Attendance.Status.LEAVE`), and **Overdue Fee Alerts** (`is_overdue` filter + Overview highlight).
+  - Added **Timetable Conflict Detection** (`get_session_faculty_conflicts`, `/sessions/check-conflicts/`, `allow_conflict` override), **Self-Service Forgot Password** (`/auth/password-reset/` & `/auth/password-reset/confirm/` with `auth_reset` throttle + `PASSWORD_RESET_*` audit logs), **Printable Fee Receipts & Completion Certificates**, **RFC-4180 CSV Exports** (Students, Attendance, Fees, Transactions), and **Server-Side Audit Log Pagination** (`fetchPaginatedPage`).
+
+Verified `.\.venv\Scripts\python.exe backend\manage.py test core` (`32/32` tests passing), `npm --prefix web test` (`9/9` Vitest tests passing), and `npm --prefix web run build`.
 
 ## Run locally
 

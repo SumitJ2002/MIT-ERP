@@ -159,3 +159,24 @@ export async function api(path, { token, timeoutMs = 15000, ...options } = {}) {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) invalidateApiCache();
   return body;
 }
+
+/** Fetch one paginated page from a DRF endpoint with optional query parameters. */
+export async function fetchPaginatedPage(resourcePath, { page = 1, search = '', params = {}, signal } = {}) {
+  const qs = new URLSearchParams();
+  if (page && Number(page) > 1) qs.set('page', String(page));
+  if (search && String(search).trim()) qs.set('search', String(search).trim());
+  for (const [key, val] of Object.entries(params || {})) {
+    if (val !== undefined && val !== null && val !== '' && val !== 'ALL') qs.set(key, String(val));
+  }
+  const suffix = qs.toString() ? `${resourcePath.includes('?') ? '&' : '?'}${qs.toString()}` : '';
+  const data = await api(`${resourcePath}${suffix}`, { signal });
+  if (Array.isArray(data)) {
+    return { results: data, count: data.length, next: null, previous: null };
+  }
+  return {
+    results: Array.isArray(data?.results) ? data.results : [],
+    count: Number(data?.count ?? (data?.results?.length || 0)),
+    next: data?.next || null,
+    previous: data?.previous || null,
+  };
+}

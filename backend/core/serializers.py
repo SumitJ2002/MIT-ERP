@@ -5,8 +5,34 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from .batch_sync import ensure_session_attendance_defaults, ensure_sessions_attendance_defaults_bulk, get_available_alternate_faculty, student_edit_window_state
-from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student
+from .batch_sync import ensure_session_attendance_defaults, ensure_sessions_attendance_defaults_bulk, get_available_alternate_faculty, get_session_faculty_conflicts, student_edit_window_state
+from .models import (
+    Announcement,
+    Assessment,
+    AssessmentScore,
+    Attendance,
+    AuditLog,
+    Batch,
+    ClassSession,
+    Course,
+    CourseModule,
+    CourseModulePackage,
+    Department,
+    Enquiry,
+    Enrollment,
+    EnrollmentModule,
+    Faculty,
+    FacultyReport,
+    FacultyTask,
+    FeeRecord,
+    LeaveRequest,
+    ManagingStaff,
+    Payment,
+    StatusHistory,
+    Student,
+    SyllabusProgress,
+    SyllabusTopic,
+)
 
 User = get_user_model()
 
@@ -382,6 +408,21 @@ class FacultySerializer(AccountProvisioningSerializer):
             raise serializers.ValidationError("Linked account must have the Faculty role.")
         return user
 
+
+class ManagingStaffSerializer(AccountProvisioningSerializer):
+    account_role = "STAFF"
+    username = serializers.CharField(source="user.username", read_only=True, allow_null=True)
+
+    class Meta:
+        model = ManagingStaff
+        fields = "__all__"
+        read_only_fields = ["user", "created_at"]
+
+    def validate_user(self, user):
+        if user and user.role != "STAFF":
+            raise serializers.ValidationError("Linked account must have the Managing Staff role.")
+        return user
+
 class DepartmentSerializer(serializers.ModelSerializer):
     class Meta:
         model=Department
@@ -708,7 +749,7 @@ class ClassSessionSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return False
-        if request.user.role in ("ADMIN", "FACULTY"):
+        if request.user.role in ("ADMIN", "STAFF", "FACULTY"):
             return True
         if request.user.role == "STUDENT":
             return student_edit_window_state(session) == "ACTIVE"
@@ -725,6 +766,21 @@ class ClassSessionSerializer(serializers.ModelSerializer):
                 avail_ids = {item["id"] for item in get_available_alternate_faculty(self.instance)}
                 if alt.id not in avail_ids:
                     raise serializers.ValidationError({"alternate_faculty": "Selected faculty is not available at this session time."})
+        batch = attrs.get("batch", getattr(self.instance, "batch", None))
+        ses_date = attrs.get("date", getattr(self.instance, "date", None))
+        starts_at = attrs.get("starts_at", getattr(self.instance, "starts_at", None))
+        ends_at = attrs.get("ends_at", getattr(self.instance, "ends_at", None))
+        allow_conflict = str(self.initial_data.get("allow_conflict", "")).lower() in ("true", "1", "yes")
+        if batch and ses_date and starts_at and ends_at and not allow_conflict:
+            conflicts = get_session_faculty_conflicts(
+                batch, ses_date, starts_at, ends_at,
+                exclude_session_id=self.instance.pk if self.instance else None,
+            )
+            if conflicts:
+                first = conflicts[0]
+                raise serializers.ValidationError({
+                    "detail": f"Faculty schedule conflict: {first['faculty_name']} already has '{first['topic']}' ({first['batch_name']}) from {first['starts_at']} to {first['ends_at']} on {ses_date}."
+                })
         return attrs
     def update(self, instance, validated_data):
         touch_faculty = any(field in validated_data for field in ("faculty_status", "alternate_faculty"))
@@ -851,9 +907,12 @@ class FeeRecordSerializer(serializers.ModelSerializer):
     total_fee=serializers.DecimalField(max_digits=10,decimal_places=2,min_value=0,required=False)
     total_paid=serializers.DecimalField(max_digits=12,decimal_places=2,read_only=True)
     balance=serializers.DecimalField(max_digits=12,decimal_places=2,read_only=True)
+    is_overdue=serializers.SerializerMethodField()
     class Meta:
         model=FeeRecord
-        fields=["id","enrollment","student_id","student_name","admission_number","department_name","course_name","base_fee","discount_amount","discount_reason","total_fee","due_date","status","total_paid","balance","payment_count","payments"]
+        fields=["id","enrollment","student_id","student_name","admission_number","department_name","course_name","base_fee","discount_amount","discount_reason","total_fee","due_date","status","total_paid","balance","is_overdue","payment_count","payments"]
+    def get_is_overdue(self, obj):
+        return bool(obj.due_date and obj.status != "WAIVED" and obj.balance > 0 and obj.due_date < timezone.localdate())
     def get_department_name(self, obj):
         enr = getattr(obj, "enrollment", None)
         if not enr:
@@ -922,12 +981,22 @@ class FeeRecordSerializer(serializers.ModelSerializer):
         return fee
 
 class PaymentSerializer(serializers.ModelSerializer):
+    student_id=serializers.IntegerField(source="fee_record.enrollment.student_id",read_only=True)
     student_name=serializers.CharField(source="fee_record.enrollment.student.name",read_only=True)
+    admission_number=serializers.CharField(source="fee_record.enrollment.student.admission_number",read_only=True)
     course_name=serializers.CharField(source="fee_record.enrollment.course.name",read_only=True,allow_null=True)
+    fee_total=serializers.DecimalField(source="fee_record.total_fee",max_digits=12,decimal_places=2,read_only=True)
+    fee_balance=serializers.DecimalField(source="fee_record.balance",max_digits=12,decimal_places=2,read_only=True)
+    reversed_by_name=serializers.SerializerMethodField()
     class Meta:
         model=Payment
         fields="__all__"
         read_only_fields=["recorded_by","reversed_at","reversed_by"]
+    def get_reversed_by_name(self, obj):
+        if not obj.reversed_by_id or not obj.reversed_by:
+            return None
+        full = f"{obj.reversed_by.first_name} {obj.reversed_by.last_name}".strip()
+        return full or obj.reversed_by.username
     @transaction.atomic
     def create(self, validated_data):
         payment = super().create(validated_data)
@@ -938,3 +1007,245 @@ class PaymentSerializer(serializers.ModelSerializer):
         payment = super().update(instance, validated_data)
         sync_fee_record_status(payment.fee_record)
         return payment
+
+
+class AuditLogSerializer(serializers.ModelSerializer):
+    actor_id = serializers.IntegerField(source="actor.pk", read_only=True, allow_null=True)
+    actor_username = serializers.SerializerMethodField()
+    actor_name = serializers.SerializerMethodField()
+    actor_role = serializers.SerializerMethodField()
+    is_own = serializers.SerializerMethodField()
+    category = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
+    ip = serializers.SerializerMethodField()
+    details = serializers.JSONField(source="description", read_only=True)
+
+    class Meta:
+        model = AuditLog
+        fields = [
+            "id",
+            "created_at",
+            "action",
+            "category",
+            "object_type",
+            "object_id",
+            "actor_id",
+            "actor_username",
+            "actor_name",
+            "actor_role",
+            "is_own",
+            "summary",
+            "ip",
+            "details",
+        ]
+
+    def _desc(self, obj):
+        return obj.description if isinstance(obj.description, dict) else {}
+
+    def get_actor_username(self, obj) -> str:
+        if obj.actor_id and obj.actor:
+            return obj.actor.username
+        return str(self._desc(obj).get("actor_username") or "")
+
+    def get_actor_name(self, obj) -> str:
+        desc = self._desc(obj)
+        if desc.get("actor_name"):
+            return str(desc["actor_name"])
+        if obj.actor_id and obj.actor:
+            student = getattr(obj.actor, "student_profile", None)
+            faculty = getattr(obj.actor, "faculty_profile", None)
+            staff = getattr(obj.actor, "staff_profile", None)
+            profile = student or faculty or staff
+            full_name = f"{obj.actor.first_name} {obj.actor.last_name}".strip()
+            return (profile.name if profile else "") or full_name or obj.actor.username
+        return "Guest / System"
+
+    def get_actor_role(self, obj) -> str:
+        if obj.actor_id and obj.actor:
+            return (obj.actor.role or ("ADMIN" if obj.actor.is_staff else "SYSTEM")).upper()
+        return str(self._desc(obj).get("actor_role") or "SYSTEM").upper()
+
+    def get_is_own(self, obj) -> bool:
+        request = self.context.get("request")
+        return bool(request and getattr(request.user, "is_authenticated", False) and obj.actor_id == request.user.pk)
+
+    def get_category(self, obj) -> str:
+        desc = self._desc(obj)
+        if desc.get("category") in ("DATA", "ACCESS"):
+            return desc["category"]
+        if str(obj.action or "").upper() in {
+            "LOGIN_SUCCESS", "LOGIN_FAILED", "LOGOUT", "TOKEN_ISSUED",
+            "ACCESS_DENIED", "ADMIN_LOGIN_SUCCESS", "ADMIN_LOGIN_FAILED",
+            "ADMIN_LOGIN_BLOCKED", "REPORT_VIEWED", "CREDENTIAL_RESET", "CREDENTIAL_UPDATE",
+        }:
+            return "ACCESS"
+        return "DATA"
+
+    def get_summary(self, obj) -> str:
+        desc = self._desc(obj)
+        if desc.get("summary"):
+            return str(desc["summary"])
+        return f"{obj.action} {obj.object_type}" + (f" #{obj.object_id}" if obj.object_id else "")
+
+    def get_ip(self, obj) -> str:
+        return str(self._desc(obj).get("ip") or "")
+
+
+class SyllabusTopicSerializer(serializers.ModelSerializer):
+    course_name = serializers.CharField(source="course.name", read_only=True)
+
+    class Meta:
+        model = SyllabusTopic
+        fields = ["id", "course", "course_name", "title", "position", "planned_date"]
+
+
+class SyllabusProgressSerializer(serializers.ModelSerializer):
+    topic_title = serializers.CharField(source="topic.title", read_only=True)
+    batch_name = serializers.CharField(source="batch.name", read_only=True)
+    course_id = serializers.IntegerField(source="topic.course_id", read_only=True)
+    updated_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SyllabusProgress
+        fields = ["id", "topic", "topic_title", "course_id", "batch", "batch_name", "completed", "completed_at", "updated_by", "updated_by_name"]
+        read_only_fields = ["completed_at", "updated_by"]
+
+    def get_updated_by_name(self, obj):
+        if not obj.updated_by_id or not obj.updated_by:
+            return None
+        return f"{obj.updated_by.first_name} {obj.updated_by.last_name}".strip() or obj.updated_by.username
+
+
+class FacultyTaskSerializer(serializers.ModelSerializer):
+    faculty_name = serializers.CharField(source="faculty.name", read_only=True)
+    batch_name = serializers.CharField(source="batch.name", read_only=True, allow_null=True)
+
+    class Meta:
+        model = FacultyTask
+        fields = ["id", "faculty", "faculty_name", "batch", "batch_name", "title", "details", "status", "due_date", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+
+class FacultyReportSerializer(serializers.ModelSerializer):
+    faculty_name = serializers.CharField(source="faculty.name", read_only=True)
+    batch_name = serializers.CharField(source="batch.name", read_only=True, allow_null=True)
+
+    class Meta:
+        model = FacultyReport
+        fields = ["id", "faculty", "faculty_name", "batch", "batch_name", "period_start", "period_end", "details", "status", "submitted_at", "admin_remarks"]
+        read_only_fields = ["submitted_at"]
+        extra_kwargs = {"faculty": {"required": False}}
+
+
+class StatusHistorySerializer(serializers.ModelSerializer):
+    changed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StatusHistory
+        fields = ["id", "student", "enrollment", "previous_status", "new_status", "changed_at", "changed_by", "changed_by_name", "reason"]
+        read_only_fields = fields
+
+    def get_changed_by_name(self, obj):
+        if not obj.changed_by_id or not obj.changed_by:
+            return "System"
+        return f"{obj.changed_by.first_name} {obj.changed_by.last_name}".strip() or obj.changed_by.username
+
+
+class AnnouncementSerializer(serializers.ModelSerializer):
+    batch_name = serializers.CharField(source="batch.name", read_only=True, allow_null=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Announcement
+        fields = ["id", "title", "message", "kind", "audience", "batch", "batch_name", "event_date", "is_pinned", "is_active", "created_by", "created_by_name", "created_at"]
+        read_only_fields = ["created_by", "created_at"]
+
+    def get_created_by_name(self, obj):
+        if not obj.created_by_id or not obj.created_by:
+            return "Institute Admin"
+        return f"{obj.created_by.first_name} {obj.created_by.last_name}".strip() or obj.created_by.username
+
+
+class EnquirySerializer(serializers.ModelSerializer):
+    department_name = serializers.CharField(source="department.name", read_only=True, allow_null=True)
+    course_name = serializers.CharField(source="course.name", read_only=True, allow_null=True)
+    converted_student_name = serializers.CharField(source="converted_student.name", read_only=True, allow_null=True)
+
+    class Meta:
+        model = Enquiry
+        fields = ["id", "name", "phone", "email", "department", "department_name", "course", "course_name", "source", "status", "follow_up_date", "notes", "assigned_to", "converted_student", "converted_student_name", "created_by", "created_at", "updated_at"]
+        read_only_fields = ["created_by", "created_at", "updated_at"]
+
+
+class AssessmentSerializer(serializers.ModelSerializer):
+    course_name = serializers.CharField(source="course.name", read_only=True)
+    module_name = serializers.CharField(source="module.name", read_only=True, allow_null=True)
+    batch_name = serializers.CharField(source="batch.name", read_only=True, allow_null=True)
+    score_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Assessment
+        fields = ["id", "course", "course_name", "module", "module_name", "batch", "batch_name", "title", "kind", "max_marks", "passing_marks", "held_on", "score_count", "created_by", "created_at"]
+        read_only_fields = ["created_by", "created_at"]
+
+    def get_score_count(self, obj):
+        prefetched = getattr(obj, "_prefetched_objects_cache", {}).get("scores")
+        return len(prefetched) if prefetched is not None else obj.scores.count()
+
+
+class AssessmentScoreSerializer(serializers.ModelSerializer):
+    assessment_title = serializers.CharField(source="assessment.title", read_only=True)
+    course_name = serializers.CharField(source="assessment.course.name", read_only=True)
+    max_marks = serializers.DecimalField(source="assessment.max_marks", max_digits=6, decimal_places=2, read_only=True)
+    passing_marks = serializers.DecimalField(source="assessment.passing_marks", max_digits=6, decimal_places=2, read_only=True)
+    student_name = serializers.CharField(source="student.name", read_only=True)
+    admission_number = serializers.CharField(source="student.admission_number", read_only=True)
+    passed = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AssessmentScore
+        fields = ["id", "assessment", "assessment_title", "course_name", "max_marks", "passing_marks", "student", "student_name", "admission_number", "marks_obtained", "passed", "remarks", "graded_by", "graded_at"]
+        read_only_fields = ["graded_by", "graded_at"]
+
+    def get_passed(self, obj):
+        return bool(obj.assessment_id and obj.marks_obtained >= obj.assessment.passing_marks)
+
+    def validate(self, attrs):
+        assessment = attrs.get("assessment", getattr(self.instance, "assessment", None))
+        marks = attrs.get("marks_obtained", getattr(self.instance, "marks_obtained", None))
+        if assessment and marks is not None and marks > assessment.max_marks:
+            raise serializers.ValidationError({"marks_obtained": f"Marks cannot exceed maximum ({assessment.max_marks})."})
+        return attrs
+
+
+class LeaveRequestSerializer(serializers.ModelSerializer):
+    requester_name = serializers.SerializerMethodField()
+    requester_role = serializers.CharField(source="requester.role", read_only=True)
+    batch_name = serializers.CharField(source="batch.name", read_only=True, allow_null=True)
+    reviewed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeaveRequest
+        fields = ["id", "requester", "requester_name", "requester_role", "student", "faculty", "batch", "batch_name", "start_date", "end_date", "reason", "status", "review_notes", "reviewed_by", "reviewed_by_name", "reviewed_at", "created_at"]
+        read_only_fields = ["requester", "student", "faculty", "status", "review_notes", "reviewed_by", "reviewed_at", "created_at"]
+
+    def get_requester_name(self, obj):
+        if obj.student_id and obj.student:
+            return obj.student.name
+        if obj.faculty_id and obj.faculty:
+            return obj.faculty.name
+        if obj.requester_id and obj.requester:
+            return f"{obj.requester.first_name} {obj.requester.last_name}".strip() or obj.requester.username
+        return "User"
+
+    def get_reviewed_by_name(self, obj):
+        if not obj.reviewed_by_id or not obj.reviewed_by:
+            return None
+        return f"{obj.reviewed_by.first_name} {obj.reviewed_by.last_name}".strip() or obj.reviewed_by.username
+
+    def validate(self, attrs):
+        start_d = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end_d = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        if start_d and end_d and end_d < start_d:
+            raise serializers.ValidationError({"end_date": "End date cannot be earlier than start date."})
+        return attrs

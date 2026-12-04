@@ -6,7 +6,41 @@ from django.urls import include, path, re_path
 from rest_framework.routers import DefaultRouter
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from core.security import install_admin_security
-from core.views import StudentViewSet, FacultyViewSet, DepartmentViewSet, CourseViewSet, CourseModuleViewSet, CourseModulePackageViewSet, BatchViewSet, EnrollmentViewSet, ClassSessionViewSet, AttendanceViewSet, FeeRecordViewSet, PaymentViewSet, WhoAmIView, MyCredentialsView, CsrfView, SessionLoginView, SessionLogoutView, ThrottledTokenObtainPairView, ThrottledTokenRefreshView
+from core.views import (
+    AnnouncementViewSet,
+    AssessmentScoreViewSet,
+    AssessmentViewSet,
+    AttendanceViewSet,
+    AuditLogViewSet,
+    BatchViewSet,
+    ClassSessionViewSet,
+    CourseModulePackageViewSet,
+    CourseModuleViewSet,
+    CourseViewSet,
+    CsrfView,
+    DepartmentViewSet,
+    EnquiryViewSet,
+    EnrollmentViewSet,
+    FacultyReportViewSet,
+    FacultyTaskViewSet,
+    FacultyViewSet,
+    FeeRecordViewSet,
+    LeaveRequestViewSet,
+    ManagingStaffViewSet,
+    MyCredentialsView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+    PaymentViewSet,
+    SessionLoginView,
+    SessionLogoutView,
+    StatusHistoryViewSet,
+    StudentViewSet,
+    SyllabusProgressViewSet,
+    SyllabusTopicViewSet,
+    ThrottledTokenObtainPairView,
+    ThrottledTokenRefreshView,
+    WhoAmIView,
+)
 
 
 def api_not_found(request, *args, **kwargs):
@@ -15,6 +49,7 @@ def api_not_found(request, *args, **kwargs):
 r = DefaultRouter()
 r.register("students", StudentViewSet, basename="student")
 r.register("faculty", FacultyViewSet, basename="faculty")
+r.register("managing-staff", ManagingStaffViewSet, basename="managing-staff")
 r.register("departments", DepartmentViewSet, basename="department")
 r.register("courses", CourseViewSet, basename="course")
 r.register("modules", CourseModuleViewSet, basename="module")
@@ -25,7 +60,34 @@ r.register("sessions", ClassSessionViewSet, basename="session")
 r.register("attendance", AttendanceViewSet, basename="attendance")
 r.register("fee-records", FeeRecordViewSet, basename="fee-record")
 r.register("payments", PaymentViewSet, basename="payment")
-urlpatterns = [path("api/v1/auth/csrf/", CsrfView.as_view()), path("api/v1/auth/session/", SessionLoginView.as_view()), path("api/v1/auth/logout/", SessionLogoutView.as_view()), path("api/v1/auth/token/", ThrottledTokenObtainPairView.as_view()), path("api/v1/auth/token/refresh/", ThrottledTokenRefreshView.as_view()), path("api/v1/auth/me/", WhoAmIView.as_view()), path("api/v1/auth/credentials/", MyCredentialsView.as_view()), path("api/v1/attendance/report/", AttendanceViewSet.as_view({"get":"report"})), path("api/v1/attendance/mark-session/", AttendanceViewSet.as_view({"post":"mark_session"})), path("api/v1/", include(r.urls)), path("api/schema/", SpectacularAPIView.as_view(), name="schema"), path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema")), re_path(r"^api/.*$", api_not_found)]
+r.register("audit-logs", AuditLogViewSet, basename="audit-log")
+r.register("syllabus-topics", SyllabusTopicViewSet, basename="syllabus-topic")
+r.register("syllabus-progress", SyllabusProgressViewSet, basename="syllabus-progress")
+r.register("faculty-tasks", FacultyTaskViewSet, basename="faculty-task")
+r.register("faculty-reports", FacultyReportViewSet, basename="faculty-report")
+r.register("status-history", StatusHistoryViewSet, basename="status-history")
+r.register("announcements", AnnouncementViewSet, basename="announcement")
+r.register("enquiries", EnquiryViewSet, basename="enquiry")
+r.register("assessments", AssessmentViewSet, basename="assessment")
+r.register("assessment-scores", AssessmentScoreViewSet, basename="assessment-score")
+r.register("leave-requests", LeaveRequestViewSet, basename="leave-request")
+urlpatterns = [
+    path("api/v1/auth/csrf/", CsrfView.as_view()),
+    path("api/v1/auth/session/", SessionLoginView.as_view()),
+    path("api/v1/auth/logout/", SessionLogoutView.as_view()),
+    path("api/v1/auth/token/", ThrottledTokenObtainPairView.as_view()),
+    path("api/v1/auth/token/refresh/", ThrottledTokenRefreshView.as_view()),
+    path("api/v1/auth/me/", WhoAmIView.as_view()),
+    path("api/v1/auth/credentials/", MyCredentialsView.as_view()),
+    path("api/v1/auth/password-reset/", PasswordResetRequestView.as_view()),
+    path("api/v1/auth/password-reset/confirm/", PasswordResetConfirmView.as_view()),
+    path("api/v1/attendance/report/", AttendanceViewSet.as_view({"get":"report"})),
+    path("api/v1/attendance/mark-session/", AttendanceViewSet.as_view({"post":"mark_session"})),
+    path("api/v1/", include(r.urls)),
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema")),
+    re_path(r"^api/.*$", api_not_found),
+]
 if settings.ADMIN_URL:
     install_admin_security(admin.site)
     urlpatterns.insert(0, path(settings.ADMIN_URL, admin.site.urls))

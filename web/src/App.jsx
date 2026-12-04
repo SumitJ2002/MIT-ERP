@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { api, invalidateApiCache } from './api';
+import { api, fetchPaginatedPage, invalidateApiCache } from './api';
 import { usePwa } from './pwa';
 import { useDebouncedCallback, useRafThrottle } from './timing';
 import {
@@ -25,10 +25,12 @@ import {
   fetchAllPages,
   formatINR,
   formatRecordValue,
+  formatTime12h,
   getBatchStatusMeta,
   getFeeStatusMeta,
   indiaTodayIso,
   peekCachedPages,
+  printCompletionCertificate,
   randomHex,
   randomId,
   sections,
@@ -47,11 +49,19 @@ const EnrollmentsView = React.lazy(() => import('./DirectoryViews').then(m => ({
 const CredentialsPage = React.lazy(() => import('./DirectoryViews').then(m => ({ default: m.CredentialsPage })));
 const StudentsView = React.lazy(() => import('./DirectoryViews').then(m => ({ default: m.StudentsView })));
 const FacultyView = React.lazy(() => import('./DirectoryViews').then(m => ({ default: m.FacultyView })));
+const ManagingStaffView = React.lazy(() => import('./DirectoryViews').then(m => ({ default: m.ManagingStaffView })));
 const DepartmentsView = React.lazy(() => import('./AcademicViews').then(m => ({ default: m.DepartmentsView })));
 const CoursesView = React.lazy(() => import('./AcademicViews').then(m => ({ default: m.CoursesView })));
 const CourseModulesView = React.lazy(() => import('./AcademicViews').then(m => ({ default: m.CourseModulesView })));
 const SessionsView = React.lazy(() => import('./AcademicViews').then(m => ({ default: m.SessionsView })));
 const BatchesView = React.lazy(() => import('./AcademicViews').then(m => ({ default: m.BatchesView })));
+const AuditLogsView = React.lazy(() => import('./AuditLogsView'));
+const AnnouncementsView = React.lazy(() => import('./OperationsViews').then(m => ({ default: m.AnnouncementsView })));
+const EnquiriesView = React.lazy(() => import('./OperationsViews').then(m => ({ default: m.EnquiriesView })));
+const FacultyOpsView = React.lazy(() => import('./OperationsViews').then(m => ({ default: m.FacultyOpsView })));
+const LeaveRequestsView = React.lazy(() => import('./OperationsViews').then(m => ({ default: m.LeaveRequestsView })));
+const CourseSyllabusView = React.lazy(() => import('./AcademicExtrasViews').then(m => ({ default: m.CourseSyllabusView })));
+const ExamsAssessmentsView = React.lazy(() => import('./AcademicExtrasViews').then(m => ({ default: m.ExamsAssessmentsView })));
 
 
 function readSessionValue(key, fallback = '') {
@@ -112,6 +122,12 @@ export default function App() {
   const initialSearch = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const initialSectionParam = initialSearch?.get('section');
   const initialViewParam = initialSearch?.get('view');
+  const resetUidParam = initialSearch?.get('reset_uid') || '';
+  const resetTokenParam = initialSearch?.get('reset_token') || '';
+  const [authMode, setAuthMode] = useState(() => (resetUidParam && resetTokenParam ? 'confirmReset' : 'login'));
+  const [resetUid, setResetUid] = useState(resetUidParam);
+  const [resetToken, setResetToken] = useState(resetTokenParam);
+  const [resetNotice, setResetNotice] = useState('');
   const [section, setSection] = useState(() => {
     if (!initialSectionParam) return 'Overview';
     if (sections.includes(initialSectionParam) && initialSectionParam !== 'Account Credentials') return initialSectionParam;
@@ -152,15 +168,35 @@ export default function App() {
   const [studentFormPayment, setStudentFormPayment] = useState('');
   const [showFacultyForm, setShowFacultyForm] = useState(false);
   const [editingFaculty, setEditingFaculty] = useState(null);
+  const [showStaffForm, setShowStaffForm] = useState(false);
+  const [editingStaff, setEditingStaff] = useState(null);
+  const [staffDesignations, setStaffDesignations] = useState(['Admissions Manager']);
   const [showRecordForm, setShowRecordForm] = useState(false);
   const [recordFormKind, setRecordFormKind] = useState(null);
   const [batchesViewMode, setBatchesViewMode] = useState(() => (initialSectionParam === 'Batches & Sessions' && initialViewParam === 'sessions' ? 'sessions' : 'batches'));
-  const [studentsViewMode, setStudentsViewMode] = useState(() => (initialSectionParam === 'Students' && initialViewParam === 'enrollments' ? 'enrollments' : 'directory'));
+  const [studentsViewMode, setStudentsViewMode] = useState(() => (initialSectionParam === 'Students' && ['enrollments', 'enquiries'].includes(initialViewParam) ? initialViewParam : 'directory'));
+  const [facultyViewMode, setFacultyViewMode] = useState(() => (initialSectionParam === 'Faculty' && initialViewParam === 'operations' ? 'operations' : 'directory'));
+  const [coursesViewMode, setCoursesViewMode] = useState(() => (initialSectionParam === 'Courses' && ['syllabus', 'assessments'].includes(initialViewParam) ? initialViewParam : 'courses'));
   const [feesViewMode, setFeesViewMode] = useState(() => (initialSectionParam === 'Fees' && initialViewParam === 'transactions' ? 'transactions' : 'fees'));
   const [paymentsItems, setPaymentsItems] = useState([]);
   const [feeEnrollments, setFeeEnrollments] = useState([]);
   const [feeBatches, setFeeBatches] = useState([]);
   const [studentEnrollments, setStudentEnrollments] = useState([]);
+  const [enquiriesItems, setEnquiriesItems] = useState([]);
+  const [convertingEnquiry, setConvertingEnquiry] = useState(null);
+  const [facultyTasks, setFacultyTasks] = useState([]);
+  const [facultyReports, setFacultyReports] = useState([]);
+  const [facultyOpsBatches, setFacultyOpsBatches] = useState([]);
+  const [syllabusTopics, setSyllabusTopics] = useState([]);
+  const [syllabusProgress, setSyllabusProgress] = useState([]);
+  const [courseBatches, setCourseBatches] = useState([]);
+  const [courseModulesLookup, setCourseModulesLookup] = useState([]);
+  const [courseAssessments, setCourseAssessments] = useState([]);
+  const [courseScores, setCourseScores] = useState([]);
+  const [courseStudentsLookup, setCourseStudentsLookup] = useState([]);
+  const [leaveRequests, setLeaveRequests] = useState([]);
+  const [announcementsBatches, setAnnouncementsBatches] = useState([]);
+  const [auditPager, setAuditPager] = useState({ page: 1, count: 0, loading: false });
   const [sessionsItems, setSessionsItems] = useState([]);
   const [batchSessionsMap, setBatchSessionsMap] = useState({});
   const [editingDepartment, setEditingDepartment] = useState(null);
@@ -185,21 +221,27 @@ export default function App() {
   const [selectedSessionBatch, setSelectedSessionBatch] = useState('');
   const [selectedSessionBatchDetail, setSelectedSessionBatchDetail] = useState(null);
   const [sessionBatchLoading, setSessionBatchLoading] = useState(false);
+  const [sessionDraftDate, setSessionDraftDate] = useState(indiaTodayIso());
+  const [sessionDraftStart, setSessionDraftStart] = useState('');
+  const [sessionDraftEnd, setSessionDraftEnd] = useState('');
+  const [sessionConflicts, setSessionConflicts] = useState([]);
+  const [allowSessionConflict, setAllowSessionConflict] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState(null);
   const [selectedSessionDetail, setSelectedSessionDetail] = useState(null);
   const [sessionFocusTarget, setSessionFocusTarget] = useState(null);
   const [savingSessionFaculty, setSavingSessionFaculty] = useState(false);
   const [sessionBatchFilter, setSessionBatchFilter] = useState('ALL');
   const [selectedStudentDetail, setSelectedStudentDetail] = useState(null);
-  const [overviewData, setOverviewData] = useState({ loading: false, departments: [], courses: [], faculty: [], students: [], batches: [], sessions: [], attendance: [], fees: [] });
+  const [studentExtras, setStudentExtras] = useState({ loading: false, statusHistory: [], scores: [], certificates: [] });
+  const [overviewData, setOverviewData] = useState({ loading: false, departments: [], courses: [], faculty: [], students: [], batches: [], sessions: [], attendance: [], fees: [], announcements: [] });
   const [moduleFormMode, setModuleFormMode] = useState('modules');
-  const [attendanceView, setAttendanceView] = useState(() => (initialSectionParam === 'Attendance' && initialViewParam === 'table' ? 'table' : 'calendar'));
+  const [attendanceView, setAttendanceView] = useState(() => (initialSectionParam === 'Attendance' && ['table', 'leave'].includes(initialViewParam) ? initialViewParam : 'calendar'));
   const navHistoryDepthRef = useRef(0);
   const latestNavRef = useRef({});
   const [attendanceBatches, setAttendanceBatches] = useState([]);
   const [attendanceSessions, setAttendanceSessions] = useState([]);
   const [updatingAttendanceId, setUpdatingAttendanceId] = useState(null);
-  const effectiveAttendanceView = attendanceView === 'table' ? 'table' : 'calendar';
+  const effectiveAttendanceView = ['table', 'leave'].includes(attendanceView) ? attendanceView : 'calendar';
   const [lookups, setLookups] = useState({ courses: [], modules: [], 'module-packages': [], enrollments: [], sessions: [], 'fee-records': [], faculty: [], students: [], batches: [], departments: [] });
   const effectiveFormSection = recordFormKind === 'session' ? 'Sessions' : recordFormKind === 'batch' ? 'Batches' : recordFormKind === 'payment' ? 'Payments' : section;
   const recordLabel = { Courses: 'course', Modules: 'course module', 'Module packages': 'module package', Batches: 'batch', Departments: 'department', Sessions: 'class session', Fees: 'fee record', Payments: 'payment' }[effectiveFormSection] || 'record';
@@ -208,12 +250,16 @@ export default function App() {
     catch { return []; }
   });
   const canViewFees = user?.role !== 'FACULTY';
-  const visibleSections = sections.filter(name => name !== 'Account Credentials' && (canViewFees || name !== 'Fees'));
+  const isAdmin = user?.role === 'ADMIN';
+  const isManager = ['ADMIN', 'STAFF'].includes(user?.role);
+  const visibleSections = sections.filter(name => name !== 'Account Credentials' && (isAdmin || !['Audit Logs', 'Managing Staff'].includes(name)) && (canViewFees || name !== 'Fees'));
 
   function buildNavSnapshot(overrides = {}) {
     return {
       section: overrides.section ?? section,
       studentsViewMode: overrides.studentsViewMode ?? studentsViewMode,
+      facultyViewMode: overrides.facultyViewMode ?? facultyViewMode,
+      coursesViewMode: overrides.coursesViewMode ?? coursesViewMode,
       batchesViewMode: overrides.batchesViewMode ?? batchesViewMode,
       attendanceView: overrides.attendanceView ?? effectiveAttendanceView,
       feesViewMode: overrides.feesViewMode ?? feesViewMode,
@@ -228,9 +274,11 @@ export default function App() {
       params.set('section', snapshot.section);
     }
     const nonDefaultView = (
-      (snapshot.section === 'Students' && snapshot.studentsViewMode === 'enrollments' && 'enrollments')
+      (snapshot.section === 'Students' && ['enrollments', 'enquiries'].includes(snapshot.studentsViewMode) && snapshot.studentsViewMode)
+      || (snapshot.section === 'Faculty' && snapshot.facultyViewMode === 'operations' && 'operations')
+      || (snapshot.section === 'Courses' && ['syllabus', 'assessments'].includes(snapshot.coursesViewMode) && snapshot.coursesViewMode)
       || (snapshot.section === 'Batches & Sessions' && snapshot.batchesViewMode === 'sessions' && 'sessions')
-      || (snapshot.section === 'Attendance' && snapshot.attendanceView === 'table' && 'table')
+      || (snapshot.section === 'Attendance' && ['table', 'leave'].includes(snapshot.attendanceView) && snapshot.attendanceView)
       || (snapshot.section === 'Fees' && snapshot.feesViewMode === 'transactions' && 'transactions')
       || ''
     );
@@ -246,6 +294,8 @@ export default function App() {
     const changed = (
       prev.section !== next.section
       || prev.studentsViewMode !== next.studentsViewMode
+      || prev.facultyViewMode !== next.facultyViewMode
+      || prev.coursesViewMode !== next.coursesViewMode
       || prev.batchesViewMode !== next.batchesViewMode
       || prev.attendanceView !== next.attendanceView
       || prev.feesViewMode !== next.feesViewMode
@@ -265,6 +315,7 @@ export default function App() {
       || selectedSessionDetail
       || showCreate
       || showFacultyForm
+      || showStaffForm
       || showRecordForm
       || mobileSidebarOpen
       || workspaceMenuOpen
@@ -459,6 +510,8 @@ export default function App() {
       navHistoryDepthRef.current = Number(st.idx || 0);
       if (st.section) setSection(st.section);
       if (st.studentsViewMode) setStudentsViewMode(st.studentsViewMode);
+      if (st.facultyViewMode) setFacultyViewMode(st.facultyViewMode);
+      if (st.coursesViewMode) setCoursesViewMode(st.coursesViewMode);
       if (st.batchesViewMode) setBatchesViewMode(st.batchesViewMode);
       if (st.attendanceView) setAttendanceView(st.attendanceView);
       if (st.feesViewMode) setFeesViewMode(st.feesViewMode);
@@ -591,6 +644,7 @@ export default function App() {
       const cSes = peekCachedPages('/sessions/');
       const cA = peekCachedPages('/attendance/');
       const cFee = canViewFees ? peekCachedPages('/fee-records/') : [];
+      const cAnn = peekCachedPages('/announcements/');
       const hasWarm = Boolean(cD && cC && cF && cS && cB && cSes && cA && cFee);
       if (hasWarm) {
         setOverviewData({
@@ -603,6 +657,7 @@ export default function App() {
           sessions: cSes,
           attendance: cA,
           fees: cFee,
+          announcements: cAnn || [],
         });
       } else {
         setOverviewData(prev => ({ ...prev, loading: true }));
@@ -617,10 +672,11 @@ export default function App() {
           fetchAllPages('/sessions/', { signal }),
           fetchAllPages('/attendance/', { signal }),
           canViewFees ? fetchAllPages('/fee-records/', { signal }) : Promise.resolve([]),
+          fetchAllPages('/announcements/', { signal }),
         ]).then(results => {
           if (signal.aborted) return;
-          const [dRes, cRes, fRes, sRes, bRes, sesRes, aRes, feeRes] = results;
-          const coreResults = canViewFees ? results : results.slice(0, 7);
+          const [dRes, cRes, fRes, sRes, bRes, sesRes, aRes, feeRes, annRes] = results;
+          const coreResults = canViewFees ? results.slice(0, 8) : results.slice(0, 7);
           const firstErr = coreResults.every(r => r.status === 'rejected')
             ? coreResults.find(r => r.reason?.name !== 'AbortError')?.reason
             : null;
@@ -637,6 +693,7 @@ export default function App() {
             sessions: sesRes.status === 'fulfilled' ? sesRes.value : [],
             attendance: aRes.status === 'fulfilled' ? aRes.value : [],
             fees: feeRes.status === 'fulfilled' ? feeRes.value : [],
+            announcements: annRes.status === 'fulfilled' ? annRes.value : [],
           });
         });
       }, hasWarm ? 0 : 40);
@@ -646,7 +703,7 @@ export default function App() {
       };
     }
 
-    if (section === 'Fees' && !canViewFees) {
+    if ((section === 'Fees' && !canViewFees) || (['Audit Logs', 'Managing Staff'].includes(section) && !isAdmin)) {
       setSection('Overview');
       return () => controller.abort();
     }
@@ -656,7 +713,7 @@ export default function App() {
     }
 
     const resource = apiResources[section];
-    const query = section === 'Students' && user?.role === 'ADMIN' && studentStatusFilter === 'ARCHIVED' ? '?status=ARCHIVED' : '';
+    const query = section === 'Students' && isManager && studentStatusFilter === 'ARCHIVED' ? '?status=ARCHIVED' : '';
 
     const applyWarmCache = () => {
       if (section === 'Batches & Sessions') {
@@ -690,7 +747,7 @@ export default function App() {
           setLookups(curr => ({ ...curr, 'fee-records': fee, enrollments: enr, batches: bat }));
           return true;
         }
-      } else if (resource) {
+      } else if (resource && !['Audit Logs', 'Notices & Events', 'Faculty', 'Courses'].includes(section)) {
         const rows = peekCachedPages(`/${resource}/${query}`);
         if (rows) { setItems(rows); return true; }
       }
@@ -732,12 +789,18 @@ export default function App() {
       }
 
       if (section === 'Attendance') {
-        Promise.all([fetchAllPages('/attendance/', { signal }), fetchAllPages('/batches/', { signal }), fetchAllPages('/sessions/', { signal })])
-          .then(([attRows, batchRows, sesRows]) => {
+        Promise.all([
+          fetchAllPages('/attendance/', { signal }),
+          fetchAllPages('/batches/', { signal }),
+          fetchAllPages('/sessions/', { signal }),
+          fetchAllPages('/leave-requests/', { signal }).catch(() => []),
+        ])
+          .then(([attRows, batchRows, sesRows, leaveRows]) => {
             if (signal.aborted) return;
             setItems(attRows);
             setAttendanceBatches(batchRows);
             setAttendanceSessions(sesRows);
+            setLeaveRequests(leaveRows);
           })
           .catch(handleSectionLoadError)
           .finally(() => { if (!signal.aborted) setLoading(false); });
@@ -745,13 +808,102 @@ export default function App() {
       }
 
       if (section === 'Students') {
-        Promise.all([fetchAllPages(`/students/${query}`, { signal }), fetchAllPages('/enrollments/', { signal })])
-          .then(([stuData, enrData]) => {
+        Promise.all([
+          fetchAllPages(`/students/${query}`, { signal }),
+          fetchAllPages('/enrollments/', { signal }),
+          isManager ? fetchAllPages('/enquiries/', { signal }).catch(() => []) : Promise.resolve([]),
+          fetchAllPages('/departments/', { signal }).catch(() => []),
+          fetchAllPages('/courses/', { signal }).catch(() => []),
+        ])
+          .then(([stuData, enrData, enqData, deptData, courseData]) => {
             if (signal.aborted) return;
             setItems(visibleStudentRecords(stuData, studentStatusFilter === 'ARCHIVED'));
             setStudentEnrollments(enrData);
+            setEnquiriesItems(enqData);
+            setLookups(curr => ({
+              ...curr,
+              departments: deptData.length ? deptData : curr.departments,
+              courses: courseData.length ? courseData : curr.courses,
+            }));
           })
           .catch(handleSectionLoadError)
+          .finally(() => { if (!signal.aborted) setLoading(false); });
+        return;
+      }
+
+      if (section === 'Faculty') {
+        Promise.all([
+          fetchAllPages('/faculty/', { signal }),
+          fetchAllPages('/faculty-tasks/', { signal }).catch(() => []),
+          fetchAllPages('/faculty-reports/', { signal }).catch(() => []),
+          fetchAllPages('/batches/', { signal }).catch(() => []),
+        ])
+          .then(([facRows, taskRows, reportRows, batchRows]) => {
+            if (signal.aborted) return;
+            setItems(facRows);
+            setFacultyTasks(taskRows);
+            setFacultyReports(reportRows);
+            setFacultyOpsBatches(batchRows);
+          })
+          .catch(handleSectionLoadError)
+          .finally(() => { if (!signal.aborted) setLoading(false); });
+        return;
+      }
+
+      if (section === 'Courses') {
+        Promise.all([
+          fetchAllPages('/courses/', { signal }),
+          fetchAllPages('/syllabus-topics/', { signal }).catch(() => []),
+          fetchAllPages('/syllabus-progress/', { signal }).catch(() => []),
+          fetchAllPages('/batches/', { signal }).catch(() => []),
+          fetchAllPages('/modules/', { signal }).catch(() => []),
+          fetchAllPages('/assessments/', { signal }).catch(() => []),
+          fetchAllPages('/assessment-scores/', { signal }).catch(() => []),
+          fetchAllPages('/students/', { signal }).catch(() => []),
+        ])
+          .then(([courseRows, topicRows, progRows, batchRows, modRows, assessRows, scoreRows, stuRows]) => {
+            if (signal.aborted) return;
+            setItems(courseRows);
+            setSyllabusTopics(topicRows);
+            setSyllabusProgress(progRows);
+            setCourseBatches(batchRows);
+            setCourseModulesLookup(modRows);
+            setCourseAssessments(assessRows);
+            setCourseScores(scoreRows);
+            setCourseStudentsLookup(stuRows);
+          })
+          .catch(handleSectionLoadError)
+          .finally(() => { if (!signal.aborted) setLoading(false); });
+        return;
+      }
+
+      if (section === 'Notices & Events') {
+        Promise.all([
+          fetchAllPages('/announcements/', { signal }),
+          fetchAllPages('/batches/', { signal }).catch(() => []),
+        ])
+          .then(([annRows, batchRows]) => {
+            if (signal.aborted) return;
+            setItems(annRows);
+            setAnnouncementsBatches(batchRows);
+          })
+          .catch(handleSectionLoadError)
+          .finally(() => { if (!signal.aborted) setLoading(false); });
+        return;
+      }
+
+      if (section === 'Audit Logs') {
+        setAuditPager(prev => ({ ...prev, loading: true }));
+        fetchPaginatedPage('/audit-logs/', { page: 1, signal })
+          .then(res => {
+            if (signal.aborted) return;
+            setItems(res.results || []);
+            setAuditPager({ page: 1, count: Number(res.count || 0), loading: false });
+          })
+          .catch(err => {
+            if (!signal.aborted) setAuditPager(prev => ({ ...prev, loading: false }));
+            handleSectionLoadError(err);
+          })
           .finally(() => { if (!signal.aborted) setLoading(false); });
         return;
       }
@@ -798,12 +950,26 @@ export default function App() {
       return undefined;
     }
     const cached = lookups.batches.find(item => String(item.id) === String(selectedSessionBatch)) || null;
-    if (cached) setSelectedSessionBatchDetail(cached);
+    if (cached) {
+      setSelectedSessionBatchDetail(cached);
+      const sched = Array.isArray(cached.schedule) && cached.schedule[0] ? cached.schedule[0] : null;
+      if (!editingSession && sched?.starts_at && sched?.ends_at) {
+        setSessionDraftStart(prev => prev || String(sched.starts_at).slice(0, 5));
+        setSessionDraftEnd(prev => prev || String(sched.ends_at).slice(0, 5));
+      }
+    }
     const controller = new AbortController();
     setSessionBatchLoading(true);
     api(`/batches/${selectedSessionBatch}/`, { signal: controller.signal })
       .then(batch => {
-        if (!controller.signal.aborted) setSelectedSessionBatchDetail(batch);
+        if (!controller.signal.aborted) {
+          setSelectedSessionBatchDetail(batch);
+          const sched = Array.isArray(batch?.schedule) && batch.schedule[0] ? batch.schedule[0] : null;
+          if (!editingSession && sched?.starts_at && sched?.ends_at) {
+            setSessionDraftStart(prev => prev || String(sched.starts_at).slice(0, 5));
+            setSessionDraftEnd(prev => prev || String(sched.ends_at).slice(0, 5));
+          }
+        }
       })
       .catch(e => {
         if (e?.name !== 'AbortError' && !cached) setError(e.message);
@@ -814,6 +980,47 @@ export default function App() {
     return () => controller.abort();
   }, [showRecordForm, effectiveFormSection, selectedSessionBatch]);
 
+  useEffect(() => {
+    if (!showRecordForm || effectiveFormSection !== 'Sessions' || !selectedSessionBatch || !sessionDraftDate || !sessionDraftStart || !sessionDraftEnd) {
+      setSessionConflicts([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({
+        batch: selectedSessionBatch,
+        date: sessionDraftDate,
+        starts_at: sessionDraftStart,
+        ends_at: sessionDraftEnd,
+      });
+      if (editingSession?.id) qs.set('exclude', String(editingSession.id));
+      api(`/sessions/check-conflicts/?${qs.toString()}`, { signal: controller.signal })
+        .then(res => {
+          if (!controller.signal.aborted) setSessionConflicts(res?.conflicts || []);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSessionConflicts([]);
+        });
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showRecordForm, effectiveFormSection, selectedSessionBatch, sessionDraftDate, sessionDraftStart, sessionDraftEnd, editingSession?.id]);
+
+  async function loadAuditPage(targetPage = 1, { force = false } = {}) {
+    if (force) invalidateApiCache('/audit-logs/');
+    setAuditPager(prev => ({ ...prev, loading: true }));
+    try {
+      const res = await fetchPaginatedPage('/audit-logs/', { page: targetPage });
+      setItems(res.results || []);
+      setAuditPager({ page: targetPage, count: Number(res.count || 0), loading: false });
+    } catch (e) {
+      setAuditPager(prev => ({ ...prev, loading: false }));
+      setError(e.message);
+    }
+  }
+
   async function login(event) {
     event.preventDefault(); setError('');
     const form = new FormData(event.currentTarget);
@@ -823,6 +1030,46 @@ export default function App() {
         const data = await api('/auth/session/', { method: 'POST', body: JSON.stringify({ username: form.get('username'), password: form.get('password') }) });
         writeAuthHint(true);
         setUser(data); setAuthenticated(true); notifyToast('Signed in', 'Welcome to the ERP workspace.');
+      } catch (e) { setError(e.message); }
+    });
+  }
+
+  async function requestPasswordReset(event) {
+    event.preventDefault(); setError(''); setResetNotice('');
+    const form = new FormData(event.currentTarget);
+    const identifier = String(form.get('identifier') || '').trim();
+    if (!identifier) { setError('Enter your username or email.'); return; }
+    await runLockedAction(async () => {
+      try {
+        await api('/auth/csrf/');
+        const res = await api('/auth/password-reset/', { method: 'POST', body: JSON.stringify({ identifier }) });
+        setResetNotice(res?.detail || 'If an active account matches that identifier, reset instructions have been issued.');
+        notifyToast('Reset requested', 'Check your registered email or contact admin if no email is on file.');
+      } catch (e) { setError(e.message); }
+    });
+  }
+
+  async function confirmPasswordReset(event) {
+    event.preventDefault(); setError(''); setResetNotice('');
+    const form = new FormData(event.currentTarget);
+    const payload = {
+      uid: String(form.get('uid') || resetUid || '').trim(),
+      token: String(form.get('token') || resetToken || '').trim(),
+      new_password: String(form.get('new_password') || ''),
+      confirm_password: String(form.get('confirm_password') || ''),
+    };
+    await runLockedAction(async () => {
+      try {
+        await api('/auth/csrf/');
+        const res = await api('/auth/password-reset/confirm/', { method: 'POST', body: JSON.stringify(payload) });
+        setAuthMode('login');
+        setResetUid('');
+        setResetToken('');
+        setResetNotice(res?.detail || 'Password reset complete. You may sign in with your new password.');
+        if (typeof window !== 'undefined' && window.location.search.includes('reset_')) {
+          window.history.replaceState(null, '', '/');
+        }
+        notifyToast('Password updated', 'You can now sign in with your new password.');
       } catch (e) { setError(e.message); }
     });
   }
@@ -890,13 +1137,14 @@ export default function App() {
   }
 
   async function openStudentForm(student = null, options = {}) {
-    const { enrollNew = false, targetEnrollmentId = '' } = options || {};
+    const { enrollNew = false, targetEnrollmentId = '', enquiry = null } = options || {};
     const enrollMode = !student || Boolean(enrollNew);
+    setConvertingEnquiry(!student && enquiry ? enquiry : null);
     setEditingStudent(student);
     setEditingStudentEnrollments([]);
     setStudentFormEnrolling(enrollMode);
-    setStudentFormCourseDept('');
-    setStudentFormCourse('');
+    setStudentFormCourseDept(!student && enquiry?.department ? String(enquiry.department) : '');
+    setStudentFormCourse(!student && enquiry?.course ? String(enquiry.course) : '');
     setStudentFormPackage('');
     setStudentFormSelectionType('FIXED');
     setStudentFormSelectedMods([]);
@@ -922,6 +1170,14 @@ export default function App() {
         modules: modRes,
         'module-packages': pkgRes,
       }));
+      if (!student && enquiry?.course) {
+        const courseObj = courseRes.find(c => String(c.id) === String(enquiry.course));
+        const coursePkgs = pkgRes.filter(p => String(p.course) === String(enquiry.course) || (Array.isArray(p.courses) && p.courses.map(String).includes(String(enquiry.course))));
+        const defPkg = coursePkgs.find(p => p.is_default) || null;
+        if (courseObj) {
+          setStudentFormBaseFee(String(computeSelectionBaseFee({ courseObj, selectionType: 'FIXED', packageObj: defPkg })));
+        }
+      }
       if (enrRes) {
         const stuEnrs = enrRes;
         setEditingStudentEnrollments(stuEnrs);
@@ -999,25 +1255,35 @@ export default function App() {
       }
       try {
         const savedStudent = await api(editingStudent ? `/students/${editingStudent.id}/` : '/students/', { method: editingStudent ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+        if (!editingStudent && convertingEnquiry?.id && savedStudent?.id) {
+          try {
+            await api(`/enquiries/${convertingEnquiry.id}/convert/`, { method: 'POST', body: JSON.stringify({ student_id: savedStudent.id }) });
+          } catch { /* Conversion marker can be retried from Enquiries tab if needed. */ }
+        }
         if (credentials) rememberCredentials({ ...credentials, username: savedStudent.username || credentials.username, person: data.name, type: 'Student' });
         notifyToast(
           editingStudent ? (isAddingCourse ? 'Student enrolled in course' : 'Student updated') : 'Student added',
           editingStudent
             ? (isAddingCourse ? `${data.name} was enrolled in the additional course.` : `${data.name} has been updated.`)
-            : `${data.name} was added to the student list.`
+            : convertingEnquiry
+              ? `${data.name} was admitted from enquiry #${convertingEnquiry.id}.`
+              : `${data.name} was added to the student list.`
         );
+        setConvertingEnquiry(null);
         setShowCreate(false);
         setEditingStudent(null);
         const query = studentStatusFilter === 'ARCHIVED' ? '?status=ARCHIVED' : '';
-        const [result, enrResult, feeResult, payResult] = await Promise.all([
+        const [result, enrResult, feeResult, payResult, enqResult] = await Promise.all([
           fetchAllPages(`/students/${query}`, { force: true }),
           fetchAllPages('/enrollments/', { force: true }),
           fetchAllPages('/fee-records/', { force: true }),
           fetchAllPages('/payments/', { force: true }),
+          isManager ? fetchAllPages('/enquiries/', { force: true }).catch(() => enquiriesItems) : Promise.resolve(enquiriesItems),
         ]);
         setItems(visibleStudentRecords(result, studentStatusFilter === 'ARCHIVED'));
         setStudentEnrollments(enrResult);
         setPaymentsItems(payResult);
+        if (isManager) setEnquiriesItems(enqResult);
         setLookups(current => ({ ...current, 'fee-records': feeResult }));
       } catch (e) { setError(e.message); }
     });
@@ -1065,11 +1331,58 @@ export default function App() {
     });
   }
 
-  async function issueCredentials(sectionName, record) {
+  function openStaffForm(staffMember = null) {
+    const parsed = staffMember ? String(staffMember.designation || '').split(',').map(s => s.trim()).filter(Boolean) : [];
+    setEditingStaff(staffMember);
+    setStaffDesignations(parsed.length ? parsed : ['Admissions Manager']);
+    setError('');
+    setShowStaffForm(true);
+  }
+
+  async function saveStaff(event) {
+    event.preventDefault(); setError('');
+    const formEl = event.currentTarget;
+    if (!validateFormDropdowns(formEl, setError)) return;
+    if (!staffDesignations.length) { setError('Select at least one responsibility.'); return; }
+    await runLockedAction(async () => {
+      const form = new FormData(formEl);
+      const data = Object.fromEntries(form);
+      delete data.designations;
+      data.designation = staffDesignations.join(', ');
+      data.is_active = form.get('is_active') === 'true';
+      const path = editingStaff ? `/managing-staff/${editingStaff.id}/` : '/managing-staff/';
+      const credentials = !editingStaff ? { username: `${(data.email || data.name).toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '')}.staff.${randomHex(4)}`, password: generatedPassword() } : null;
+      if (credentials) {
+        data.account_username = credentials.username;
+        data.account_password = credentials.password;
+      }
+      try {
+        const saved = await api(path, { method: editingStaff ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+        if (credentials) rememberCredentials({ ...credentials, username: saved.username || credentials.username, person: data.name, type: 'Managing Staff' });
+        notifyToast(editingStaff ? 'Staff profile updated' : 'Managing staff added', `${data.name} ${editingStaff ? 'has been updated' : 'was added with operational access'}.`);
+        setShowStaffForm(false); setEditingStaff(null);
+        const result = await fetchAllPages('/managing-staff/', { force: true }); setItems(result);
+      } catch (e) { setError(e.message); }
+    });
+  }
+
+  async function setStaffActive(staffMember) {
     setError('');
     await runLockedAction(async () => {
       try {
-        const credential = await api(`/${sectionName.toLowerCase()}/${record.id}/credentials/`, { method: 'POST', body: JSON.stringify({}) });
+        await api(`/managing-staff/${staffMember.id}/`, { method: 'PATCH', body: JSON.stringify({ is_active: !staffMember.is_active }) });
+        notifyToast(staffMember.is_active ? 'Staff deactivated' : 'Staff activated', `${staffMember.name} is now ${staffMember.is_active ? 'inactive' : 'active'}.`);
+        const result = await fetchAllPages('/managing-staff/', { force: true }); setItems(result);
+      } catch (e) { setError(e.message); }
+    });
+  }
+
+  async function issueCredentials(sectionName, record) {
+    setError('');
+    const resourceSlug = apiResources[sectionName] || sectionName.toLowerCase();
+    await runLockedAction(async () => {
+      try {
+        const credential = await api(`/${resourceSlug}/${record.id}/credentials/`, { method: 'POST', body: JSON.stringify({}) });
         rememberCredentials(credential);
         notifyToast('Login credentials generated', `Credentials for ${credential.person} are available in the Account credentials panel.`);
       } catch (e) { setError(e.message); }
@@ -1101,14 +1414,16 @@ export default function App() {
 
   async function deleteRecord(sectionName, record) {
     const isStudent = sectionName === 'Students';
+    const resourceSlug = apiResources[sectionName] || sectionName.toLowerCase();
+    const singularLabel = sectionName === 'Managing Staff' ? 'managing staff member' : sectionName.slice(0, -1).toLowerCase();
     const action = isStudent ? 'Archive' : 'Delete';
     const retentionNote = isStudent ? ' The profile will be retained and the admission number will stay reserved.' : '';
     const displayLabel = record.name || record.admission_number || record.topic || `#${record.id}`;
-    if (!window.confirm(`${action} ${sectionName.slice(0, -1).toLowerCase()} "${displayLabel}"?${retentionNote}`)) return;
+    if (!window.confirm(`${action} ${singularLabel} "${displayLabel}"?${retentionNote}`)) return;
     setError('');
     await runLockedAction(async () => {
       try {
-        await api(`/${sectionName.toLowerCase()}/${record.id}/`, { method: 'DELETE' });
+        await api(`/${resourceSlug}/${record.id}/`, { method: 'DELETE' });
         if (section === 'Batches & Sessions') {
           if (sectionName === 'Sessions') {
             const sessionRes = await fetchAllPages('/sessions/', { force: true });
@@ -1144,7 +1459,7 @@ export default function App() {
           setItems(feeRows);
           notifyToast('Payment deleted', `${displayLabel} was removed and the fee balance was updated.`);
         } else {
-          const result = await fetchAllPages(`/${sectionName.toLowerCase()}/${query}`, { force: true }); setItems(result);
+          const result = await fetchAllPages(`/${resourceSlug}/${query}`, { force: true }); setItems(result);
           notifyToast('Record deleted', `${displayLabel} was deleted.`);
         }
       } catch (e) { setError(e.message); }
@@ -1208,6 +1523,11 @@ export default function App() {
     setBatchNameEdited(false);
     setSelectedSessionBatch(formSection === 'Sessions' ? (presetBatchId ? String(presetBatchId) : (sessionBatchFilter !== 'ALL' ? String(sessionBatchFilter) : '')) : '');
     setSelectedSessionBatchDetail(null);
+    setSessionDraftDate(indiaTodayIso());
+    setSessionDraftStart('');
+    setSessionDraftEnd('');
+    setSessionConflicts([]);
+    setAllowSessionConflict(false);
     setShowRecordForm(true);
     const resourcesBySection = { Courses: ['departments'], Modules: ['courses', 'modules'], Batches: ['modules', 'faculty','enrollments','students'], Sessions: ['batches'], Fees: ['enrollments'], Payments: ['fee-records'] };
     const resources = resourcesBySection[formSection] || [];
@@ -1304,8 +1624,31 @@ export default function App() {
     } catch (e) { setError(e.message); }
   }
 
+  async function reversePaymentRecord(tx) {
+    if (!tx?.id || tx.reversed_at) return;
+    const reason = typeof window !== 'undefined'
+      ? window.prompt(`Reverse payment #PAY-${tx.id} (${formatINR(tx.amount)})?\nEnter reversal / refund reason:`, 'Payment reversed / refunded')
+      : 'Payment reversed / refunded';
+    if (reason === null) return;
+    setError('');
+    await runLockedAction(async () => {
+      try {
+        await api(`/payments/${tx.id}/reverse/`, { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
+        const [feeRows, payRows] = await Promise.all([
+          fetchAllPages('/fee-records/', { force: true }),
+          fetchAllPages('/payments/', { force: true }),
+        ]);
+        setLookups(current => ({ ...current, 'fee-records': feeRows }));
+        setPaymentsItems(payRows);
+        setItems(feeRows);
+        notifyToast('Payment reversed', `Receipt #PAY-${tx.id} was marked reversed and fee balance updated.`);
+      } catch (e) { setError(e.message); }
+    });
+  }
+
   async function openStudentModal({ student = null, enrollment = null, studentName = '' }) {
     setError('');
+    setStudentExtras({ loading: true, statusHistory: [], scores: [], certificates: [] });
     try {
       const [allStudents, allEnrs] = await Promise.all([fetchAllPages('/students/'), fetchAllPages('/enrollments/')]);
       const resolvedStudent = student
@@ -1316,7 +1659,25 @@ export default function App() {
         ? allEnrs.filter(e => e.student === resolvedStudent.id)
         : (enrollment ? [enrollment] : []);
       setSelectedStudentDetail({ student: resolvedStudent, enrollments: studentEnrs });
-    } catch (e) { setError(e.message); }
+      if (resolvedStudent?.id) {
+        const [histRes, scoreRes, certRes] = await Promise.all([
+          fetchAllPages(`/status-history/?student=${resolvedStudent.id}`).catch(() => []),
+          fetchAllPages(`/assessment-scores/?student=${resolvedStudent.id}`).catch(() => []),
+          api(`/students/${resolvedStudent.id}/certificate-eligibility/`).catch(() => null),
+        ]);
+        setStudentExtras({
+          loading: false,
+          statusHistory: histRes || [],
+          scores: scoreRes || [],
+          certificates: certRes?.enrollments || [],
+        });
+      } else {
+        setStudentExtras({ loading: false, statusHistory: [], scores: [], certificates: [] });
+      }
+    } catch (e) {
+      setStudentExtras({ loading: false, statusHistory: [], scores: [], certificates: [] });
+      setError(e.message);
+    }
   }
 
   async function openSessionModal(sessionOrId) {
@@ -1427,6 +1788,11 @@ export default function App() {
     setEditingSession(ses);
     setSelectedSessionBatch(ses?.batch ? String(ses.batch) : '');
     setSelectedSessionBatchDetail(null);
+    setSessionDraftDate(ses?.date || indiaTodayIso());
+    setSessionDraftStart(ses?.starts_at ? String(ses.starts_at).slice(0, 5) : '');
+    setSessionDraftEnd(ses?.ends_at ? String(ses.ends_at).slice(0, 5) : '');
+    setSessionConflicts([]);
+    setAllowSessionConflict(false);
     setError('');
     setShowRecordForm(true);
     try {
@@ -1450,7 +1816,7 @@ export default function App() {
       } else if (formSection === 'Batches') {
         data.module = Number(data.module);
         data.end_date = data.end_date || null;
-        if (user?.role === 'ADMIN') {
+        if (isManager) {
           data.faculty = Array.from(formEl.elements.faculty?.selectedOptions || [], option => Number(option.value));
         } else {
           delete data.faculty;
@@ -1476,6 +1842,7 @@ export default function App() {
         return;
       } else if (formSection === 'Sessions') {
         data.batch = Number(data.batch);
+        data.allow_conflict = Boolean(allowSessionConflict);
       } else if (formSection === 'Fees') {
         if (!editingFeeRecord) data.enrollment = Number(data.enrollment);
         else delete data.enrollment;
@@ -1579,6 +1946,8 @@ export default function App() {
     setEditingStudent(null);
     setShowFacultyForm(false);
     setEditingFaculty(null);
+    setShowStaffForm(false);
+    setEditingStaff(null);
     setShowRecordForm(false);
     setRecordFormKind(null);
     setEditingPayment(null);
@@ -1650,13 +2019,48 @@ export default function App() {
     );
   }
 
-  if (!authenticated) return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} /><main className="login-screen"><PwaBanners pwa={pwa} /><form className="login-card" onSubmit={login}>
-    <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
-    <label className="form-label mt-4">Username</label><input className="form-control" name="username" autoComplete="username" required />
-    <label className="form-label mt-3">Password</label><input className="form-control" name="password" type="password" autoComplete="current-password" required />
-    <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Signing in...' : 'Sign in'}</button>
-    {pwa.canInstall && <button type="button" className="btn btn-outline-secondary w-100 mt-2 button-icon justify-content-center" onClick={() => pwa.promptInstall()}><AppIcon name="download" size={15} />Install MIT-ERP app</button>}
-  </form></main></>;
+  if (!authenticated) return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} /><main className="login-screen"><PwaBanners pwa={pwa} />
+    {authMode === 'login' && (
+      <form className="login-card" onSubmit={login}>
+        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
+        {resetNotice && <div className="alert alert-success py-2 px-3 mt-3 mb-0" style={{ fontSize: 13 }}>{resetNotice}</div>}
+        <label className="form-label mt-4">Username</label><input className="form-control" name="username" autoComplete="username" required />
+        <label className="form-label mt-3">Password</label><input className="form-control" name="password" type="password" autoComplete="current-password" required />
+        <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Signing in...' : 'Sign in'}</button>
+        <div className="d-flex justify-content-between align-items-center mt-3">
+          <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => { setResetNotice(''); setAuthMode('forgot'); }}>Forgot password?</button>
+          <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none text-muted" onClick={() => { setResetNotice(''); setAuthMode('confirmReset'); }}>Have a reset token?</button>
+        </div>
+        {pwa.canInstall && <button type="button" className="btn btn-outline-secondary w-100 mt-2 button-icon justify-content-center" onClick={() => pwa.promptInstall()}><AppIcon name="download" size={15} />Install MIT-ERP app</button>}
+      </form>
+    )}
+    {authMode === 'forgot' && (
+      <form className="login-card" onSubmit={requestPasswordReset}>
+        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SELF-SERVICE RECOVERY</p><h1>Reset password</h1><p className="muted">Enter your username or registered email address to request a password reset link.</p>
+        {resetNotice && <div className="alert alert-info py-2 px-3 mt-3 mb-0" style={{ fontSize: 13 }}>{resetNotice}</div>}
+        <label className="form-label mt-4">Username or email</label><input className="form-control" name="identifier" placeholder="e.g. username or name@example.com" required />
+        <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Submitting...' : 'Send reset instructions'}</button>
+        <div className="d-flex justify-content-between align-items-center mt-3">
+          <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => setAuthMode('login')}>Back to sign in</button>
+          <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none text-muted" onClick={() => setAuthMode('confirmReset')}>Enter reset token</button>
+        </div>
+      </form>
+    )}
+    {authMode === 'confirmReset' && (
+      <form className="login-card" onSubmit={confirmPasswordReset}>
+        <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp?v=20261129" /><img src="/mit-header-logo.webp?v=20261129" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SET NEW PASSWORD</p><h1>Complete reset</h1><p className="muted">Enter your reset UID, token, and a strong new password.</p>
+        <label className="form-label mt-3">UID</label><input className="form-control" name="uid" value={resetUid} onChange={e => setResetUid(e.target.value)} required />
+        <label className="form-label mt-3">Reset token</label><input className="form-control" name="token" value={resetToken} onChange={e => setResetToken(e.target.value)} required />
+        <label className="form-label mt-3">New password</label><input className="form-control" name="new_password" type="password" autoComplete="new-password" required />
+        <label className="form-label mt-3">Confirm new password</label><input className="form-control" name="confirm_password" type="password" autoComplete="new-password" required />
+        <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Updating...' : 'Update password'}</button>
+        <div className="d-flex justify-content-between align-items-center mt-3">
+          <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => setAuthMode('login')}>Back to sign in</button>
+          <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none text-muted" onClick={() => setAuthMode('forgot')}>Request new token</button>
+        </div>
+      </form>
+    )}
+  </main></>;
 
   return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} canContinueOffline={authenticated} /><div ref={shellRef} className="shell" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
     <aside id="primary-sidebar" className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}><div className="side-brand"><img className="sidebar-logo" src="/mit-footer-logo.webp" alt="Milestone Institute of Technology" decoding="async" /><span className="mobile-mark-crop"><img src="/mit-footer-logo.webp" alt="MIT" decoding="async" /></span><div><strong>MIT-ERP</strong><small>Institute workspace</small></div></div>
@@ -1678,7 +2082,7 @@ export default function App() {
             <span className="header-install-label">Install app</span>
           </button>
         )}
-        {user?.role === 'ADMIN' && issuedCredentials.length > 0 && (
+        {isManager && issuedCredentials.length > 0 && (
           <button
             type="button"
             className={`header-cred-btn button-icon ${section === 'Account Credentials' ? 'active' : ''}`}
@@ -1715,19 +2119,21 @@ export default function App() {
           onHome={() => navigateToSection('Overview')}
         />
       </div>
-    ) : (<div key={section} className="page-stage"><div className="page-title"><div><p className="eyebrow">{section === 'Overview' ? 'YOUR INSTITUTE AT A GLANCE' : section === 'My Profile' ? 'YOUR ACCOUNT' : 'MANAGE RECORDS'}</p><h1>{section}</h1><p className="muted">{section === 'Overview' ? 'A clear view of students, programs, and daily operations.' : section === 'Account Credentials' ? 'Review student and faculty login details from this session.' : section === 'My Profile' ? 'View your account and profile information.' : `Browse ${section.toLowerCase()} available to your account.`}</p></div>
-      {section === 'Students' && user?.role === 'ADMIN' && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className={`btn button-icon ${studentStatusFilter === 'ARCHIVED' ? 'btn-outline-secondary' : 'btn-outline-primary'}`} onClick={() => { const nextStatus = studentStatusFilter === 'ARCHIVED' ? 'ALL' : 'ARCHIVED'; setItems([]); setStudentsViewMode('directory'); setStudentStatusFilter(nextStatus); pushNavHistory({ section: 'Students', studentsViewMode: 'directory', studentStatusFilter: nextStatus }); }}><AppIcon name={studentStatusFilter === 'ARCHIVED' ? 'Students' : 'archive'} size={15} />{studentStatusFilter === 'ARCHIVED' ? 'View all students' : 'View archived'}</button><button className="btn btn-primary button-icon" onClick={() => openStudentForm()}><AppIcon name="plus" size={15} />Add student</button></div>}
-      {section === 'Faculty' && user?.role === 'ADMIN' && <button className="btn btn-primary button-icon" onClick={() => openFacultyForm()}><AppIcon name="plus" size={15} />Add faculty</button>}
-      {section === 'Modules' && user?.role === 'ADMIN' && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className="btn btn-outline-primary button-icon" onClick={() => { setModuleFormMode('package'); openRecordForm(); }}><AppIcon name="Module packages" size={15} />Add package</button><button className="btn btn-primary button-icon" onClick={() => { setModuleFormMode('modules'); openRecordForm(); }}><AppIcon name="plus" size={15} />Add modules</button></div>}
-      {['Courses', 'Departments'].includes(section) && user?.role === 'ADMIN' && <button className="btn btn-primary button-icon" onClick={openRecordForm}><AppIcon name="plus" size={15} />Add {recordLabel}</button>}
-      {['Batches & Sessions'].includes(section) && ['ADMIN', 'FACULTY'].includes(user?.role) && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className="btn btn-outline-primary button-icon" onClick={() => openRecordForm('session')}><AppIcon name="Sessions" size={15} />Add session</button><button className="btn btn-primary button-icon" onClick={() => openRecordForm('batch')}><AppIcon name="plus" size={15} />Add batch</button></div>}
-      {section === 'Fees' && feesViewMode === 'transactions' && user?.role === 'ADMIN' && <button className="btn btn-primary button-icon" onClick={() => openRecordForm('payment')}><AppIcon name="plus" size={15} />Add payment</button>}
+    ) : (<div key={section} className="page-stage"><div className="page-title"><div><p className="eyebrow">{section === 'Overview' ? 'YOUR INSTITUTE AT A GLANCE' : section === 'My Profile' ? 'YOUR ACCOUNT' : 'MANAGE RECORDS'}</p><h1>{section}</h1><p className="muted">{section === 'Overview' ? 'A clear view of students, programs, and daily operations.' : section === 'Account Credentials' ? 'Review student, faculty, and staff login details from this session.' : section === 'My Profile' ? 'View your account and profile information.' : `Browse ${section.toLowerCase()} available to your account.`}</p></div>
+      {section === 'Students' && isManager && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className={`btn button-icon ${studentStatusFilter === 'ARCHIVED' ? 'btn-outline-secondary' : 'btn-outline-primary'}`} onClick={() => { const nextStatus = studentStatusFilter === 'ARCHIVED' ? 'ALL' : 'ARCHIVED'; setItems([]); setStudentsViewMode('directory'); setStudentStatusFilter(nextStatus); pushNavHistory({ section: 'Students', studentsViewMode: 'directory', studentStatusFilter: nextStatus }); }}><AppIcon name={studentStatusFilter === 'ARCHIVED' ? 'Students' : 'archive'} size={15} />{studentStatusFilter === 'ARCHIVED' ? 'View all students' : 'View archived'}</button><button className="btn btn-primary button-icon" onClick={() => openStudentForm()}><AppIcon name="plus" size={15} />Add student</button></div>}
+      {section === 'Managing Staff' && isAdmin && <button className="btn btn-primary button-icon" onClick={() => openStaffForm()}><AppIcon name="plus" size={15} />Add staff member</button>}
+      {section === 'Faculty' && isManager && <button className="btn btn-primary button-icon" onClick={() => openFacultyForm()}><AppIcon name="plus" size={15} />Add faculty</button>}
+      {section === 'Modules' && isManager && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className="btn btn-outline-primary button-icon" onClick={() => { setModuleFormMode('package'); openRecordForm(); }}><AppIcon name="Module packages" size={15} />Add package</button><button className="btn btn-primary button-icon" onClick={() => { setModuleFormMode('modules'); openRecordForm(); }}><AppIcon name="plus" size={15} />Add modules</button></div>}
+      {['Courses', 'Departments'].includes(section) && isManager && <button className="btn btn-primary button-icon" onClick={openRecordForm}><AppIcon name="plus" size={15} />Add {recordLabel}</button>}
+      {['Batches & Sessions'].includes(section) && ['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) && <div className="d-flex gap-2 flex-wrap page-action-bar"><button className="btn btn-outline-primary button-icon" onClick={() => openRecordForm('session')}><AppIcon name="Sessions" size={15} />Add session</button><button className="btn btn-primary button-icon" onClick={() => openRecordForm('batch')}><AppIcon name="plus" size={15} />Add batch</button></div>}
+      {section === 'Fees' && feesViewMode === 'transactions' && isManager && <button className="btn btn-primary button-icon" onClick={() => openRecordForm('payment')}><AppIcon name="plus" size={15} />Add payment</button>}
     </div>
-    {section === 'My Profile' ? <Suspense fallback={<RecordsSkeleton />}><ProfilePage user={user} onSave={saveProfile} saving={profileSaving} onLogout={logout} />{['STUDENT', 'FACULTY'].includes(user?.role) && <CredentialsSettings user={user} onSave={saveCredentials} saving={credentialSaving} />}</Suspense> : section === 'Overview' ? <Suspense fallback={<RecordsSkeleton />}><OverviewDashboard user={user} data={overviewData} visibleSections={visibleSections} pwa={pwa} onNavigate={navigateToSection} onAddStudent={() => openStudentForm()} onSelectSession={openSessionModal} /></Suspense>
-      : section === 'Account Credentials' && user?.role === 'ADMIN' ? <Suspense fallback={<RecordsSkeleton />}><CredentialsPage credentials={issuedCredentials} onClear={clearCredentials} /></Suspense>
-      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Syncs automatically with fees' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : <Suspense fallback={<RecordsSkeleton />}>{section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={user?.role === 'ADMIN'} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={user?.role === 'ADMIN'} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={user?.role === 'ADMIN'} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={user?.role === 'ADMIN'} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={user?.role === 'ADMIN'} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={user?.role === 'ADMIN'} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={user?.role === 'ADMIN'} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'FACULTY'].includes(user?.role)} canDelete={user?.role === 'ADMIN'} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && user?.role === 'ADMIN' && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} onClick={section === 'Batches' ? () => setSelectedBatch(row) : section === 'Students' ? () => setSelectedStudentDetail(row) : undefined} title={section === 'Batches' ? 'Click to view batch details' : section === 'Students' ? 'Click to view student details' : undefined}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-faculty" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && user?.role === 'ADMIN' && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</Suspense>}</section>}
+    {section === 'My Profile' ? <Suspense fallback={<RecordsSkeleton />}><ProfilePage user={user} onSave={saveProfile} saving={profileSaving} onLogout={logout} />{['STUDENT', 'FACULTY', 'STAFF'].includes(user?.role) && <CredentialsSettings user={user} onSave={saveCredentials} saving={credentialSaving} />}</Suspense> : section === 'Overview' ? <Suspense fallback={<RecordsSkeleton />}><OverviewDashboard user={user} data={overviewData} visibleSections={visibleSections} pwa={pwa} onNavigate={navigateToSection} onAddStudent={() => openStudentForm()} onSelectSession={openSessionModal} /></Suspense>
+      : section === 'Account Credentials' && isManager ? <Suspense fallback={<RecordsSkeleton />}><CredentialsPage credentials={issuedCredentials} onClear={clearCredentials} /></Suspense>
+      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Notices & Events' ? 'Institute notices & events' : section === 'Courses' ? (coursesViewMode === 'syllabus' ? 'Course syllabus tracker' : coursesViewMode === 'assessments' ? 'Exams, assessments & grading' : 'Courses directory') : section === 'Faculty' ? (facultyViewMode === 'operations' ? 'Faculty tasks & reports' : 'Faculty directory') : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Audit Logs' ? 'System audit & access logs' : section === 'Managing Staff' ? 'Managing staff directory' : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : studentsViewMode === 'enquiries' ? 'Pre-admission enquiries & leads' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'leave' ? 'Student & faculty leave requests' : effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Audit Logs' ? 'Your activity separated from managing staff, faculty, student, and system access logs' : section === 'Notices & Events' ? 'Broadcast announcements, exam schedules, workshops, and institute holidays' : section === 'Courses' && coursesViewMode === 'syllabus' ? 'Track module syllabus topics and batch completion progress' : section === 'Courses' && coursesViewMode === 'assessments' ? 'Schedule exams, record student marks, and check certificate eligibility' : section === 'Faculty' && facultyViewMode === 'operations' ? 'Assign faculty operational tasks and review weekly / monthly reports' : section === 'Managing Staff' ? 'Operational staff with full admission, batch, fee & directory access (no Audit Logs)' : section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Students' && studentsViewMode === 'enquiries' ? 'Track counselling leads, schedule follow-ups, and admit into student records' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Print receipts or reverse entries' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'leave' ? 'Submit and review absence or leave requests with automatic attendance sync' : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={isManager ? [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }, { value: 'enquiries', label: `Enquiries (${enquiriesItems.length})`, icon: 'mail' }] : [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Faculty' && <AnimatedTabs ariaLabel="Faculty view" value={facultyViewMode} onChange={v => { setFacultyViewMode(v); pushNavHistory({ facultyViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Faculty' }, { value: 'operations', label: 'Tasks & Reports', icon: 'calendar' }]} />}{section === 'Courses' && <AnimatedTabs ariaLabel="Courses view" value={coursesViewMode} onChange={v => { setCoursesViewMode(v); pushNavHistory({ coursesViewMode: v }); }} tabs={[{ value: 'courses', label: 'Courses', icon: 'Courses' }, { value: 'syllabus', label: 'Syllabus tracker', icon: 'Modules' }, { value: 'assessments', label: 'Exams & Marks', icon: 'award' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }, { value: 'leave', label: 'Leave requests', icon: 'mail' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' ? `${enquiriesItems.length} LEAD${enquiriesItems.length === 1 ? '' : 'S'}` : section === 'Faculty' && facultyViewMode === 'operations' ? `${facultyTasks.length + facultyReports.length} ITEMS` : section === 'Courses' && coursesViewMode === 'syllabus' ? `${syllabusTopics.length} TOPICS` : section === 'Courses' && coursesViewMode === 'assessments' ? `${courseAssessments.length} EXAMS` : section === 'Attendance' && effectiveAttendanceView === 'leave' ? `${leaveRequests.length} REQUEST${leaveRequests.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : section === 'Audit Logs' && auditPager.count ? `${auditPager.count} LOGS` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : <Suspense fallback={<RecordsSkeleton />}>{section === 'Audit Logs' ? <AuditLogsView items={items} onRefresh={() => loadAuditPage(auditPager.page, { force: true })} serverPagination={{ page: auditPager.page, count: auditPager.count, pageSize: 50, loading: auditPager.loading, onPageChange: p => loadAuditPage(p) }} /> : section === 'Notices & Events' ? <AnnouncementsView items={items} batches={announcementsBatches} isManager={isManager} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/announcements/', { force: true }); setItems(fresh); }} /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={isManager} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' && isManager ? <div key="stu-enq-mode" className="ses-tab-panel"><EnquiriesView items={enquiriesItems} departments={lookups.departments} courses={lookups.courses} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/enquiries/', { force: true }); setEnquiriesItems(fresh); }} onConvertToStudent={enq => openStudentForm(null, { enquiry: enq })} /></div> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Faculty' && facultyViewMode === 'operations' ? <div key="fac-ops-mode" className="ses-tab-panel"><FacultyOpsView tasks={facultyTasks} reports={facultyReports} facultyList={items} batches={facultyOpsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [t, r] = await Promise.all([fetchAllPages('/faculty-tasks/', { force: true }), fetchAllPages('/faculty-reports/', { force: true })]); setFacultyTasks(t); setFacultyReports(r); }} /></div> : section === 'Courses' && coursesViewMode === 'syllabus' ? <div key="crs-syl-mode" className="ses-tab-panel"><CourseSyllabusView courses={items} topics={syllabusTopics} progress={syllabusProgress} batches={courseBatches} canEditProgress={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} isManager={isManager} notifyToast={notifyToast} onRefresh={async () => { const [t, p] = await Promise.all([fetchAllPages('/syllabus-topics/', { force: true }), fetchAllPages('/syllabus-progress/', { force: true })]); setSyllabusTopics(t); setSyllabusProgress(p); }} /></div> : section === 'Courses' && coursesViewMode === 'assessments' ? <div key="crs-exam-mode" className="ses-tab-panel"><ExamsAssessmentsView courses={items} modules={courseModulesLookup} batches={courseBatches} students={courseStudentsLookup} assessments={courseAssessments} scores={courseScores} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} notifyToast={notifyToast} onRefresh={async () => { const [a, s] = await Promise.all([fetchAllPages('/assessments/', { force: true }), fetchAllPages('/assessment-scores/', { force: true })]); setCourseAssessments(a); setCourseScores(s); }} /></div> : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onReversePayment={reversePaymentRecord} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && effectiveAttendanceView === 'leave' ? <div key="att-leave" className="ses-tab-panel"><LeaveRequestsView items={leaveRequests} batches={attendanceBatches} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [l, a] = await Promise.all([fetchAllPages('/leave-requests/', { force: true }), fetchAllPages('/attendance/', { force: true })]); setLeaveRequests(l); setItems(a); }} /></div> : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={isManager} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Managing Staff' ? <ManagingStaffView items={items} onIssueCredentials={row => issueCredentials('Managing Staff', row)} onEditStaff={openStaffForm} onToggleActive={setStaffActive} onDeleteStaff={row => deleteRecord('Managing Staff', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={isManager} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={isManager} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={isManager} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} canDelete={isManager} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} onClick={section === 'Batches' ? () => setSelectedBatch(row) : section === 'Students' ? () => setSelectedStudentDetail(row) : undefined} title={section === 'Batches' ? 'Click to view batch details' : section === 'Students' ? 'Click to view student details' : undefined}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-faculty" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</Suspense>}</section>}
     </div>)}</div>
     {showFacultyForm && <SwipeModalBackdrop onClose={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><form className="create-card" onSubmit={saveFaculty}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">FACULTY DIRECTORY</p><h2>{editingFaculty ? 'Edit faculty profile' : 'Add faculty'}</h2><p className="muted">Manage faculty contact and department details.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><AppIcon name="close" size={15} />Close</button></div><label className="form-label mt-3">Faculty name</label><input className="form-control" name="name" defaultValue={editingFaculty?.name || ''} required/><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingFaculty?.email || ''}/><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingFaculty?.mobile || ''}/><label className="form-label mt-3">Department</label><DepartmentSelect value={editingFaculty?.department} options={lookups.departments.map(item => item.name)}/><label className="form-label mt-3">Profile status</label><ThemedSelect className="form-select" name="is_active" defaultValue={editingFaculty?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingFaculty ? 'Save changes' : 'Create faculty profile'}</button></div></form></SwipeModalBackdrop>}
+    {showStaffForm && <SwipeModalBackdrop onClose={() => { setShowStaffForm(false); setEditingStaff(null); }}><form key={editingStaff?.id || 'new-staff'} className="create-card" role="dialog" aria-modal="true" aria-labelledby="staff-form-title" onSubmit={saveStaff}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">MANAGING STAFF DIRECTORY</p><h2 id="staff-form-title">{editingStaff ? 'Edit managing staff' : 'Add managing staff'}</h2><p className="muted">Managing staff get full operational permissions (admissions, events, discounts, batches &amp; fees) without Audit Logs access.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }}><AppIcon name="close" size={15} />Close</button></div><label className="form-label mt-3">Full name</label><input className="form-control" name="name" defaultValue={editingStaff?.name || ''} required/><label className="form-label mt-3">Responsibility / designation</label><ThemedSelect className="form-select" name="designations" multiple required value={staffDesignations} onChange={e => setStaffDesignations(Array.from(e.target.selectedOptions || [], opt => opt.value))}>{Array.from(new Set(['Admissions Manager', 'Fees & Discounts', 'Student Support', 'Operations Coordinator', 'Events & News', ...staffDesignations])).map(preset => <option key={preset} value={preset}>{preset}</option>)}</ThemedSelect>{staffDesignations.length > 0 && <div className="d-flex flex-wrap gap-1 mt-2">{staffDesignations.map(preset => <span key={preset} className="cm-subpill">{preset}</span>)}</div>}<div className="row g-2"><div className="col-sm-6"><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingStaff?.email || ''}/></div><div className="col-sm-6"><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingStaff?.mobile || ''}/></div></div><label className="form-label mt-3">Profile status</label><ThemedSelect className="form-select" name="is_active" defaultValue={editingStaff?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStaff ? 'Save changes' : 'Create staff profile'}</button></div></form></SwipeModalBackdrop>}
     {showRecordForm && <SwipeModalBackdrop onClose={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); }}><form className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} onSubmit={createRecord}>
       <div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">ACADEMIC RECORDS</p><h2>{editingDepartment ? 'Edit department' : editingCourse ? 'Edit course' : editingModule ? 'Edit module' : editingPackage ? 'Edit package' : editingBatch ? 'Edit batch' : editingSession ? 'Edit session' : editingFeeRecord ? 'Edit fee & discount' : editingPayment ? 'Edit payment' : section === 'Modules' && moduleFormMode === 'package' ? 'Add module package' : `Add ${recordLabel}`}</h2><p className="muted">Enter the details to {editingDepartment || editingCourse || editingModule || editingPackage || editingBatch || editingSession || editingFeeRecord || editingPayment ? 'update' : 'add'} this record.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); setEditingDepartment(null); setEditingCourse(null); setEditingModule(null); setEditingPackage(null); setEditingBatch(null); setEditingSession(null); setEditingFeeRecord(null); }}><AppIcon name="close" size={15} />Close</button></div>
       {section === 'Modules' && moduleFormMode === 'package' && (() => {
@@ -1833,7 +2239,7 @@ export default function App() {
 
           <div className="row"><div className="col-sm-6"><label className="form-label mt-3">Start date</label><input className="form-control" name="start_date" type="date" lang="en-IN" value={batchStartDate} onChange={e => setBatchStartDate(e.target.value)} required/></div><div className="col-sm-6"><label className="form-label mt-3">End date</label><input className="form-control" name="end_date" type="date" lang="en-IN" defaultValue={editingBatch?.end_date || ''}/></div></div>
           <label className="form-label mt-3">Students enrolled in this module{selectedBatchModule ? ` (${availableMembers.length} available)` : ''}</label>{!selectedBatchModule ? <div className="alert alert-secondary py-2 px-3 mb-0">Select a course module above to see students waiting for a batch.</div> : availableMembers.length ? <><ThemedSelect className="form-select" name="enrollment_modules" multiple size="5" defaultValue={editingBatch?.enrollment_module_ids || []}>{availableMembers.map(member => <option key={member.id} value={member.id}>{member.label}</option>)}</ThemedSelect><small className="muted">Showing students enrolled in this module who are in this batch or not yet assigned.</small></> : <div className="alert alert-warning py-2 px-3 mb-0">No unassigned students available — either no students are enrolled in this module yet, or all enrolled students are already assigned to a batch. You can still save the batch now.</div>}
-          {user?.role === 'ADMIN' && <><label className="form-label mt-3">Faculty (optional)</label><ThemedSelect className="form-select" name="faculty" multiple size="3" defaultValue={editingBatch?.faculty || []}>{lookups.faculty.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect></>}
+          {isManager && <><label className="form-label mt-3">Faculty (optional)</label><ThemedSelect className="form-select" name="faculty" multiple size="3" defaultValue={editingBatch?.faculty || []}>{lookups.faculty.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect></>}
           <label className="form-label mt-3">Status</label><ThemedSelect className="form-select" name="status" defaultValue={editingBatch?.status || 'PLANNED'}><option value="PLANNED">Planned</option><option value="ACTIVE">Active</option><option value="CROSSES_VALIDATION">Crosses validation date</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></ThemedSelect>
         </React.Fragment>;
       })()}
@@ -1873,7 +2279,7 @@ export default function App() {
                   <small className="d-block fw-semibold mb-1">Faculty teaching ({batchFaculty.length})</small>
                   {batchFaculty.length ? (
                     <div className="d-flex flex-wrap gap-1">
-                      {batchFaculty.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty">🎓 {name}</span>)}
+                      {batchFaculty.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty"><AppIcon name="Faculty" size={10} />{name}</span>)}
                     </div>
                   ) : <small className="muted">No faculty assigned yet.</small>}
                 </div>
@@ -1881,7 +2287,7 @@ export default function App() {
                   <small className="d-block fw-semibold mb-1">Students in batch ({batchStudents.length})</small>
                   {batchStudents.length ? (
                     <div className="d-flex flex-wrap gap-1">
-                      {batchStudents.map((name, idx) => <span key={idx} className="role-badge role-badge-student">📚 {name}</span>)}
+                      {batchStudents.map((name, idx) => <span key={idx} className="role-badge role-badge-student"><AppIcon name="graduation" size={10} />{name}</span>)}
                     </div>
                   ) : <small className="muted">No students assigned to this batch yet.</small>}
                 </div>
@@ -1898,11 +2304,27 @@ export default function App() {
             )}
           </div>
           <label className="form-label mt-3">Class date</label>
-          <input className="form-control" name="date" type="date" lang="en-IN" defaultValue={editingSession?.date || indiaTodayIso()} required/>
+          <input className="form-control" name="date" type="date" lang="en-IN" value={sessionDraftDate} onChange={e => { setSessionDraftDate(e.target.value); setAllowSessionConflict(false); }} required/>
           <div className="row" key={`session-times-${editingSession?.id || 'new'}-${batchDetail?.id || 'none'}`}>
-            <div className="col-6"><label className="form-label mt-3">Starts</label><input className="form-control" name="starts_at" type="time" defaultValue={defaultStart} required/></div>
-            <div className="col-6"><label className="form-label mt-3">Ends</label><input className="form-control" name="ends_at" type="time" defaultValue={defaultEnd} required/></div>
+            <div className="col-6"><label className="form-label mt-3">Starts</label><input className="form-control" name="starts_at" type="time" value={sessionDraftStart || defaultStart} onChange={e => { setSessionDraftStart(e.target.value); setAllowSessionConflict(false); }} required/></div>
+            <div className="col-6"><label className="form-label mt-3">Ends</label><input className="form-control" name="ends_at" type="time" value={sessionDraftEnd || defaultEnd} onChange={e => { setSessionDraftEnd(e.target.value); setAllowSessionConflict(false); }} required/></div>
           </div>
+          {sessionConflicts.length > 0 && (
+            <div className="alert alert-warning py-2 px-3 mt-3 mb-0" role="alert">
+              <strong className="d-block" style={{ fontSize: 13 }}>Faculty timetable conflict detected ({sessionConflicts.length})</strong>
+              <ul className="mb-2 ps-3" style={{ fontSize: 12 }}>
+                {sessionConflicts.map((c, idx) => (
+                  <li key={idx}>
+                    {c.faculty_name} is already scheduled in <strong>{c.batch_name}</strong> ({formatTime12h(c.starts_at)} – {formatTime12h(c.ends_at)})
+                  </li>
+                ))}
+              </ul>
+              <div className="form-check m-0">
+                <input className="form-check-input" type="checkbox" id="allow-session-conflict" checked={allowSessionConflict} onChange={e => setAllowSessionConflict(e.target.checked)} />
+                <label className="form-check-label" htmlFor="allow-session-conflict" style={{ fontSize: 12 }}>Allow faculty time overlap anyway</label>
+              </div>
+            </div>
+          )}
           <label className="form-label mt-3">Topic</label>
           <input className="form-control" name="topic" defaultValue={editingSession?.topic || ''}/>
           <label className="form-label mt-3">Notes</label>
@@ -2008,7 +2430,7 @@ export default function App() {
         syncStudentFeeFromEnrollment(fallbackEnr);
       };
       const activeDueDate = !isAddingNewCourse ? (activeExistingEnrollment?.fee_summary?.due_date || '') : '';
-      return <SwipeModalBackdrop onClose={() => { setShowCreate(false); setEditingStudent(null); }}><form key={editingStudent?.id || 'new-student'} className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} onSubmit={saveStudent}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">ADMISSIONS</p><h2>{editingStudent ? 'Edit student profile' : 'Add student'}</h2><p className="muted">Enter student details, course enrollments, and fee summary.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowCreate(false); setEditingStudent(null); }}><AppIcon name="close" size={15} />Close</button></div><label className="form-label mt-3">Admission number</label><input className="form-control" name="admission_number" required defaultValue={editingStudent?.admission_number || ''} readOnly={Boolean(editingStudent)}/><label className="form-label mt-3">Student name</label><input className="form-control" name="name" required defaultValue={editingStudent?.name || ''}/><label className="form-label mt-3">Home department</label><ThemedSelect className="form-select" name="department" required defaultValue={editingStudent?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.filter(item => item.is_active || String(item.id) === String(editingStudent?.department)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><div className="row"><div className="col-sm-6"><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingStudent?.mobile || ''}/></div><div className="col-sm-6"><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingStudent?.email || ''}/></div></div><label className="form-label mt-3">Admission date</label><input className="form-control" name="admission_date" type="date" lang="en-IN" required defaultValue={editingStudent?.admission_date || indiaTodayIso()}/><small className="muted">Defaults to today in India. The exact admission record time is captured automatically.</small>
+      return <SwipeModalBackdrop onClose={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><form key={`${editingStudent?.id || 'new-student'}-${convertingEnquiry?.id || 'direct'}`} className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} onSubmit={saveStudent}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">{convertingEnquiry ? `ADMIT ENQUIRY #${convertingEnquiry.id}` : 'ADMISSIONS'}</p><h2>{editingStudent ? 'Edit student profile' : 'Add student'}</h2><p className="muted">Enter student details, course enrollments, and fee summary.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><AppIcon name="close" size={15} />Close</button></div><label className="form-label mt-3">Admission number</label><input className="form-control" name="admission_number" required defaultValue={editingStudent?.admission_number || ''} readOnly={Boolean(editingStudent)}/><label className="form-label mt-3">Student name</label><input className="form-control" name="name" required defaultValue={editingStudent?.name || convertingEnquiry?.name || ''}/><label className="form-label mt-3">Home department</label><ThemedSelect className="form-select" name="department" required defaultValue={editingStudent?.department || convertingEnquiry?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.filter(item => item.is_active || String(item.id) === String(editingStudent?.department)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><div className="row"><div className="col-sm-6"><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingStudent?.mobile || convertingEnquiry?.phone || ''}/></div><div className="col-sm-6"><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingStudent?.email || convertingEnquiry?.email || ''}/></div></div><label className="form-label mt-3">Admission date</label><input className="form-control" name="admission_date" type="date" lang="en-IN" required defaultValue={editingStudent?.admission_date || indiaTodayIso()}/><small className="muted">Defaults to today in India. The exact admission record time is captured automatically.</small>
 
       {editingStudent && (
         <div className="mt-3 pt-3 border-top">
@@ -2174,7 +2596,7 @@ export default function App() {
 
       <div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowCreate(false); setEditingStudent(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStudent ? (studentFormEnrolling ? 'Save & enroll in course' : 'Save student') : 'Create student'}</button></div></form></SwipeModalBackdrop>;
     })()}
-    {selectedBatch && <SwipeModalBackdrop onClose={() => setSelectedBatch(null)}><section className="create-card" role="dialog" aria-modal="true" aria-labelledby="batch-detail-title"><div className="d-flex justify-content-between align-items-start gap-2"><div><p className="eyebrow">BATCH DETAILS</p><h2 id="batch-detail-title">{selectedBatch.name}</h2><p className="muted">{selectedBatch.module_name || 'Module'} · {getBatchStatusMeta(selectedBatch.status).label}</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="close" size={15} />Close</button></div><dl className="profile-details mt-2"><div className="profile-detail"><dt>Module</dt><dd>{selectedBatch.module_name || '-'}</dd></div><div className="profile-detail"><dt>Status</dt><dd>{getBatchStatusMeta(selectedBatch.status).label}</dd></div><div className="profile-detail"><dt>Start date</dt><dd>{formatRecordValue('start_date', selectedBatch.start_date)}</dd></div><div className="profile-detail"><dt>End date</dt><dd>{selectedBatch.end_date ? formatRecordValue('end_date', selectedBatch.end_date) : 'Ongoing'}</dd></div></dl><div className="mt-3"><div className="cm-label mb-2">Assigned faculty</div>{(selectedBatch.faculty_names || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.faculty_names.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty role-badge-lg">🎓 {name}</span>)}</div> : <small className="muted">No faculty assigned yet.</small>}</div><div className="mt-3"><div className="cm-label mb-2">Students in this batch ({(selectedBatch.students || []).length})</div>{(selectedBatch.students || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.students.map((name, idx) => <button type="button" key={idx} className="role-badge role-badge-student role-badge-lg border-0" style={{ cursor: 'pointer' }} title={`Click to view ${name}'s details`} onClick={() => { setSelectedBatch(null); openStudentModal({ studentName: name }); }}>📚 {name}</button>)}</div> : <small className="muted">No students assigned to this batch yet.</small>}</div><div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">{user?.role === 'ADMIN' && <button type="button" className="btn btn-outline-danger button-icon" onClick={() => { const b = selectedBatch; setSelectedBatch(null); deleteRecord('Batches', b); }}><AppIcon name="trash" size={15} />Delete</button>}<button type="button" className="btn btn-outline-secondary button-icon" onClick={() => { const id = String(selectedBatch.id); navigateToSection('Batches & Sessions', { batchesViewMode: 'sessions', batchFilter: id }); }}><AppIcon name="Sessions" size={15} />View sessions</button>{['ADMIN', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { const id = selectedBatch.id; setSelectedBatch(null); openRecordForm('session', id); }}><AppIcon name="plus" size={14} />Add session</button>}{['ADMIN', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => editBatch(selectedBatch)}><AppIcon name="edit" size={15} />Edit batch</button>}<button type="button" className="btn btn-primary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="checkCircle" size={14} />Done</button></div></section></SwipeModalBackdrop>}
+    {selectedBatch && <SwipeModalBackdrop onClose={() => setSelectedBatch(null)}><section className="create-card" role="dialog" aria-modal="true" aria-labelledby="batch-detail-title"><div className="d-flex justify-content-between align-items-start gap-2"><div><p className="eyebrow">BATCH DETAILS</p><h2 id="batch-detail-title">{selectedBatch.name}</h2><p className="muted">{selectedBatch.module_name || 'Module'} · {getBatchStatusMeta(selectedBatch.status).label}</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="close" size={15} />Close</button></div><dl className="profile-details mt-2"><div className="profile-detail"><dt>Module</dt><dd>{selectedBatch.module_name || '-'}</dd></div><div className="profile-detail"><dt>Status</dt><dd>{getBatchStatusMeta(selectedBatch.status).label}</dd></div><div className="profile-detail"><dt>Start date</dt><dd>{formatRecordValue('start_date', selectedBatch.start_date)}</dd></div><div className="profile-detail"><dt>End date</dt><dd>{selectedBatch.end_date ? formatRecordValue('end_date', selectedBatch.end_date) : 'Ongoing'}</dd></div></dl><div className="mt-3"><div className="cm-label mb-2">Assigned faculty</div>{(selectedBatch.faculty_names || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.faculty_names.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty role-badge-lg"><AppIcon name="Faculty" size={12} />{name}</span>)}</div> : <small className="muted">No faculty assigned yet.</small>}</div><div className="mt-3"><div className="cm-label mb-2">Students in this batch ({(selectedBatch.students || []).length})</div>{(selectedBatch.students || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.students.map((name, idx) => <button type="button" key={idx} className="role-badge role-badge-student role-badge-lg border-0" style={{ cursor: 'pointer' }} title={`Click to view ${name}'s details`} onClick={() => { setSelectedBatch(null); openStudentModal({ studentName: name }); }}><AppIcon name="graduation" size={12} />{name}</button>)}</div> : <small className="muted">No students assigned to this batch yet.</small>}</div><div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">{isManager && <button type="button" className="btn btn-outline-danger button-icon" onClick={() => { const b = selectedBatch; setSelectedBatch(null); deleteRecord('Batches', b); }}><AppIcon name="trash" size={15} />Delete</button>}<button type="button" className="btn btn-outline-secondary button-icon" onClick={() => { const id = String(selectedBatch.id); navigateToSection('Batches & Sessions', { batchesViewMode: 'sessions', batchFilter: id }); }}><AppIcon name="Sessions" size={15} />View sessions</button>{['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { const id = selectedBatch.id; setSelectedBatch(null); openRecordForm('session', id); }}><AppIcon name="plus" size={14} />Add session</button>}{['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => editBatch(selectedBatch)}><AppIcon name="edit" size={15} />Edit batch</button>}<button type="button" className="btn btn-primary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="checkCircle" size={14} />Done</button></div></section></SwipeModalBackdrop>}
     {selectedStudentDetail && (() => {
       const st = selectedStudentDetail.student || {};
       const enrs = selectedStudentDetail.enrollments || [];
@@ -2236,7 +2658,7 @@ export default function App() {
               </div>
               <div className="d-flex align-items-center gap-2 flex-wrap">
                 <span className={`mod-assign-pill ${aggregateStatusMeta.cls}`}>{aggregateStatusMeta.label}</span>
-                {user?.role === 'ADMIN' && st.id && st.status !== 'ARCHIVED' && (
+                {isManager && st.id && st.status !== 'ARCHIVED' && (
                   <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st); }}>
                     <AppIcon name="Fees" size={13} />Manage fee
                   </button>
@@ -2271,7 +2693,7 @@ export default function App() {
                   <small className="muted d-block">{enr.package_name || enr.selection_type} · Enrolled {formatRecordValue('enrolled_on', enr.enrolled_on)}</small>
                 </div>
                 <div className="d-flex align-items-center gap-2">
-                  {!hasMultipleEnrollments && user?.role === 'ADMIN' && st.id && st.status !== 'ARCHIVED' && (
+                  {!hasMultipleEnrollments && isManager && st.id && st.status !== 'ARCHIVED' && (
                     <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st, { targetEnrollmentId: enr.id }); }}><AppIcon name="Fees" size={13} />Manage fee</button>
                   )}
                   <span className="ses-time">{enr.status}</span>
@@ -2338,8 +2760,94 @@ export default function App() {
           );
         })}
 
+        {st.id && (
+          <div className="mt-3 pt-3 border-top">
+            <div className="cm-label mb-2">Completion certificates &amp; eligibility</div>
+            {studentExtras.loading ? (
+              <small className="muted">Checking attendance, assessment &amp; fee eligibility...</small>
+            ) : studentExtras.certificates.length === 0 ? (
+              <small className="muted">No enrollment eligibility data available yet.</small>
+            ) : (
+              <div className="d-flex flex-column gap-2">
+                {studentExtras.certificates.map(cert => (
+                  <div key={cert.enrollment_id} className="enr-student-row d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                    <div>
+                      <strong style={{ fontSize: 13 }}>{cert.course_name}</strong>
+                      <small className="muted d-block">
+                        Attendance: {cert.attendance_rate ?? 0}% ({cert.attendance_sessions || 0} sessions) · Assessments passed: {cert.assessments_passed || 0}/{cert.assessments_total || 0} · Fee balance: {formatINR(cert.fee_balance || 0)}
+                      </small>
+                      {!cert.eligible && Array.isArray(cert.reasons) && cert.reasons.length > 0 && (
+                        <small className="text-muted d-block">Pending: {cert.reasons.join(' · ')}</small>
+                      )}
+                    </div>
+                    <div className="d-flex align-items-center gap-2">
+                      <span className={`mod-assign-pill ${cert.eligible ? 'is-completed' : 'is-unassigned'}`}>
+                        {cert.eligible ? 'Eligible' : 'In progress'}
+                      </span>
+                      {cert.eligible && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-primary button-icon"
+                          onClick={() => printCompletionCertificate({
+                            studentName: st.name,
+                            admissionNumber: st.admission_number,
+                            courseName: cert.course_name,
+                            attendanceRate: cert.attendance_rate,
+                          })}
+                        >
+                          <AppIcon name="printer" size={13} />
+                          Certificate
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {st.id && studentExtras.scores.length > 0 && (
+          <div className="mt-3 pt-3 border-top">
+            <div className="cm-label mb-2">Exam &amp; assessment marks ({studentExtras.scores.length})</div>
+            <div className="d-flex flex-column gap-1">
+              {studentExtras.scores.map(sc => (
+                <div key={sc.id} className="enr-student-row d-flex justify-content-between align-items-center gap-2">
+                  <div>
+                    <strong style={{ fontSize: 13 }}>{sc.assessment_title}</strong>
+                    <small className="muted d-block">{sc.course_name}</small>
+                  </div>
+                  <div className="d-flex align-items-center gap-2">
+                    <span className="fw-semibold" style={{ fontSize: 13 }}>{sc.marks_obtained} / {sc.max_marks}</span>
+                    <span className={`mod-assign-pill ${sc.passed ? 'is-completed' : 'is-due'}`}>{sc.passed ? 'Pass' : 'Below pass'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {st.id && studentExtras.statusHistory.length > 0 && (
+          <div className="mt-3 pt-3 border-top">
+            <div className="cm-label mb-2">Lifecycle status history ({studentExtras.statusHistory.length})</div>
+            <div className="d-flex flex-column gap-1">
+              {studentExtras.statusHistory.map(h => (
+                <div key={h.id} className="enr-student-row d-flex justify-content-between align-items-start gap-2">
+                  <div>
+                    <span className="fw-semibold" style={{ fontSize: 12 }}>
+                      {h.enrollment ? 'Enrollment' : 'Student'} · {h.previous_status || 'NEW'} → {h.new_status}
+                    </span>
+                    {(h.reason || h.changed_by_name) && <small className="muted d-block">{[h.reason, h.changed_by_name ? `by ${h.changed_by_name}` : ''].filter(Boolean).join(' · ')}</small>}
+                  </div>
+                  <small className="muted text-end">{formatRecordValue('created_at', h.changed_at)}</small>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">
-          {user?.role === 'ADMIN' && st.id && st.status !== 'ARCHIVED' && (
+          {isManager && st.id && st.status !== 'ARCHIVED' && (
             <>
               <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st, { enrollNew: true }); }}><AppIcon name="plus" size={14} />Enroll in course</button>
               <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st); }}><AppIcon name="edit" size={15} />Edit student</button>

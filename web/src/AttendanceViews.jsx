@@ -12,6 +12,7 @@ import {
   batchToneClass,
   buildAttendanceFilterContext,
   compactBatchStatusSummary,
+  downloadCsv,
   formatRecordValue,
   formatShortSessionDate,
   getAttendanceBatchKey,
@@ -500,7 +501,7 @@ function AttendanceCalendarImpl({
               const bKey = ses.batch != null ? `id:${ses.batch}` : `name:${ses.batch_name || 'Unassigned batch'}`;
               const meta = batchMetaByKey.get(bKey);
               const facNames = (ses.faculty_names && ses.faculty_names.length) ? ses.faculty_names : (meta?.facultyNames || []);
-              const canEditSes = ['ADMIN', 'FACULTY'].includes(userRole);
+              const canEditSes = ['ADMIN', 'STAFF', 'FACULTY'].includes(userRole);
               return (
                 <div className="att-batch-card" key={`planned-${ses.id}`}>
                   <div className="att-batch-head" style={{ cursor: 'default' }}>
@@ -724,7 +725,24 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
           tabs={[['ALL', 'All'], ['PRESENT', 'Present'], ['ABSENT', 'Absent'], ['LATE', 'Late'], ['LEAVE', 'Leave']].map(([val, lbl]) => ({ value: val, label: lbl, count: statusCounts[val] }))}
         />
       </div>
-      <div className="ses-filter-wrap" ref={filterWrapRef}>
+      <div className="d-flex align-items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-secondary button-icon"
+          onClick={() => {
+            const exportRows = visibleBatches.flatMap(g => g.records);
+            downloadCsv(
+              'mit-erp-attendance.csv',
+              ['Date', 'Batch', 'Department', 'Module', 'Student', 'Status', 'Session Topic'],
+              exportRows.map(r => [r.session_date, r.batch_name, r.department_name, r.module_name, r.student_name, r.status, r.session_topic || ''])
+            );
+          }}
+          title="Export filtered attendance records as CSV"
+        >
+          <AppIcon name="download" size={13} />
+          Export CSV
+        </button>
+        <div className="ses-filter-wrap" ref={filterWrapRef}>
         <button
           type="button"
           className={`btn btn-sm ${activeFilterCount ? 'btn-outline-primary' : 'btn-outline-secondary'} button-icon`}
@@ -802,6 +820,7 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
             </div>
           </div>
         )}
+      </div>
       </div>
     </div>
 
@@ -1041,7 +1060,7 @@ function SessionDetailsPanel({
   const filteredRoster = rosterFilter === 'ALL'
     ? attendanceRows
     : attendanceRows.filter(row => row.status === rosterFilter);
-  const canEditSessionMeta = ['ADMIN', 'FACULTY'].includes(userRole);
+  const canEditSessionMeta = ['ADMIN', 'STAFF', 'FACULTY'].includes(userRole);
   const isStudent = userRole === 'STUDENT';
 
   return (

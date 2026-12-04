@@ -48,12 +48,14 @@ REST_FRAMEWORK = {
         "user": os.getenv("THROTTLE_USER", "300/minute"),
         "auth_login": os.getenv("THROTTLE_LOGIN", "10/minute"),
         "auth_credentials": os.getenv("THROTTLE_CREDENTIALS", "10/minute"),
+        "auth_reset": os.getenv("THROTTLE_RESET", "5/minute"),
         "report": os.getenv("THROTTLE_REPORT", "30/minute"),
     },
     "DEFAULT_PAGINATION_CLASS": "core.pagination.StandardPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend", "rest_framework.filters.SearchFilter", "rest_framework.filters.OrderingFilter"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "core.audit.drf_audit_exception_handler",
 }
 SIMPLE_JWT = {"ACCESS_TOKEN_LIFETIME": timedelta(minutes=15), "REFRESH_TOKEN_LIFETIME": timedelta(days=7), "ROTATE_REFRESH_TOKENS": True}
 SPECTACULAR_SETTINGS = {
@@ -73,6 +75,9 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "MIT-ERP <no-reply@milestone.ac.in>")
+PASSWORD_RESET_TIMEOUT = 3600
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = os.getenv("DJANGO_SECURE_SSL_REDIRECT", "true").lower() in ("true", "1", "yes")

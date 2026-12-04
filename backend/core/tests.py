@@ -10,7 +10,34 @@ from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
 from .batch_sync import sync_due_batches
-from .models import Attendance, Batch, ClassSession, Course, CourseModule, CourseModulePackage, Department, Enrollment, EnrollmentModule, Faculty, FeeRecord, Payment, Student, User
+from .models import (
+    Announcement,
+    Assessment,
+    AssessmentScore,
+    Attendance,
+    AuditLog,
+    Batch,
+    ClassSession,
+    Course,
+    CourseModule,
+    CourseModulePackage,
+    Department,
+    Enquiry,
+    Enrollment,
+    EnrollmentModule,
+    Faculty,
+    FacultyReport,
+    FacultyTask,
+    FeeRecord,
+    LeaveRequest,
+    ManagingStaff,
+    Payment,
+    StatusHistory,
+    Student,
+    SyllabusProgress,
+    SyllabusTopic,
+    User,
+)
 from .serializers import AttendanceSerializer
 
 
@@ -947,6 +974,628 @@ class OptimizationRegressionTests(TestCase):
         self.assertGreater(result["sessions_created"], 0)
         expected_sessions = ClassSession.objects.filter(batch__in=self.batches).count()
         self.assertEqual(Attendance.objects.filter(session__batch__in=self.batches).count(), expected_sessions * 5)
+
+
+class AuditLogTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            username="audit_admin",
+            email="audit_admin@example.test",
+            password="StrongAdminPassword!1",
+            role=User.Role.ADMIN,
+        )
+        self.faculty_user = User.objects.create_user(
+            username="audit_faculty",
+            email="audit_faculty@example.test",
+            password="StrongFacultyPassword!1",
+            role=User.Role.FACULTY,
+        )
+        self.faculty = Faculty.objects.create(user=self.faculty_user, name="Prof. Audit", department="IT")
+        self.student_user = User.objects.create_user(
+            username="MIT-AUDIT-1",
+            email="audit_student@example.test",
+            password="StrongStudentPassword!1",
+            role=User.Role.STUDENT,
+        )
+        self.dept = Department.objects.create(name="IT", is_active=True)
+        self.student = Student.objects.create(
+            user=self.student_user,
+            admission_number="MIT-AUDIT-1",
+            name="Riya Audit",
+            department=self.dept,
+        )
+        self.course = Course.objects.create(name="Python Core", department=self.dept, standard_fee=Decimal("12000.00"))
+        self.mod = CourseModule.objects.create(course=self.course, name="Basics")
+        self.batch = Batch.objects.create(
+            course=self.course,
+            module=self.mod,
+            name="IT-Audit-Batch",
+            start_date=date(2026, 12, 1),
+            status=Batch.Status.ACTIVE,
+        )
+        self.batch.faculty.add(self.faculty)
+        self.enr = Enrollment.objects.create(
+            student=self.student,
+            course=self.course,
+            agreed_fee=Decimal("12000.00"),
+            status=Enrollment.Status.ACTIVE,
+        )
+        self.em = EnrollmentModule.objects.create(enrollment=self.enr, module=self.mod, batch=self.batch)
+
+    def test_only_admin_can_view_audit_logs_and_scopes_filters_work(self):
+        adm = APIClient()
+        fac = APIClient()
+        stu = APIClient()
+        anon = APIClient()
+
+        # Non-admins cannot view audit logs
+        fac.force_authenticate(self.faculty_user)
+        stu.force_authenticate(self.student_user)
+        self.assertEqual(fac.get("/api/v1/audit-logs/").status_code, 403)
+        self.assertEqual(stu.get("/api/v1/audit-logs/").status_code, 403)
+        self.assertIn(anon.get("/api/v1/audit-logs/").status_code, (401, 403))
+
+        # 1. Admin creates and updates a department -> logged as Admin data changes
+        adm.force_authenticate(self.admin)
+        dept_res = adm.post("/api/v1/departments/", {"name": "Design Lab", "is_active": True}, format="json")
+        self.assertEqual(dept_res.status_code, 201)
+        new_dept_id = dept_res.data["id"]
+        self.assertEqual(
+            adm.patch(f"/api/v1/departments/{new_dept_id}/", {"name": "Design Studio"}, format="json").status_code,
+            200,
+        )
+
+        # 2. Failed login creates SYSTEM access failure without exposing raw password
+        bad_login = anon.post(
+            "/api/v1/auth/session/",
+            {"username": "audit_admin", "password": "SuperSecretWrongPassword!"},
+            format="json",
+        )
+        self.assertEqual(bad_login.status_code, 400)
+
+        # 3. Faculty creates a session -> logged under FACULTY
+        ses_res = fac.post(
+            "/api/v1/sessions/",
+            {
+                "batch": self.batch.id,
+                "date": "2026-12-05",
+                "starts_at": "10:00",
+                "ends_at": "11:30",
+                "topic": "Audit Logged Session",
+            },
+            format="json",
+        )
+        self.assertEqual(ses_res.status_code, 201)
+
+        # 4. Student updates own profile -> logged under STUDENT
+        prof_res = stu.patch(
+            "/api/v1/auth/me/",
+            {"name": "Riya Updated", "email": "riya.updated@example.test", "mobile": "9876543210"},
+            format="json",
+        )
+        self.assertEqual(prof_res.status_code, 200)
+
+        # Query separated scopes & role filters as Admin
+        mine_res = adm.get("/api/v1/audit-logs/?scope=mine")
+        self.assertEqual(mine_res.status_code, 200)
+        self.assertTrue(mine_res.data["results"])
+        self.assertTrue(all(row["is_own"] for row in mine_res.data["results"]))
+        update_log = next(r for r in mine_res.data["results"] if r["action"] == "UPDATE" and r["object_type"] == "Department")
+        self.assertEqual(update_log["details"]["changes"]["name"], {"from": "Design Lab", "to": "Design Studio"})
+
+        others_res = adm.get("/api/v1/audit-logs/?scope=others")
+        self.assertEqual(others_res.status_code, 200)
+        self.assertTrue(all(not row["is_own"] for row in others_res.data["results"]))
+
+        fac_logs = adm.get("/api/v1/audit-logs/?scope=others&actor_role=FACULTY")
+        self.assertEqual(fac_logs.status_code, 200)
+        self.assertTrue(any(r["action"] == "CREATE" and r["object_type"] == "ClassSession" for r in fac_logs.data["results"]))
+        self.assertTrue(all(r["actor_role"] == "FACULTY" for r in fac_logs.data["results"]))
+
+        stu_logs = adm.get("/api/v1/audit-logs/?scope=others&actor_role=STUDENT")
+        self.assertEqual(stu_logs.status_code, 200)
+        self.assertTrue(any(r["action"] == "PROFILE_UPDATE" for r in stu_logs.data["results"]))
+        self.assertTrue(any(r["action"] == "ACCESS_DENIED" for r in stu_logs.data["results"]))
+        self.assertTrue(all(r["actor_role"] == "STUDENT" for r in stu_logs.data["results"]))
+
+        sys_logs = adm.get("/api/v1/audit-logs/?scope=others&actor_role=SYSTEM&category=ACCESS")
+        self.assertEqual(sys_logs.status_code, 200)
+        login_fail = next(r for r in sys_logs.data["results"] if r["action"] == "LOGIN_FAILED")
+        self.assertNotIn("SuperSecretWrongPassword", str(login_fail))
+
+
+class ManagingStaffTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            username="ops_admin",
+            email="opsadmin@example.test",
+            password="safe-test-password",
+            role=User.Role.ADMIN,
+        )
+        self.dept = Department.objects.create(name="Design & Media", is_active=True)
+        self.course = Course.objects.create(department=self.dept, name="Motion Graphics", standard_fee=Decimal("12000.00"))
+        self.module = CourseModule.objects.create(course=self.course, name="After Effects")
+
+    def test_admin_manages_staff_and_staff_has_operational_parity_without_audit_or_staff_admin(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        # 1. Admin creates a Managing Staff profile with account credentials
+        create_res = adm.post(
+            "/api/v1/managing-staff/",
+            {
+                "name": "Meera Nair",
+                "email": "meera.staff@example.test",
+                "mobile": "9811122233",
+                "designation": "Admissions & Events",
+                "is_active": True,
+                "account_username": "meera.staff",
+                "account_password": "StaffPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, 201)
+        staff_id = create_res.data["id"]
+        self.assertEqual(create_res.data["username"], "meera.staff")
+        staff_user = User.objects.get(username="meera.staff")
+        self.assertEqual(staff_user.role, User.Role.STAFF)
+        self.assertFalse(staff_user.is_staff)
+
+        # Admin can regenerate credentials for Managing Staff
+        cred_res = adm.post(f"/api/v1/managing-staff/{staff_id}/credentials/", {}, format="json")
+        self.assertEqual(cred_res.status_code, 200)
+        self.assertEqual(cred_res.data["type"], "Managing Staff")
+        new_password = cred_res.data["password"]
+
+        # 2. Managing Staff logs in via session endpoint
+        staff = APIClient()
+        login_res = staff.post(
+            "/api/v1/auth/session/",
+            {"username": "meera.staff", "password": new_password},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertEqual(login_res.data["role"], "STAFF")
+
+        # Managing Staff can update own profile & username/password
+        me_patch = staff.patch(
+            "/api/v1/auth/me/",
+            {"name": "Meera Nair Updated", "email": "meera.staff@example.test", "mobile": "9811199999"},
+            format="json",
+        )
+        self.assertEqual(me_patch.status_code, 200)
+        self.assertEqual(me_patch.data["display_name"], "Meera Nair Updated")
+
+        cred_self = staff.post(
+            "/api/v1/auth/credentials/",
+            {
+                "current_password": new_password,
+                "new_username": "meera.ops",
+                "new_password": "StaffNewPassword9!",
+                "confirm_password": "StaffNewPassword9!",
+            },
+            format="json",
+        )
+        self.assertEqual(cred_self.status_code, 200)
+        self.assertEqual(cred_self.data["username"], "meera.ops")
+
+        # 3. Managing Staff is BLOCKED from Audit Logs, Managing Staff CRUD, API schema, and Django Admin
+        self.assertEqual(staff.get("/api/v1/audit-logs/").status_code, 403)
+        self.assertEqual(staff.get("/api/v1/managing-staff/").status_code, 403)
+        self.assertEqual(staff.post("/api/v1/managing-staff/", {"name": "Rogue Staff"}, format="json").status_code, 403)
+        self.assertEqual(staff.get("/api/schema/").status_code, 403)
+        self.assertEqual(staff.get("/admin/").status_code, 302)
+
+        # 4. Managing Staff has full operational parity across academic, admission, batch, session, attendance, and fee endpoints
+        dept_res = staff.post("/api/v1/departments/", {"name": "Events & Outreach", "is_active": True}, format="json")
+        self.assertEqual(dept_res.status_code, 201)
+
+        fac_res = staff.post(
+            "/api/v1/faculty/",
+            {
+                "name": "Karan Faculty",
+                "email": "karan.fac@example.test",
+                "department": self.dept.id,
+                "is_active": True,
+                "account_username": "karan.fac.stafftest",
+                "account_password": "FacPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(fac_res.status_code, 201)
+
+        stu_res = staff.post(
+            "/api/v1/students/",
+            {
+                "name": "Aarav Student",
+                "admission_number": "MIT-STAFF-001",
+                "department": self.dept.id,
+                "email": "aarav.stafftest@example.test",
+                "mobile": "9900112233",
+                "course": self.course.id,
+                "selection_type": "CUSTOM",
+                "module_ids": [self.module.id],
+                "discount_amount": "1500.00",
+                "discount_reason": "Festival Offer",
+                "payment_amount": "2500.00",
+                "payment_method": "BANK",
+                "account_username": "MIT-STAFF-001",
+                "account_password": "StuPassword123!",
+            },
+            format="json",
+        )
+        self.assertEqual(stu_res.status_code, 201)
+        stu_id = stu_res.data["id"]
+
+        # Issue login + verify fee discount/payment created cleanly
+        stu_cred = staff.post(f"/api/v1/students/{stu_id}/credentials/", {}, format="json")
+        self.assertEqual(stu_cred.status_code, 200)
+        fees_res = staff.get("/api/v1/fee-records/")
+        self.assertEqual(fees_res.status_code, 200)
+        self.assertEqual(len(fees_res.data["results"]), 1)
+        self.assertEqual(Decimal(str(fees_res.data["results"][0]["discount_amount"])), Decimal("1500.00"))
+
+        # Batch + session + attendance by Managing Staff
+        batch_res = staff.post(
+            "/api/v1/batches/",
+            {
+                "module": self.module.id,
+                "name": "AE Morning",
+                "start_date": "2026-12-01",
+                "status": "ACTIVE",
+                "faculty": [fac_res.data["id"]],
+            },
+            format="json",
+        )
+        self.assertEqual(batch_res.status_code, 201)
+
+        ses_res = staff.post(
+            "/api/v1/sessions/",
+            {
+                "batch": batch_res.data["id"],
+                "date": "2026-12-06",
+                "starts_at": "09:00",
+                "ends_at": "10:30",
+                "topic": "Staff Scheduled Class",
+            },
+            format="json",
+        )
+        self.assertEqual(ses_res.status_code, 201)
+
+        # Archive & restore student by Managing Staff
+        self.assertEqual(staff.delete(f"/api/v1/students/{stu_id}/").status_code, 204)
+        self.assertEqual(staff.post(f"/api/v1/students/{stu_id}/restore/").status_code, 200)
+
+        # 5. Admin Audit Logs separates Managing Staff actions under scope=others&actor_role=STAFF
+        staff_logs = adm.get("/api/v1/audit-logs/?scope=others&actor_role=STAFF")
+        self.assertEqual(staff_logs.status_code, 200)
+        results = staff_logs.data["results"]
+        self.assertTrue(results)
+        self.assertTrue(all(r["actor_role"] == "STAFF" and not r["is_own"] for r in results))
+        self.assertTrue(any(r["action"] == "CREATE" and r["object_type"] == "Student" for r in results))
+        self.assertTrue(any(r["action"] == "ACCESS_DENIED" for r in results))
+
+        # Admin can deactivate Managing Staff
+        deact_res = adm.patch(f"/api/v1/managing-staff/{staff_id}/", {"is_active": False}, format="json")
+        self.assertEqual(deact_res.status_code, 200)
+        self.assertFalse(deact_res.data["is_active"])
+
+
+class ComprehensiveErpFeatureTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            username="erp_admin",
+            email="erpadmin@example.test",
+            password="safe-test-password",
+            role=User.Role.ADMIN,
+        )
+        self.faculty_user = User.objects.create_user(
+            username="erp_faculty",
+            email="erpfaculty@example.test",
+            password="safe-test-password",
+            role=User.Role.FACULTY,
+        )
+        self.student_user = User.objects.create_user(
+            username="erp_student",
+            email="erpstudent@example.test",
+            password="safe-test-password",
+            role=User.Role.STUDENT,
+        )
+        self.dept = Department.objects.create(name="Data Analytics", is_active=True)
+        self.course = Course.objects.create(
+            department=self.dept,
+            name="Power BI Pro",
+            standard_fee=Decimal("10000.00"),
+            is_active=True,
+        )
+        self.module_a = CourseModule.objects.create(course=self.course, name="Power Query", position=1)
+        self.module_b = CourseModule.objects.create(course=self.course, name="DAX Modeling", position=2)
+        self.faculty = Faculty.objects.create(user=self.faculty_user, name="Prof. Kulkarni", department="Data Analytics")
+        self.student = Student.objects.create(
+            user=self.student_user,
+            admission_number="MIT-ERP-101",
+            name="Ananya Joshi",
+            department=self.dept,
+            email="erpstudent@example.test",
+        )
+        self.batch_a = Batch.objects.create(
+            course=self.course,
+            module=self.module_a,
+            name="PBI Morning",
+            start_date=date(2026, 1, 1),
+            status=Batch.Status.ACTIVE,
+        )
+        self.batch_a.faculty.add(self.faculty)
+        self.batch_b = Batch.objects.create(
+            course=self.course,
+            module=self.module_b,
+            name="DAX Parallel Batch",
+            start_date=date(2026, 1, 1),
+            status=Batch.Status.ACTIVE,
+        )
+        self.batch_b.faculty.add(self.faculty)
+
+        self.enrollment = Enrollment.objects.create(
+            student=self.student,
+            course=self.course,
+            batch=self.batch_a,
+            agreed_fee=Decimal("10000.00"),
+        )
+        self.enr_mod = EnrollmentModule.objects.create(
+            enrollment=self.enrollment,
+            module=self.module_a,
+            batch=self.batch_a,
+        )
+        self.fee_record = FeeRecord.objects.create(
+            enrollment=self.enrollment,
+            discount_amount=Decimal("2000.00"),
+            discount_reason="Scholarship",
+            total_fee=Decimal("8000.00"),
+            due_date=timezone.localdate() - timedelta(days=3),
+            status="OPEN",
+        )
+
+    def test_overdue_flag_and_payment_reversal_receipt(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        fees = adm.get("/api/v1/fee-records/")
+        self.assertEqual(fees.status_code, 200)
+        self.assertTrue(fees.data["results"][0]["is_overdue"])
+
+        pay_res = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": self.fee_record.id, "amount": "8000.00", "method": "BANK", "reference": "UTR-9001"},
+            format="json",
+        )
+        self.assertEqual(pay_res.status_code, 201)
+        pay_id = pay_res.data["id"]
+        self.assertEqual(pay_res.data["admission_number"], "MIT-ERP-101")
+        self.fee_record.refresh_from_db()
+        self.assertEqual(self.fee_record.status, "PAID")
+        self.assertFalse(adm.get("/api/v1/fee-records/").data["results"][0]["is_overdue"])
+
+        rev_res = adm.post(f"/api/v1/payments/{pay_id}/reverse/", {"reason": "Cheque bounced"}, format="json")
+        self.assertEqual(rev_res.status_code, 200)
+        self.assertIsNotNone(rev_res.data["reversed_at"])
+        self.assertIn("Cheque bounced", rev_res.data["remarks"])
+        self.fee_record.refresh_from_db()
+        self.assertEqual(self.fee_record.status, "OPEN")
+
+        # Duplicate reversal is rejected
+        dup_res = adm.post(f"/api/v1/payments/{pay_id}/reverse/", {"reason": "Again"}, format="json")
+        self.assertEqual(dup_res.status_code, 400)
+
+    def test_syllabus_topics_progress_and_faculty_tasks_reports(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        fac = APIClient()
+        fac.force_authenticate(self.faculty_user)
+        stu = APIClient()
+        stu.force_authenticate(self.student_user)
+
+        topic_res = adm.post(
+            "/api/v1/syllabus-topics/",
+            {"course": self.course.id, "title": "M Language Basics", "position": 1},
+            format="json",
+        )
+        self.assertEqual(topic_res.status_code, 201)
+        topic_id = topic_res.data["id"]
+
+        prog_res = fac.post(
+            "/api/v1/syllabus-progress/",
+            {"topic": topic_id, "batch": self.batch_a.id, "completed": True},
+            format="json",
+        )
+        self.assertEqual(prog_res.status_code, 201)
+        self.assertTrue(prog_res.data["completed"])
+        self.assertEqual(stu.post("/api/v1/syllabus-topics/", {"course": self.course.id, "title": "Hack"}, format="json").status_code, 403)
+
+        task_res = adm.post(
+            "/api/v1/faculty-tasks/",
+            {"faculty": self.faculty.id, "batch": self.batch_a.id, "title": "Review Labs", "status": "OPEN"},
+            format="json",
+        )
+        self.assertEqual(task_res.status_code, 201)
+        upd_task = fac.patch(f"/api/v1/faculty-tasks/{task_res.data['id']}/", {"status": "DONE"}, format="json")
+        self.assertEqual(upd_task.status_code, 200)
+        self.assertEqual(upd_task.data["status"], "DONE")
+
+        rep_res = fac.post(
+            "/api/v1/faculty-reports/",
+            {"batch": self.batch_a.id, "period_start": "2026-01-01", "period_end": "2026-01-07", "details": "All topics covered."},
+            format="json",
+        )
+        self.assertEqual(rep_res.status_code, 201)
+        rev_rep = adm.patch(
+            f"/api/v1/faculty-reports/{rep_res.data['id']}/",
+            {"status": "REVIEWED", "admin_remarks": "Great pace"},
+            format="json",
+        )
+        self.assertEqual(rev_rep.status_code, 200)
+        self.assertEqual(rev_rep.data["status"], "REVIEWED")
+
+    def test_announcements_enquiries_and_status_history(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        stu = APIClient()
+        stu.force_authenticate(self.student_user)
+        fac = APIClient()
+        fac.force_authenticate(self.faculty_user)
+
+        adm.post("/api/v1/announcements/", {"title": "Faculty Only", "message": "Meet at 5", "kind": "NOTICE", "audience": "FACULTY"}, format="json")
+        adm.post("/api/v1/announcements/", {"title": "Expo Day", "message": "Friday", "kind": "EVENT", "audience": "ALL"}, format="json")
+        stu_titles = [r["title"] for r in stu.get("/api/v1/announcements/").data["results"]]
+        fac_titles = [r["title"] for r in fac.get("/api/v1/announcements/").data["results"]]
+        self.assertEqual(stu_titles, ["Expo Day"])
+        self.assertEqual(set(fac_titles), {"Faculty Only", "Expo Day"})
+
+        enq_res = adm.post(
+            "/api/v1/enquiries/",
+            {"name": "Karan Lead", "phone": "9811111111", "department": self.dept.id, "course": self.course.id, "status": "NEW"},
+            format="json",
+        )
+        self.assertEqual(enq_res.status_code, 201)
+        conv_res = adm.post(f"/api/v1/enquiries/{enq_res.data['id']}/convert/", {"student_id": self.student.id}, format="json")
+        self.assertEqual(conv_res.status_code, 200)
+        self.assertEqual(conv_res.data["status"], "CONVERTED")
+        self.assertEqual(stu.get("/api/v1/enquiries/").status_code, 403)
+
+        # Student archive + restore logs StatusHistory transitions
+        self.assertEqual(adm.delete(f"/api/v1/students/{self.student.id}/").status_code, 204)
+        self.assertEqual(adm.post(f"/api/v1/students/{self.student.id}/restore/").status_code, 200)
+        hist = adm.get(f"/api/v1/status-history/?student={self.student.id}")
+        self.assertEqual(hist.status_code, 200)
+        transitions = [(r["previous_status"], r["new_status"]) for r in hist.data["results"]]
+        self.assertIn(("ACTIVE", "ARCHIVED"), transitions)
+        self.assertIn(("ARCHIVED", "ACTIVE"), transitions)
+
+    def test_assessments_certificate_eligibility_and_leave_sync(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        stu = APIClient()
+        stu.force_authenticate(self.student_user)
+
+        ses = ClassSession.objects.create(
+            batch=self.batch_a,
+            date=date(2026, 2, 10),
+            starts_at=time(9, 0),
+            ends_at=time(10, 30),
+            created_by=self.faculty_user,
+        )
+        att = Attendance.objects.create(session=ses, enrollment_module=self.enr_mod, status=Attendance.Status.ABSENT, marked_by=self.faculty_user)
+
+        leave_res = stu.post(
+            "/api/v1/leave-requests/",
+            {"batch": self.batch_a.id, "start_date": "2026-02-10", "end_date": "2026-02-10", "reason": "Fever"},
+            format="json",
+        )
+        self.assertEqual(leave_res.status_code, 201)
+        rev = adm.post(
+            f"/api/v1/leave-requests/{leave_res.data['id']}/review/",
+            {"status": "APPROVED", "review_notes": "Medical approved"},
+            format="json",
+        )
+        self.assertEqual(rev.status_code, 200)
+        att.refresh_from_db()
+        self.assertEqual(att.status, Attendance.Status.LEAVE)
+
+        assess = adm.post(
+            "/api/v1/assessments/",
+            {"course": self.course.id, "batch": self.batch_a.id, "title": "Final Exam", "max_marks": "100.00", "passing_marks": "40.00"},
+            format="json",
+        )
+        self.assertEqual(assess.status_code, 201)
+        score = adm.post(
+            "/api/v1/assessment-scores/",
+            {"assessment": assess.data["id"], "student": self.student.id, "marks_obtained": "85.00"},
+            format="json",
+        )
+        self.assertEqual(score.status_code, 201)
+        self.assertTrue(score.data["passed"])
+
+        # Initially ineligible (batch still ACTIVE, fee OPEN)
+        elig_before = adm.get(f"/api/v1/students/{self.student.id}/certificate-eligibility/")
+        self.assertEqual(elig_before.status_code, 200)
+        self.assertFalse(elig_before.data["enrollments"][0]["eligible"])
+
+        # Complete batch, record sufficient PRESENT sessions (>=75%), clear fee, verify eligible!
+        for day_offset in (1, 2, 3):
+            extra_ses = ClassSession.objects.create(
+                batch=self.batch_a,
+                date=date(2026, 2, 10 + day_offset),
+                starts_at=time(9, 0),
+                ends_at=time(10, 30),
+                created_by=self.faculty_user,
+            )
+            Attendance.objects.create(session=extra_ses, enrollment_module=self.enr_mod, status=Attendance.Status.PRESENT, marked_by=self.faculty_user)
+        self.batch_a.status = Batch.Status.COMPLETED
+        self.batch_a.save(update_fields=["status"])
+        pay_clear = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": self.fee_record.id, "amount": "8000.00", "method": "CASH"},
+            format="json",
+        )
+        self.assertEqual(pay_clear.status_code, 201)
+        elig_after = stu.get(f"/api/v1/students/{self.student.id}/certificate-eligibility/")
+        self.assertEqual(elig_after.status_code, 200)
+        self.assertTrue(elig_after.data["enrollments"][0]["eligible"])
+
+    def test_timetable_conflict_check_and_password_reset_flow(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        ClassSession.objects.create(
+            batch=self.batch_a,
+            date=date(2026, 3, 15),
+            starts_at=time(10, 0),
+            ends_at=time(12, 0),
+            created_by=self.admin,
+        )
+        chk = adm.get(f"/api/v1/sessions/check-conflicts/?batch={self.batch_b.id}&date=2026-03-15&starts_at=11:00&ends_at=13:00")
+        self.assertEqual(chk.status_code, 200)
+        self.assertEqual(len(chk.data["conflicts"]), 1)
+
+        blocked = adm.post(
+            "/api/v1/sessions/",
+            {"batch": self.batch_b.id, "date": "2026-03-15", "starts_at": "11:00", "ends_at": "13:00", "topic": "Clash"},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, 400)
+
+        allowed = adm.post(
+            "/api/v1/sessions/",
+            {"batch": self.batch_b.id, "date": "2026-03-15", "starts_at": "11:00", "ends_at": "13:00", "topic": "Co-hosted", "allow_conflict": True},
+            format="json",
+        )
+        self.assertEqual(allowed.status_code, 201)
+
+        # Password reset request + confirm flow
+        from django.core import mail
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+        from django.contrib.auth.tokens import default_token_generator
+
+        anon = APIClient()
+        req = anon.post("/api/v1/auth/password-reset/", {"identifier": "erp_student"}, format="json")
+        self.assertEqual(req.status_code, 200)
+        uid = urlsafe_base64_encode(force_bytes(self.student_user.pk))
+        token = default_token_generator.make_token(self.student_user)
+        conf = anon.post(
+            "/api/v1/auth/password-reset/confirm/",
+            {"uid": uid, "token": token, "new_password": "NewStrongPass!99", "confirm_password": "NewStrongPass!99"},
+            format="json",
+        )
+        self.assertEqual(conf.status_code, 200)
+        self.student_user.refresh_from_db()
+        self.assertTrue(self.student_user.check_password("NewStrongPass!99"))
+        self.assertTrue(AuditLog.objects.filter(action="PASSWORD_RESET_CONFIRM", actor=self.student_user).exists())
+
+
+
 
 
 

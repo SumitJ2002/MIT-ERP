@@ -86,21 +86,26 @@ body.sidebar-resizing,body.sidebar-resizing *{cursor:col-resize!important;user-s
 .avatar{width:34px;height:34px;background:var(--mit-orange-tint);color:#b95b0c;display:grid;place-items:center;border-radius:50%;font-weight:800;font-size:12px;overflow:hidden;flex:0 0 34px;box-sizing:border-box;transition:border-color .15s ease,box-shadow .15s ease}
 .avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .avatar.avatar-admin{background:#f5f3ff;color:#6d28d9;border:2.5px solid #7c3aed;box-shadow:0 0 0 2px #ede9fe}
+.avatar.avatar-staff{background:#eef2ff;color:#4338ca;border:2.5px solid #4f46e5;box-shadow:0 0 0 2px #e0e7ff}
 .avatar.avatar-faculty{background:#ecfdf5;color:#047857;border:2.5px solid #059669;box-shadow:0 0 0 2px #d1fae5}
 .avatar.avatar-student{background:#fff7ed;color:#c2410c;border:2.5px solid #ea580c;box-shadow:0 0 0 2px #ffedd5}
 .profile-avatar-wrapper{position:relative;display:inline-block;flex:0 0 72px}
 .avatar-corner-badge{position:absolute;bottom:-2px;right:-2px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;border:2px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,.15);line-height:1}
 .avatar-corner-badge.badge-admin{background:#7c3aed;color:#ffffff}
+.avatar-corner-badge.badge-staff{background:#4f46e5;color:#ffffff}
 .avatar-corner-badge.badge-faculty{background:#059669;color:#ffffff}
 .avatar-corner-badge.badge-student{background:#ea580c;color:#ffffff}
 .profile-avatar{width:72px;height:72px;flex:0 0 72px;aspect-ratio:1/1;font-size:20px;border-radius:50%;box-sizing:border-box}
 .profile-avatar.avatar-admin{border:4px solid #7c3aed;box-shadow:0 0 0 4px #ede9fe,0 6px 18px rgba(124,58,237,.25)}
+.profile-avatar.avatar-staff{border:4px solid #4f46e5;box-shadow:0 0 0 4px #e0e7ff,0 6px 18px rgba(79,70,229,.22)}
 .profile-avatar.avatar-faculty{border:4px solid #059669;box-shadow:0 0 0 4px #d1fae5,0 6px 18px rgba(5,150,105,.25)}
 .profile-avatar.avatar-student{border:4px solid #ea580c;box-shadow:0 0 0 4px #ffedd5,0 6px 18px rgba(234,88,12,.22)}
 .role-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:2px 8px;border-radius:999px;line-height:1.35;white-space:nowrap;vertical-align:middle}
 .role-badge-admin{background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe}
+.role-badge-staff{background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe}
 .role-badge-faculty{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
 .role-badge-student{background:#fff7ed;color:#c2410c;border:1px solid #fed7aa}
+.role-badge-system{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1}
 .role-badge-lg{font-size:11px;padding:3px 10px;letter-spacing:.6px}
 .account-profile-button{display:flex;align-items:center;gap:10px;min-width:0;padding:3px 6px;border:0;border-radius:10px;background:transparent;text-align:left;cursor:pointer}
 .account-profile-button:hover,.account-profile-button:focus-visible{background:var(--mit-orange-tint);outline:none}
@@ -378,7 +383,7 @@ body.sidebar-resizing,body.sidebar-resizing *{cursor:col-resize!important;user-s
 .form-dropdown-trigger.placeholder .form-dropdown-value{color:var(--mit-muted);font-weight:400}
 .form-dropdown-trigger:disabled{background:#f2f0ec;color:#96918a;cursor:not-allowed}
 .form-dropdown-menu{top:calc(100% + 6px);width:100%;min-width:100%;max-width:none}
-.form-dropdown-menu.is-portal{right:auto;margin:0}
+.form-dropdown-menu.is-portal{right:auto;margin:0;box-sizing:border-box}
 .form-dropdown-menu button:disabled{color:#aaa49c;cursor:default}
 .form-dropdown-menu button:disabled:hover{background:transparent;color:#aaa49c}
 .feedback-alert{display:grid;gap:4px;padding:12px 14px;border-radius:10px;border-left:3px solid currentColor}
@@ -1066,7 +1071,7 @@ html,body{overscroll-behavior-y:contain}
 /* Hierarchical Fees View (Department -> Student -> Course) */
 .fees-wrap{display:grid;gap:14px}
 .fees-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.fees-toolbar>.ses-filter-wrap,.fees-toolbar>.ses-toolbar-actions{margin-left:auto;flex:0 0 auto}
+.enr-top-bar>.ses-filter-wrap,.enr-top-bar>.ses-toolbar-actions,.fees-toolbar>.ses-filter-wrap,.fees-toolbar>.ses-toolbar-actions{margin-left:auto;flex:0 0 auto}
 .fees-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 280px}
 .fees-search{max-width:290px;min-width:190px}
 .fees-dept-select{width:auto;min-width:170px}
@@ -1464,3 +1469,27 @@ html{scroll-behavior:smooth}
 .app-status-card p{max-width:44ch;margin:0}
 .app-status-path{background:#f5f2ec;border:1px solid var(--mit-line);color:var(--mit-charcoal-soft);padding:4px 10px;border-radius:8px;font-size:12px;max-width:100%;overflow-wrap:anywhere}
 .app-status-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+
+/* Admin audit & access logs */
+.audit-controls-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.audit-role-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 12px;border-radius:12px;background:#faf8f4;border:1px solid var(--mit-line)}
+.audit-log-list{display:grid;gap:8px}
+.audit-log-row{background:var(--mit-surface);border:1px solid var(--mit-line);border-radius:12px;padding:11px 14px;display:flex;flex-direction:column;gap:7px;transition:border-color .16s ease,box-shadow .16s ease}
+.audit-log-row.is-selected{border-color:var(--mit-orange-soft);box-shadow:0 6px 18px rgb(236 101 2 / 8%)}
+.audit-log-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.audit-log-time{font-size:11.5px;color:var(--mit-charcoal-soft);background:#f5f2ec;padding:2px 7px;border-radius:6px;white-space:nowrap}
+.audit-log-ip{font-size:11px;color:var(--mit-muted);background:#f8f7f4;border:1px solid var(--mit-line);padding:2px 7px;border-radius:6px}
+.audit-log-body{display:flex;flex-direction:column;gap:4px}
+.audit-log-summary{font-size:13px;color:var(--mit-ink);font-weight:500;overflow-wrap:anywhere}
+.audit-cat-access{background:#eef4ff;color:#1d4ed8;border-color:#c7d7fe}
+.audit-cat-data{background:#f5f2ec;color:var(--mit-charcoal-soft)}
+.audit-log-detail{margin-top:4px;padding-top:10px;border-top:1px dashed var(--mit-line)}
+.audit-diff-list{display:grid;gap:5px}
+.audit-diff-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;padding:5px 8px;border-radius:8px;background:#faf8f4;border:1px solid var(--mit-line)}
+.audit-diff-from{color:#b91c1c;background:#fee2e2;padding:1px 6px;border-radius:5px;text-decoration:line-through;overflow-wrap:anywhere}
+.audit-diff-to{color:#143b35;background:#e8f2ef;padding:1px 6px;border-radius:5px;font-weight:600;overflow-wrap:anywhere}
+.audit-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.audit-meta-item{padding:6px 8px;border-radius:8px;background:#faf8f4;border:1px solid var(--mit-line);display:flex;flex-direction:column;gap:2px;min-width:0}
+.audit-meta-item small{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--mit-muted);font-weight:700}
+.audit-meta-item code{font-size:11.5px;color:var(--mit-ink);overflow-wrap:anywhere;white-space:normal}
+.avatar-system{background:#475569;color:#fff}

@@ -47,26 +47,30 @@ export function WindowSentinel({ hasMore, remainingCount, batchSize = 50, onShow
   );
 }
 
-export const sections = ['Overview', 'Account Credentials', 'Departments', 'Faculty', 'Courses', 'Modules', 'Students', 'Batches & Sessions', 'Attendance', 'Fees'];
-export const apiResources = { Students: 'students', Faculty: 'faculty', Departments: 'departments', Courses: 'courses', Modules: 'modules', 'Batches & Sessions': 'batches', Attendance: 'attendance', Fees: 'fee-records' };
+export const sections = ['Overview', 'Account Credentials', 'Departments', 'Managing Staff', 'Faculty', 'Courses', 'Modules', 'Students', 'Batches & Sessions', 'Attendance', 'Fees', 'Notices & Events', 'Audit Logs'];
+export const apiResources = { Students: 'students', Faculty: 'faculty', 'Managing Staff': 'managing-staff', Departments: 'departments', Courses: 'courses', Modules: 'modules', 'Batches & Sessions': 'batches', Attendance: 'attendance', Fees: 'fee-records', 'Notices & Events': 'announcements', 'Audit Logs': 'audit-logs' };
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 420;
 export const SIDEBAR_DEFAULT_WIDTH = 250;
 export const iconPaths = {
   Overview: ['M3 3h8v8H3z', 'M13 3h8v5h-8z', 'M13 10h8v11h-8z', 'M3 13h8v8H3z'],
-  'Account Credentials': ['M7 14a5 5 0 1 1 4.2-2.3L21 21', 'M16 16l2-2', 'M18 18l2-2'],
-  Students: ['M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2', 'M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8', 'M20 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'],
+  'Account Credentials': ['M21 2l-2 2', 'M7 14a5 5 0 1 1 4.2-2.3L21 21', 'M16 16l2-2'],
+  Students: ['M22 10v6', 'M2 10l10-5 10 5-10 5-10-5z', 'M6 12v5c3 3 9 3 12 0v-5'],
   Departments: ['M3 21h18', 'M5 21V5l7-2 7 2v16', 'M9 8h1', 'M14 8h1', 'M9 12h1', 'M14 12h1', 'M10 21v-5h4v5'],
-  Faculty: ['M12 15a4 4 0 1 0 0-8 4 4 0 0 0 0 8', 'M5 21a7 7 0 0 1 14 0', 'm16 11 2 2 4-4'],
-  Courses: ['M4 19.5A2.5 2.5 0 0 1 6.5 17H20', 'M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'],
-  Modules: ['M3 3h8v8H3z', 'M13 3h8v8h-8z', 'M3 13h8v8H3z', 'M13 13h8v8h-8z'],
-  'Module packages': ['m12 3 9 5-9 5-9-5 9-5z', 'M3 8v8l9 5 9-5V8', 'M12 13v8'],
-  'Batches & Sessions': ['M3 7h8v8H3z', 'M13 7h8v8h-8z', 'M8 17h8v4H8z', 'M7 3h10v2H7z'],
-  Batches: ['M3 7h8v8H3z', 'M13 7h8v8h-8z', 'M8 17h8v4H8z', 'M7 3h10v2H7z'],
+  'Managing Staff': ['M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M19 13.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z', 'M19 7.5v1.3', 'M19 13.2v1.3', 'M15.5 11h1.3', 'M21.2 11h1.3', 'm16.5 8.5.9.9', 'm20.6 12.6.9.9', 'm21.5 8.5-.9.9', 'm17.4 12.6-.9.9'],
+  Faculty: ['M2 3h20', 'M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3', 'm7 21 5-5 5 5', 'M8 8h8', 'M8 11.5h5'],
+  Courses: ['M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z', 'M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'],
+  Modules: ['m12 2 9 5-9 5-9-5 9-5z', 'm3 12 9 5 9-5', 'm3 17 9 5 9-5'],
+  'Module packages': ['m16.5 9.4-9-5.19', 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z', 'M3.27 6.96 12 12.01l8.73-5.05', 'M12 22.08V12'],
+  'Batches & Sessions': ['M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5', 'M16 2v4', 'M8 2v4', 'M3 10h5', 'M17.5 17.5 16 16.3V14', 'M16 22a6 6 0 1 0 0-12 6 6 0 0 0 0 12z'],
+  Batches: ['M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5', 'M16 2v4', 'M8 2v4', 'M3 10h5', 'M17.5 17.5 16 16.3V14', 'M16 22a6 6 0 1 0 0-12 6 6 0 0 0 0 12z'],
   Enrollments: ['M8 3h8l2 2h3v16H3V5h3l2-2z', 'M8 11h8', 'M8 15h8'],
   Sessions: ['M8 2v4', 'M16 2v4', 'M3 9h18', 'M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2z', 'm9 15 2 2 4-4'],
-  Attendance: ['M22 11.1V12a10 10 0 1 1-5.9-9.1', 'm9 11 3 3L22 4'],
-  Fees: ['M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3z', 'M8 8h8', 'M8 12h8', 'M8 16h4'],
+  Attendance: ['M22 11.08V12a10 10 0 1 1-5.93-9.14', 'm9 11 3 3L22 4'],
+  Fees: ['M6 3h12', 'M6 8h12', 'm6 13 8.5 8', 'M6 13h3', 'M9 13c6.667 0 6.667-10 0-10'],
+  'Notices & Events': ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
+  'Audit Logs': ['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z', 'M14 2v5h5', 'm9 15 2 2 4-4'],
+  printer: ['M6 9V2h12v7', 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2', 'M6 14h12v8H6z'],
   edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z'],
   shield: ['M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z', 'm9 12 2 2 4-4'],
   camera: ['M14 5h-4l-2 3H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-4z', 'M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8'],
@@ -107,17 +111,18 @@ export const iconPaths = {
   receipt: ['M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3z', 'M8 9h8', 'M8 13h6'],
   layers: ['m12 2 9 5-9 5-9-5 9-5z', 'm3 12 9 5 9-5', 'm3 17 9 5 9-5'],
   restore: ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'],
+  system: ['M4 17l6-6-6-6', 'M12 19h8'],
 };
 
 export const AppIcon = React.memo(function AppIcon({ name, size = 18, className = '' }) {
   return <svg className={`app-icon ${className}`} style={{ '--icon-size': `${size}px` }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{(iconPaths[name] || iconPaths.Overview).map((path, index) => <path d={path} key={`${name}-${index}`} />)}</svg>;
 });
 
-export const RoleBadge = React.memo(function RoleBadge({ role, size = 'sm' }) {
+export const RoleBadge = React.memo(function RoleBadge({ role, label: customLabel, size = 'sm' }) {
   if (!role) return null;
   const normalized = String(role).toUpperCase();
-  const label = normalized === 'ADMIN' ? 'Admin' : normalized === 'FACULTY' ? 'Faculty' : 'Student';
-  const iconName = normalized === 'ADMIN' ? 'shield' : normalized === 'FACULTY' ? 'graduation' : 'user';
+  const label = customLabel || (normalized === 'ADMIN' ? 'Admin' : normalized === 'STAFF' ? 'Managing Staff' : normalized === 'FACULTY' ? 'Faculty' : normalized === 'SYSTEM' ? 'System' : 'Student');
+  const iconName = normalized === 'ADMIN' ? 'shield' : normalized === 'STAFF' ? 'Managing Staff' : normalized === 'FACULTY' ? 'Faculty' : normalized === 'SYSTEM' ? 'system' : 'graduation';
   return <span className={`role-badge role-badge-${normalized.toLowerCase()} ${size === 'lg' ? 'role-badge-lg' : ''}`}><AppIcon name={iconName} size={size === 'lg' ? 12 : 10} />{label}</span>;
 });
 
@@ -472,7 +477,7 @@ export function AttendanceStatusControl({ record, userRole, updatingId, onUpdate
   if (record.student_edit_window_status === 'UPCOMING') {
     return <span className="mod-assign-pill is-planned">◷ Planned</span>;
   }
-  const canManage = !readOnly && ['ADMIN', 'FACULTY'].includes(userRole);
+  const canManage = !readOnly && ['ADMIN', 'STAFF', 'FACULTY'].includes(userRole);
   const canStudentToggle = !readOnly && userRole === 'STUDENT' && record.is_own && record.can_student_edit;
 
   if (canManage) {
@@ -1467,18 +1472,21 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
       const topbarRect = inModal ? null : document.querySelector('.topbar')?.getBoundingClientRect();
       const topFloor = topbarRect ? Math.max(12, Math.round(topbarRect.bottom) + 6) : 12;
       const viewportH = window.innerHeight;
-      const viewportW = window.innerWidth;
+      const viewportW = document.documentElement?.clientWidth || window.innerWidth;
       const spaceBelow = viewportH - rect.bottom - 12;
       const spaceAbove = rect.top - topFloor - 6;
-      const placeAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+      const measuredMenuHeight = menuRef.current?.scrollHeight || 0;
+      const neededHeight = measuredMenuHeight > 0 ? Math.min(measuredMenuHeight + 6, 180) : 110;
+      const placeAbove = spaceBelow < neededHeight && spaceAbove > spaceBelow;
       const availableHeight = placeAbove ? spaceAbove : spaceBelow;
-      const maxHeight = Math.max(110, Math.min(340, Math.floor(availableHeight)));
-      const menuWidth = Math.min(Math.max(Math.round(rect.width), 190), viewportW - 24);
-      const left = Math.max(12, Math.min(Math.round(rect.left), viewportW - menuWidth - 12));
+      const maxHeight = Math.max(96, Math.min(340, Math.floor(availableHeight)));
+      const menuWidth = Math.min(Math.max(rect.width, 190), viewportW - 24);
+      const left = Math.max(12, Math.min(rect.left, viewportW - menuWidth - 12));
       const baseTop = Math.round(rect.bottom + 6);
 
       setMenuStyle({
         position: 'fixed',
+        boxSizing: 'border-box',
         top: placeAbove ? 'auto' : Math.max(inModal ? 12 : Math.max(12, Math.round(topbarRect?.bottom || 0)), baseTop),
         bottom: placeAbove ? Math.max(12, Math.round(viewportH - rect.top + 6)) : 'auto',
         left,
@@ -1494,6 +1502,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
     };
 
     updatePosition();
+    const rafId = requestAnimationFrame(updatePosition);
     const handleScroll = event => {
       if (menuRef.current && menuRef.current.contains(event.target)) return;
       updatePosition();
@@ -1501,6 +1510,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', handleScroll, true);
     return () => {
+      cancelAnimationFrame(rafId);
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', handleScroll, true);
     };
@@ -1874,4 +1884,120 @@ export class AppErrorBoundary extends React.Component {
       </main>
     );
   }
+}
+
+/** Escape a scalar cell safely per RFC-4180 for CSV downloads. */
+export function escapeCsvCell(value) {
+  const raw = value == null ? '' : String(value);
+  return /[",\r\n]/.test(raw) ? `"${raw.replaceAll('"', '""')}"` : raw;
+}
+
+/** Build and download a UTF-8 CSV file with BOM for spreadsheet compatibility. */
+export function downloadCsv(filename, headers, rows) {
+  const headerLine = headers.map(escapeCsvCell).join(',');
+  const dataLines = rows.map(row => row.map(escapeCsvCell).join(','));
+  const csv = `\uFEFF${[headerLine, ...dataLines].join('\r\n')}`;
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return csv;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return csv;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/** Open a clean printable document window for receipts or completion certificates. */
+export function openPrintDocument({ title, htmlBody }) {
+  if (typeof window === 'undefined') return false;
+  const win = window.open('', '_blank', 'width=840,height=720');
+  if (!win) return false;
+  win.document.open();
+  win.document.write(`<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(title)}</title><style>
+    body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;margin:0;padding:28px;color:#1d1e20;background:#fff}
+    .doc-shell{max-width:740px;margin:0 auto;border:1px solid #e5e1da;border-radius:14px;padding:32px}
+    .doc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:18px;border-bottom:2px solid #ec6502}
+    .doc-brand{font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#c25202;font-weight:800;margin:0 0 6px}
+    h1{margin:0;font-size:22px;color:#171717}
+    .meta{color:#66625c;font-size:13px;margin:4px 0 0}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin:22px 0}
+    .cell small{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#78746d;margin-bottom:4px}
+    .cell strong{font-size:14px;color:#171717}
+    .amount-box{background:#fff7f0;border:1px solid #f7cfb0;border-radius:10px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;margin:18px 0}
+    .cert-frame{border:6px double #ec6502;padding:36px;text-align:center;border-radius:8px}
+    .cert-name{font-size:30px;font-weight:800;margin:18px 0 10px;color:#171717}
+    .cert-course{font-size:20px;font-weight:700;color:#c25202;margin:10px 0}
+    .print-bar{text-align:right;margin-bottom:14px}
+    @media print{.print-bar{display:none}body{padding:0}.doc-shell{border:none}}
+  </style></head><body>
+    <div class="print-bar"><button onclick="window.print()" style="padding:8px 16px;background:#ec6502;color:#fff;border:0;border-radius:7px;font-weight:700;cursor:pointer">Print / Save as PDF</button></div>
+    ${htmlBody}
+  </body></html>`);
+  win.document.close();
+  return true;
+}
+
+/** Open a formatted printable payment receipt. */
+export function printPaymentReceipt(tx) {
+  const paidDate = formatRecordValue('paid_at', tx?.paid_at);
+  return openPrintDocument({
+    title: `MIT-ERP Fee Receipt #PAY-${tx?.id || ''}`,
+    htmlBody: `<div class="doc-shell">
+      <div class="doc-head">
+        <div>
+          <p class="doc-brand">Milestone Institute of Technology</p>
+          <h1>Official Fee Receipt</h1>
+          <p class="meta">Receipt No: PAY-${escapeHtml(tx?.id)} · Issued ${escapeHtml(paidDate)}</p>
+        </div>
+        <div style="text-align:right">
+          <strong style="font-size:13px">${tx?.reversed_at ? 'REVERSED RECEIPT' : 'PAID'}</strong>
+          <p class="meta">${escapeHtml(tx?.method || 'CASH')}</p>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="cell"><small>Student Name</small><strong>${escapeHtml(tx?.student_name || '-')}</strong></div>
+        <div class="cell"><small>Admission Number</small><strong>${escapeHtml(tx?.admission_number || '-')}</strong></div>
+        <div class="cell"><small>Course</small><strong>${escapeHtml(tx?.course_name || 'Enrollment Fee')}</strong></div>
+        <div class="cell"><small>Reference / UTR</small><strong>${escapeHtml(tx?.reference || 'N/A')}</strong></div>
+      </div>
+      <div class="amount-box">
+        <div><small style="color:#855229;font-weight:700">AMOUNT RECEIVED</small><div style="font-size:24px;font-weight:800;color:#171717">${escapeHtml(formatINR(tx?.amount || 0))}</div></div>
+        <div style="text-align:right"><small style="color:#66625c">REMAINING BALANCE</small><div style="font-size:16px;font-weight:700">${escapeHtml(formatINR(tx?.fee_balance || 0))}</div></div>
+      </div>
+      ${tx?.remarks ? `<p class="meta"><strong>Remarks:</strong> ${escapeHtml(tx.remarks)}</p>` : ''}
+      <p class="meta" style="margin-top:26px">Computer-generated institute receipt via MIT-ERP.</p>
+    </div>`,
+  });
+}
+
+/** Open a printable Course Completion Certificate for an eligible enrollment. */
+export function printCompletionCertificate({ studentName, admissionNumber, courseName, issuedDate, attendanceRate }) {
+  return openPrintDocument({
+    title: `Completion Certificate - ${studentName || 'Student'}`,
+    htmlBody: `<div class="doc-shell"><div class="cert-frame">
+      <p class="doc-brand">Milestone Institute of Technology</p>
+      <h1 style="font-size:28px;letter-spacing:-.5px">Certificate of Completion</h1>
+      <p class="meta" style="font-size:14px;margin-top:16px">This certifies that</p>
+      <div class="cert-name">${escapeHtml(studentName)}</div>
+      <p class="meta">Admission No: <strong>${escapeHtml(admissionNumber || '-')}</strong></p>
+      <p class="meta" style="font-size:14px;margin-top:16px">has successfully completed all coursework, attendance (${escapeHtml(attendanceRate ?? 100)}%), and assessments for</p>
+      <div class="cert-course">${escapeHtml(courseName)}</div>
+      <div class="grid" style="margin-top:34px;text-align:center">
+        <div class="cell"><small>Issued On</small><strong>${escapeHtml(issuedDate || formatRecordValue('date', indiaTodayIso()))}</strong></div>
+        <div class="cell"><small>Authorized Signatory</small><strong>Academic Director, MIT</strong></div>
+      </div>
+    </div></div>`,
+  });
 }

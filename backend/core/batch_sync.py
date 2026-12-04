@@ -88,6 +88,47 @@ def get_available_alternate_faculty(session):
     ]
 
 
+def get_session_faculty_conflicts(batch, ses_date, starts_at, ends_at, exclude_session_id=None):
+    """Return any overlapping sessions on ses_date assigned to any faculty of batch."""
+    if not (batch and ses_date and starts_at and ends_at):
+        return []
+    faculty_map = {fac.id: fac.name for fac in batch.faculty.all()}
+    if not faculty_map:
+        return []
+    same_day = (
+        ClassSession.objects.filter(date=ses_date)
+        .select_related("batch", "alternate_faculty")
+        .prefetch_related("batch__faculty")
+    )
+    if exclude_session_id:
+        same_day = same_day.exclude(pk=exclude_session_id)
+    conflicts = []
+    seen = set()
+    for other in same_day:
+        if not _sessions_overlap(starts_at, ends_at, other.starts_at, other.ends_at):
+            continue
+        other_fac_ids = set()
+        if other.alternate_faculty_id:
+            other_fac_ids.add(other.alternate_faculty_id)
+        if other.faculty_status != ClassSession.FacultyStatus.ABSENT and other.batch_id:
+            other_fac_ids.update(f.id for f in other.batch.faculty.all())
+        for overlap_id in other_fac_ids & faculty_map.keys():
+            key = (overlap_id, other.id)
+            if key in seen:
+                continue
+            seen.add(key)
+            conflicts.append({
+                "faculty_id": overlap_id,
+                "faculty_name": faculty_map[overlap_id],
+                "session_id": other.id,
+                "batch_name": other.batch.name if other.batch_id else "",
+                "topic": other.topic or "Class session",
+                "starts_at": other.starts_at.strftime("%H:%M") if other.starts_at else "",
+                "ends_at": other.ends_at.strftime("%H:%M") if other.ends_at else "",
+            })
+    return conflicts
+
+
 def ensure_sessions_attendance_defaults_bulk(batch_id, sessions, actor, now=None):
     """Create missing ABSENT attendance rows across many sessions in one batch query."""
     if not batch_id or not sessions or not actor:

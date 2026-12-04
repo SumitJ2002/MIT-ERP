@@ -26,6 +26,7 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
   const sessions = data?.sessions || [];
   const attendance = data?.attendance || [];
   const fees = data?.fees || [];
+  const announcements = data?.announcements || [];
 
   const todayIso = useTodayIso();
   const todayLabel = useMemo(() => new Date(`${todayIso}T00:00:00`).toLocaleDateString('en-IN', {
@@ -75,8 +76,12 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
       if (row.status === 'PAID') acc.paidCount += 1;
       else if (row.status === 'WAIVED') acc.waivedCount += 1;
       else acc.openCount += 1;
+      if (row.is_overdue) {
+        acc.overdueCount += 1;
+        acc.overdueBalance += Number(row.balance || 0);
+      }
       return acc;
-    }, { billed: 0, paid: 0, balance: 0, discount: 0, paidCount: 0, openCount: 0, waivedCount: 0 });
+    }, { billed: 0, paid: 0, balance: 0, discount: 0, paidCount: 0, openCount: 0, waivedCount: 0, overdueCount: 0, overdueBalance: 0 });
     return {
       feeTotals: totals,
       collectedPct: totals.billed > 0 ? Math.min(100, Math.round((totals.paid / totals.billed) * 100)) : 0,
@@ -119,11 +124,20 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
   const roleMeta = {
     ADMIN: {
       title: 'Administrator',
-      summary: 'Full catalog, admissions, batches, attendance & fee controls',
+      summary: 'Full catalog, admissions, batches, attendance, fee & audit controls',
       capabilities: [
         'Create & organize departments, courses, modules, and fee packages',
-        'Admit students, enroll across departments, and issue account credentials',
-        'Schedule batch sessions, record attendance, apply fee discounts & payments',
+        'Admit students, enroll across departments, and manage staff/faculty logins',
+        'Review separated Audit Logs across admin, managing staff, faculty & students',
+      ],
+    },
+    STAFF: {
+      title: 'Managing Staff',
+      summary: 'Admissions, discounts, events/operations, batches, attendance & fees',
+      capabilities: [
+        'Admit students, enroll across courses & departments, and manage fee discounts',
+        'Organize catalog, schedule batch sessions & manage attendance registers',
+        'Issue student/faculty login credentials and handle daily institute operations',
       ],
     },
     FACULTY: {
@@ -152,6 +166,7 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
 
   const sectionNotes = {
     Departments: `${departments.length} departments · Institute structure`,
+    'Managing Staff': 'Admissions, events & operations staff accounts (Admin only)',
     Faculty: `${activeFaculty.length} active instructor${activeFaculty.length === 1 ? '' : 's'}`,
     Courses: `${activeCourses.length} courses · Durations & standard fees`,
     Modules: 'Course modules & fixed / dual-track packages',
@@ -159,6 +174,8 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
     'Batches & Sessions': `${activeBatches.length} active · ${sessions.length} scheduled sessions`,
     Attendance: `${attendance.length} records · ${attendance.length ? `${attSummary.pct}% rate` : 'Calendar & Table'}`,
     Fees: fees.length ? `${formatINR(feeTotals.balance)} pending · ${feeTotals.openCount} open` : 'Tuition ledgers, discounts & payments',
+    'Notices & Events': announcements.length ? `${announcements.length} active notice${announcements.length === 1 ? '' : 's'} & events` : 'Institute announcements, events & holidays',
+    'Audit Logs': 'Separated admin & user activity + access logs',
   };
 
   return (
@@ -172,7 +189,7 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
           <h2>Welcome, {user?.display_name || user?.username || 'there'}.</h2>
           <p>{roleMeta.summary}. Track academic activity, batch schedules, attendance health, and fee status from one view.</p>
           <div className="ov-welcome-actions">
-            {role === 'ADMIN' && (
+            {['ADMIN', 'STAFF'].includes(role) && (
               <button type="button" className="btn btn-sm ov-cta-primary button-icon" onClick={onAddStudent}>
                 <AppIcon name="plus" size={14} />
                 Add student
@@ -335,6 +352,7 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
             <div className="d-flex gap-2 flex-wrap mt-2">
               <span className="cm-subpill">Paid: {feeTotals.paidCount}</span>
               <span className="cm-subpill">Open: {feeTotals.openCount}</span>
+              {feeTotals.overdueCount > 0 && <span className="mod-assign-pill is-unassigned text-danger">Overdue: {feeTotals.overdueCount} ({formatINR(feeTotals.overdueBalance)})</span>}
               {feeTotals.waivedCount > 0 && <span className="cm-subpill">Waived: {feeTotals.waivedCount}</span>}
               {feeTotals.discount > 0 && <span className="cm-subpill text-success">Discounts: {formatINR(feeTotals.discount)}</span>}
             </div>
@@ -456,6 +474,35 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
           )}
         </section>
       </div>
+
+      {announcements.length > 0 && (
+        <section className="panel mb-3">
+          <div className="panel-head">
+            <div>
+              <h3 className="icon-heading"><AppIcon name="Notices & Events" size={16} />Latest notices &amp; events</h3>
+              <p>Pinned institute updates, holidays &amp; workshops</p>
+            </div>
+            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Notices & Events')}>
+              View all <AppIcon name="chevronRight" size={13} />
+            </button>
+          </div>
+          <div className="ov-list mt-3">
+            {announcements.slice(0, 3).map(ann => (
+              <button type="button" className="ov-list-row" key={ann.id} onClick={() => onNavigate('Notices & Events')}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="d-flex align-items-center gap-2 flex-wrap">
+                    <strong className="text-break">{ann.title}</strong>
+                    <span className={`mod-assign-pill ${ann.kind === 'EVENT' ? 'is-live' : ann.kind === 'NEWS' ? 'is-completed' : 'is-planned'}`}>{ann.kind}</span>
+                    {ann.is_pinned && <span className="cm-subpill">Pinned</span>}
+                  </div>
+                  <small className="muted d-block mt-1 text-break">{ann.message}</small>
+                </div>
+                {ann.event_date && <span className="cm-subpill text-nowrap">{formatRecordValue('date', ann.event_date)}</span>}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="lower-grid">
         <section className="panel">

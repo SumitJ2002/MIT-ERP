@@ -6,6 +6,7 @@ import {
   ThemedSelect,
   WindowSentinel,
   cardActionProps,
+  downloadCsv,
   formatINR,
   getBatchStatusMeta,
   useWindowedItems,
@@ -184,20 +185,21 @@ export function CredentialsPage({ credentials, onClear }) {
   return (
     <section className="panel credentials-panel">
       <div className="table-toolbar">
-        <div><h3>Account credentials</h3><p>Student and faculty logins issued in this browser session.</p></div>
-        <span className="panel-badge">ADMIN ONLY</span>
+        <div><h3>Account credentials</h3><p>Student, faculty, and managing staff logins issued in this browser session.</p></div>
+        <span className="panel-badge">MANAGEMENT</span>
       </div>
       {credentials.length === 0 ? (
-        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="key" size={22} /></span><strong>No credentials to show</strong><small>New student and faculty credentials will appear here after their accounts are issued.</small></div>
+        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="key" size={22} /></span><strong>No credentials to show</strong><small>New logins issued for students, faculty, or managing staff will appear here.</small></div>
       ) : (
         <div className="credential-groups">
-          {['Student', 'Faculty'].map(type => {
+          {['Student', 'Faculty', 'Managing Staff'].map(type => {
             const group = credentials.filter(credential => credential.type === type);
+            const roleKey = type === 'Managing Staff' ? 'STAFF' : type.toUpperCase();
             return (
               <section key={type} className="credential-group">
                 <div className="d-flex align-items-center gap-2 mb-2">
                   <h4 className="m-0">{type} logins</h4>
-                  <RoleBadge role={type.toUpperCase()} />
+                  <RoleBadge role={roleKey} />
                   <span className="enr-count-chip">{group.length}</span>
                 </div>
                 {group.length === 0 ? (
@@ -207,7 +209,7 @@ export function CredentialsPage({ credentials, onClear }) {
                     {group.map(credential => (
                       <div className="ses-item" key={credential.id}>
                         <div className="d-flex align-items-center gap-3 ses-item-main">
-                          <span className={`avatar avatar-${type.toLowerCase()}`} style={{ width: 32, height: 32, fontSize: 11, flex: '0 0 32px' }}>{credential.person[0]?.toUpperCase()}</span>
+                          <span className={`avatar avatar-${roleKey.toLowerCase()}`} style={{ width: 32, height: 32, fontSize: 11, flex: '0 0 32px' }}>{credential.person[0]?.toUpperCase()}</span>
                           <div>
                             <strong>{credential.person}</strong>
                             <div className="d-flex align-items-center gap-2 flex-wrap mt-1">
@@ -251,12 +253,27 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
           <AppIcon name="search" size={14} className="search-input-icon" />
           <input className="form-control form-control-sm" type="search" placeholder="Search name, admission no., email..." value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        {depts.length > 1 && (
-          <ThemedSelect className="form-select form-select-sm" aria-label="Filter students by department" value={deptFilter} onChange={e => setDeptFilter(e.target.value)}>
-            <option value="ALL">All departments ({depts.length})</option>
-            {depts.map(d => <option key={d} value={d}>{d}</option>)}
-          </ThemedSelect>
-        )}
+        <div className="d-flex gap-2 flex-wrap align-items-center">
+          {depts.length > 1 && (
+            <ThemedSelect className="form-select form-select-sm" aria-label="Filter students by department" value={deptFilter} onChange={e => setDeptFilter(e.target.value)}>
+              <option value="ALL">All departments ({depts.length})</option>
+              {depts.map(d => <option key={d} value={d}>{d}</option>)}
+            </ThemedSelect>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary button-icon"
+            onClick={() => downloadCsv(
+              'mit-erp-students.csv',
+              ['Admission #', 'Name', 'Department', 'Email', 'Mobile', 'Status', 'Admission Date', 'Latest Course', 'Balance'],
+              filtered.map(s => [s.admission_number, s.name, s.department_name || '', s.email || '', s.mobile || '', s.status, s.admission_date || '', s.fee_summary?.course_name || '', s.fee_summary?.balance || '0.00'])
+            )}
+            title="Export filtered students as CSV"
+          >
+            <AppIcon name="download" size={13} />
+            Export CSV
+          </button>
+        </div>
       </div>
       {filtered.length === 0 ? (
         <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Students" size={22} /></span><strong>No matching students</strong><small>Try a different search term or department filter.</small></div>
@@ -390,6 +407,91 @@ export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty,
                     <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditFaculty(row)}><AppIcon name="edit" size={13} />Edit</button>
                     <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(row)}><AppIcon name="power" size={13} />{row.is_active ? 'Deactivate' : 'Activate'}</button>
                     <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteFaculty(row)}><AppIcon name="trash" size={13} />Delete</button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const parseStaffDesignations = val => String(val || '').split(',').map(s => s.trim()).filter(Boolean);
+
+export function ManagingStaffView({ items, onIssueCredentials, onEditStaff, onToggleActive, onDeleteStaff }) {
+  const [search, setSearch] = useState('');
+  const [designationFilter, setDesignationFilter] = useState('ALL');
+  const [selectedStaffId, setSelectedStaffId] = useState(null);
+  const debouncedSearch = useDebouncedValue(search, 220);
+  const designations = useMemo(() => Array.from(new Set(items.flatMap(s => parseStaffDesignations(s.designation)))).sort(), [items]);
+  const q = debouncedSearch.trim().toLowerCase();
+  const filtered = useMemo(() => items.filter(row => {
+    if (designationFilter !== 'ALL' && !parseStaffDesignations(row.designation).includes(designationFilter)) return false;
+    if (!q) return true;
+    return [row.name, row.email, row.mobile, row.designation, row.username].some(v => String(v || '').toLowerCase().includes(q));
+  }), [items, designationFilter, q]);
+
+  return (
+    <div className="ses-wrap">
+      <div className="enr-top-bar">
+        <div className="search-input-wrap" style={{ maxWidth: 290 }}>
+          <AppIcon name="search" size={14} className="search-input-icon" />
+          <input className="form-control form-control-sm" type="search" placeholder="Search staff name, email, role..." value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        {designations.length > 1 && (
+          <ThemedSelect className="form-select form-select-sm" aria-label="Filter staff by designation" value={designationFilter} onChange={e => setDesignationFilter(e.target.value)}>
+            <option value="ALL">All responsibilities ({designations.length})</option>
+            {designations.map(d => <option key={d} value={d}>{d}</option>)}
+          </ThemedSelect>
+        )}
+      </div>
+      {filtered.length === 0 ? (
+        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Managing Staff" size={22} /></span><strong>No matching managing staff</strong><small>Add admissions, events, or operations staff to grant full management access (excluding Audit Logs).</small></div>
+      ) : (
+        <div className="dir-grid">
+          {filtered.map(row => {
+            const isSelected = selectedStaffId === row.id;
+            const toggleCard = () => setSelectedStaffId(curr => (curr === row.id ? null : row.id));
+            const roleTags = parseStaffDesignations(row.designation);
+            return (
+              <article
+                className={`dir-card is-clickable ${isSelected ? 'is-selected' : ''}`}
+                key={row.id}
+                {...cardActionProps(true, isSelected, toggleCard, 'Click for login, edit, status, and delete actions')}
+              >
+                <div className="d-flex align-items-start justify-content-between gap-2 flex-wrap">
+                  <div className="d-flex align-items-center gap-2" style={{ minWidth: 0, flex: '1 1 180px' }}>
+                    <span className="avatar avatar-staff" style={{ width: 38, height: 38, fontSize: 13, flex: '0 0 38px' }}>{(row.name || 'M')[0]?.toUpperCase()}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="d-flex align-items-center gap-2 flex-wrap">
+                        <h4 className="m-0 text-break">{row.name}</h4>
+                        <RoleBadge role="STAFF" />
+                      </div>
+                      <span className="cm-dept">{row.username ? `@${row.username}` : 'Managing Staff'}</span>
+                    </div>
+                  </div>
+                  <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                    <span className={`mod-assign-pill ${row.is_active ? 'is-completed' : 'is-unassigned'}`}>{row.is_active ? '● Active' : '○ Inactive'}</span>
+                    <span className={`cm-chevron ${isSelected ? '' : 'is-collapsed'}`} aria-hidden="true">&#9662;</span>
+                  </div>
+                </div>
+                <div className="d-flex flex-wrap gap-1">
+                  {(roleTags.length ? roleTags : ['Operations Coordinator']).map(tag => (
+                    <span key={tag} className="cm-subpill">{tag}</span>
+                  ))}
+                </div>
+                <div className="dir-card-desc card-meta-stack">
+                  <span className="card-meta-item"><AppIcon name="mail" size={12} />{row.email || 'No email'}</span>
+                  <span className="card-meta-item"><AppIcon name="phone" size={12} />{row.mobile || 'No mobile'}</span>
+                </div>
+                {isSelected && (
+                  <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditStaff(row)}><AppIcon name="edit" size={13} />Edit</button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(row)}><AppIcon name="power" size={13} />{row.is_active ? 'Deactivate' : 'Activate'}</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteStaff(row)}><AppIcon name="trash" size={13} />Delete</button>
                   </div>
                 )}
               </article>

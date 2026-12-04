@@ -827,7 +827,7 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
                                   <strong className="text-primary text-break">{group.name}</strong>
                                   {group.courseName && <span className="enr-count-chip">{group.courseName}</span>}
                                   {group.moduleName && <span className="cm-subpill">{group.moduleName}</span>}
-                                  {groupFaculty.map(facName => <span key={facName} className="role-badge role-badge-faculty">🎓 {facName}</span>)}
+                                  {groupFaculty.map(facName => <span key={facName} className="role-badge role-badge-faculty"><AppIcon name="Faculty" size={10} />{facName}</span>)}
                                 </div>
                                 <div className="d-flex align-items-center gap-2 flex-shrink-0">
                                   <span className="mod-assign-pill is-planned">{group.sessions.length} session{group.sessions.length === 1 ? '' : 's'}</span>
@@ -1128,8 +1128,8 @@ export function BatchesView({
                                   <strong className="text-primary text-break">{batch.name}</strong>
                                   {batch.course_name && <span className="enr-count-chip">{batch.course_name}</span>}
                                   {batch.module_name && <span className="cm-subpill">{batch.module_name}</span>}
-                                  {batchFaculty.map((facName, idx) => <span key={idx} className="role-badge role-badge-faculty">🎓 {facName}</span>)}
-                                  <span className="role-badge role-badge-student">📚 {studentCount} student{studentCount === 1 ? '' : 's'}</span>
+                                  {batchFaculty.map((facName, idx) => <span key={idx} className="role-badge role-badge-faculty"><AppIcon name="Faculty" size={10} />{facName}</span>)}
+                                  <span className="role-badge role-badge-student"><AppIcon name="graduation" size={10} />{studentCount} student{studentCount === 1 ? '' : 's'}</span>
                                 </div>
                                 <div className="d-flex align-items-center gap-2 flex-shrink-0">
                                   <span className={`mod-assign-pill ${bMeta.cls}`}>{bMeta.icon} {bMeta.label}</span>

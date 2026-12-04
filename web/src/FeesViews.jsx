@@ -9,10 +9,12 @@ import {
   WindowSentinel,
   buildFeeFilterContext,
   cardActionProps,
+  downloadCsv,
   formatINR,
   formatRecordValue,
   getFeeStatusMeta,
   matchesDateFilter,
+  printPaymentReceipt,
   toIstDateIso,
   useWindowedItems,
 } from './shared';
@@ -32,7 +34,7 @@ function groupPaymentsByDate(payments = []) {
     if (!groups.has(dateKey)) groups.set(dateKey, { dateKey, dateLabel, rows: [], subtotal: 0 });
     const grp = groups.get(dateKey);
     grp.rows.push({ ...p, timeLabel });
-    grp.subtotal += Number(p.amount || 0);
+    if (!p.reversed_at) grp.subtotal += Number(p.amount || 0);
   }
   return Array.from(groups.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
 }
@@ -115,9 +117,12 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
 
   const preStatusFiltered = searchFiltered.filter(fee => matchesDateFilter(getFeeDates(fee), dateFilter));
 
+  const overdueCount = preStatusFiltered.filter(fee => fee.is_overdue).length;
   const filtered = statusFilter === 'ALL'
     ? preStatusFiltered
-    : preStatusFiltered.filter(fee => fee.status === statusFilter);
+    : statusFilter === 'OVERDUE'
+      ? preStatusFiltered.filter(fee => fee.is_overdue)
+      : preStatusFiltered.filter(fee => fee.status === statusFilter);
 
   const totals = filtered.reduce(
     (acc, f) => {
@@ -190,6 +195,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
             {[
               { value: 'ALL', label: `All (${preStatusFiltered.length})`, icon: 'Fees' },
               { value: 'OPEN', label: 'Pending', icon: 'clock' },
+              { value: 'OVERDUE', label: `Overdue (${overdueCount})`, icon: 'alertCircle' },
               { value: 'PAID', label: 'Paid', icon: 'checkCircle' },
               { value: 'WAIVED', label: 'Waived', icon: 'award' },
             ].map(opt => (
@@ -206,6 +212,19 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
           </div>
         </div>
         <div className="ses-toolbar-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary button-icon"
+            onClick={() => downloadCsv(
+              'mit-erp-fees.csv',
+              ['Student', 'Admission #', 'Department', 'Course', 'Base Fee', 'Discount', 'Net Payable', 'Paid', 'Balance', 'Status', 'Due Date', 'Overdue'],
+              filtered.map(f => [f.student_name, f.admission_number, f.department_name, f.course_name, f.base_fee ?? f.total_fee, f.discount_amount || 0, f.total_fee, f.total_paid, f.balance, f.status, f.due_date || '', f.is_overdue ? 'YES' : 'NO'])
+            )}
+            title="Export filtered fee records as CSV"
+          >
+            <AppIcon name="download" size={13} />
+            Export CSV
+          </button>
           <CalendarDateFilter
             value={dateFilter}
             onChange={setDateFilter}
@@ -355,6 +374,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                     <div className="fees-course-title">
                                       <strong>{fee.course_name || 'Course enrollment'}</strong>
                                       <span className={`mod-assign-pill ${feeMeta.cls}`}>{feeMeta.label}</span>
+                                      {fee.is_overdue && <span className="mod-assign-pill is-unassigned text-danger">Overdue</span>}
                                       {fee.due_date && <small className="muted">Due {formatRecordValue('due_date', fee.due_date)}</small>}
                                     </div>
                                     <div className="fees-course-math">
@@ -425,6 +445,20 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                                       </div>
                                                       <div className="d-inline-flex align-items-center gap-2">
                                                         <strong className="text-success">+{formatINR(tx.amount)}</strong>
+                                                        <button
+                                                          type="button"
+                                                          className="btn btn-sm btn-outline-secondary button-icon py-0 px-2"
+                                                          onClick={() => printPaymentReceipt({
+                                                            ...tx,
+                                                            student_name: stu.name,
+                                                            admission_number: stu.admissionNumber,
+                                                            course_name: fee.course_name,
+                                                            fee_balance: fee.balance,
+                                                          })}
+                                                          title="Print / Save PDF receipt"
+                                                        >
+                                                          <AppIcon name="printer" size={12} />
+                                                        </button>
                                                         {isAdmin && (
                                                           <>
                                                             <button
@@ -476,7 +510,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
   );
 }
 
-function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], batches = [], isAdmin, onEditPayment, onDeletePayment }) {
+function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], batches = [], isAdmin, onEditPayment, onDeletePayment, onReversePayment }) {
   const [selectedDepartment, setSelectedDepartment] = useState('ALL');
   const [selectedFaculty, setSelectedFaculty] = useState('ALL');
   const [selectedBatch, setSelectedBatch] = useState('ALL');
@@ -488,9 +522,8 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
   const debouncedSearch = useDebouncedValue(search, 200);
   const q = debouncedSearch.trim().toLowerCase();
 
-  const activeItems = useMemo(() => (items || []).filter(p => !p.reversed_at), [items]);
   const filterCtx = useMemo(() => buildFeeFilterContext({
-    items: activeItems,
+    items: items || [],
     feeRecords,
     enrollments,
     batches,
@@ -499,7 +532,7 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
     selectedBatch,
     selectedModule,
     selectedStudent,
-  }), [activeItems, feeRecords, enrollments, batches, selectedDepartment, selectedFaculty, selectedBatch, selectedModule, selectedStudent]);
+  }), [items, feeRecords, enrollments, batches, selectedDepartment, selectedFaculty, selectedBatch, selectedModule, selectedStudent]);
 
   useEffect(() => {
     if (selectedFaculty !== 'ALL' && !filterCtx.faculties.includes(selectedFaculty)) setSelectedFaculty('ALL');
@@ -527,6 +560,7 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
 
   const totals = filtered.reduce(
     (acc, tx) => {
+      if (tx.reversed_at) return acc;
       const amt = Number(tx.amount || 0);
       acc.total += amt;
       if (tx.method === 'CASH') acc.cash += amt;
@@ -575,6 +609,19 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
           </div>
         </div>
         <div className="ses-toolbar-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary button-icon"
+            onClick={() => downloadCsv(
+              'mit-erp-transactions.csv',
+              ['Receipt #', 'Date', 'Student', 'Admission #', 'Course', 'Amount', 'Method', 'Reference', 'Remarks', 'Status'],
+              filtered.map(tx => [`PAY-${tx.id}`, formatRecordValue('paid_at', tx.paid_at), tx.student_name, tx.admission_number || '', tx.course_name || '', tx.amount, tx.method, tx.reference || '', tx.remarks || '', tx.reversed_at ? 'REVERSED' : 'ACTIVE'])
+            )}
+            title="Export transactions as CSV"
+          >
+            <AppIcon name="download" size={13} />
+            Export CSV
+          </button>
           <CalendarDateFilter
             value={dateFilter}
             onChange={setDateFilter}
@@ -649,6 +696,7 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                           <div className="tx-row-title">
                             <strong>{tx.student_name || `Fee #${tx.fee_record}`}</strong>
                             {tx.course_name && <small className="muted">· {tx.course_name}</small>}
+                            {tx.reversed_at && <span className="mod-assign-pill is-unassigned text-danger ms-1">Reversed</span>}
                           </div>
                           <div className="fees-pay-tx-meta mt-1">
                             <span className={`fees-method-pill ${mMeta.cls}`}><AppIcon name={mMeta.icon} size={11} />{mMeta.label}</span>
@@ -659,27 +707,47 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                         </div>
                       </div>
                       <div className="tx-row-right">
-                        <strong className="tx-amount text-success">+{formatINR(tx.amount)}</strong>
-                        {isAdmin && (
-                          <div className="d-inline-flex align-items-center gap-1">
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-outline-primary button-icon"
-                              onClick={() => onEditPayment?.(tx)}
-                            >
-                              <AppIcon name="edit" size={13} />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-outline-danger button-icon"
-                              onClick={() => onDeletePayment?.(tx)}
-                              title="Delete payment"
-                            >
-                              <AppIcon name="trash" size={13} />
-                            </button>
-                          </div>
-                        )}
+                        <strong className={`tx-amount ${tx.reversed_at ? 'text-muted text-decoration-line-through' : 'text-success'}`}>+{formatINR(tx.amount)}</strong>
+                        <div className="d-inline-flex align-items-center gap-1">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary button-icon"
+                            onClick={() => printPaymentReceipt(tx)}
+                            title="Print / Save PDF receipt"
+                          >
+                            <AppIcon name="printer" size={13} />
+                            Receipt
+                          </button>
+                          {isAdmin && !tx.reversed_at && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-primary button-icon"
+                                onClick={() => onEditPayment?.(tx)}
+                              >
+                                <AppIcon name="edit" size={13} />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary button-icon"
+                                onClick={() => onReversePayment?.(tx)}
+                                title="Reverse / void payment cleanly"
+                              >
+                                <AppIcon name="restore" size={13} />
+                                Reverse
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-danger button-icon"
+                                onClick={() => onDeletePayment?.(tx)}
+                                title="Delete payment"
+                              >
+                                <AppIcon name="trash" size={13} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );

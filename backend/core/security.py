@@ -6,6 +6,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponse
 
+from .audit import record_audit_log
+
 logger = logging.getLogger(__name__)
 
 
@@ -53,6 +55,16 @@ def install_admin_security(admin_site) -> None:
                     ip_hits,
                     user_hits,
                 )
+                record_audit_log(
+                    actor=None,
+                    action="ADMIN_LOGIN_BLOCKED",
+                    object_type="DjangoAdmin",
+                    object_id=username or "",
+                    summary=f"Blocked Django Admin brute-force attempt for '{username or 'unknown'}'",
+                    category="ACCESS",
+                    request=request,
+                    details={"attempted_username": username, "ip_hits": ip_hits, "user_hits": user_hits},
+                )
                 response = HttpResponse(
                     "Too many failed admin login attempts. Please try again later.",
                     status=429,
@@ -61,19 +73,38 @@ def install_admin_security(admin_site) -> None:
                 response["Retry-After"] = str(lockout_seconds)
                 return response
 
-            response = original_login(request, extra_context=extra_context)
+            response = original_login(request, extra_context)
             user = getattr(request, "user", None)
             if user is not None and user.is_authenticated and user.is_staff and response.status_code in (302, 303):
                 cache.delete(ip_key)
                 if user_key:
                     cache.delete(user_key)
+                record_audit_log(
+                    actor=user,
+                    action="ADMIN_LOGIN_SUCCESS",
+                    object_type="DjangoAdmin",
+                    object_id=str(user.pk),
+                    summary=f"Signed in to Django Admin as {user.username}",
+                    category="ACCESS",
+                    request=request,
+                )
             else:
                 _bump_counter(ip_key, lockout_seconds)
                 if user_key:
                     _bump_counter(user_key, lockout_seconds)
+                record_audit_log(
+                    actor=None,
+                    action="ADMIN_LOGIN_FAILED",
+                    object_type="DjangoAdmin",
+                    object_id=username or "",
+                    summary=f"Failed Django Admin login for '{username or 'unknown'}'",
+                    category="ACCESS",
+                    request=request,
+                    details={"attempted_username": username},
+                )
             return response
 
-        return original_login(request, extra_context=extra_context)
+        return original_login(request, extra_context)
 
     rate_limited_login._mit_protected = True
     admin_site.login = rate_limited_login

@@ -9,6 +9,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.models import (
+    Announcement,
+    Assessment,
+    AssessmentScore,
     Attendance,
     AuditLog,
     Batch,
@@ -17,12 +20,15 @@ from core.models import (
     CourseModule,
     CourseModulePackage,
     Department,
+    Enquiry,
     Enrollment,
     EnrollmentModule,
     Faculty,
     FacultyReport,
     FacultyTask,
     FeeRecord,
+    LeaveRequest,
+    ManagingStaff,
     Payment,
     StatusHistory,
     Student,
@@ -218,6 +224,11 @@ class Command(BaseCommand):
             default="Faculty@123",
             help="Password assigned to seeded faculty user accounts.",
         )
+        parser.add_argument(
+            "--staff-password",
+            default="Staff@123",
+            help="Password assigned to seeded managing staff user accounts.",
+        )
 
     def handle(self, *args, **options):
         User = get_user_model()
@@ -236,6 +247,7 @@ class Command(BaseCommand):
                 admin_user=admin_user,
                 student_password=options["student_password"],
                 faculty_password=options["faculty_password"],
+                staff_password=options["staff_password"],
             )
 
         cache.clear()
@@ -249,12 +261,16 @@ class Command(BaseCommand):
                 f"{seeded_counts['courses']} courses, "
                 f"{seeded_counts['modules']} modules, "
                 f"{seeded_counts['packages']} packages, "
+                f"{seeded_counts['managing_staff']} managing staff, "
                 f"{seeded_counts['faculty']} faculty, "
                 f"{seeded_counts['students']} students, "
                 f"{seeded_counts['batches']} batches, "
                 f"{seeded_counts['sessions']} sessions, "
                 f"{seeded_counts['attendance']} attendance rows, "
-                f"{seeded_counts['payments']} payments."
+                f"{seeded_counts['payments']} payments, "
+                f"{seeded_counts['announcements']} notices, "
+                f"{seeded_counts['enquiries']} enquiries, "
+                f"{seeded_counts['assessments']} assessments."
             )
         )
 
@@ -263,6 +279,11 @@ class Command(BaseCommand):
         models_in_order = [
             AuditLog,
             StatusHistory,
+            AssessmentScore,
+            Assessment,
+            LeaveRequest,
+            Enquiry,
+            Announcement,
             FacultyReport,
             FacultyTask,
             SyllabusProgress,
@@ -279,6 +300,7 @@ class Command(BaseCommand):
             Course,
             Student,
             Faculty,
+            ManagingStaff,
             Department,
         ]
         counts = {}
@@ -289,7 +311,7 @@ class Command(BaseCommand):
         counts["NonAdminUser"] = user_deleted
         return counts
 
-    def _seed_milestone_dataset(self, User, admin_user, student_password, faculty_password):
+    def _seed_milestone_dataset(self, User, admin_user, student_password, faculty_password, staff_password):
         now_local = timezone.localtime(timezone.now())
         today = now_local.date()
 
@@ -376,6 +398,33 @@ class Command(BaseCommand):
                 mobile=mobile,
                 department=dept_name,
                 is_active=True,
+            )
+
+        # 2b. Seed fresh Managing Staff across key institute responsibilities
+        managing_staff = []
+        staff_specs = [
+            ("rohan.deshmukh", "Rohan Deshmukh", "rohan.deshmukh@milestone-erp.test", "+91 98201 42001", "Admissions Manager, Fees & Discounts, Student Support"),
+            ("sneha.kamat", "Sneha Kamat", "sneha.kamat@milestone-erp.test", "+91 98201 42002", "Operations Coordinator, Events & News"),
+            ("vikram.shetty", "Vikram Shetty", "vikram.shetty@milestone-erp.test", "+91 98201 42003", "Fees & Discounts, Student Support"),
+        ]
+        for username, name, email, mobile, designation in staff_specs:
+            user = User.objects.create_user(
+                username=username,
+                email=email,
+                password=staff_password,
+                role=User.Role.STAFF,
+                first_name=name.split()[0],
+                last_name=" ".join(name.split()[1:]),
+            )
+            managing_staff.append(
+                ManagingStaff.objects.create(
+                    user=user,
+                    name=name,
+                    email=email,
+                    mobile=mobile,
+                    designation=designation,
+                    is_active=True,
+                )
             )
 
         # 3. Seed Batches tied to authentic Milestone course modules
@@ -791,6 +840,209 @@ class Command(BaseCommand):
                 )
                 attendance_created += 1
 
+        # 6. Seed Institute Notices & Events, Pre-Admission Enquiries, Syllabus, Faculty Tasks & Reports, Assessments & Leave Requests
+        announcements_created = 0
+        for ann_spec in [
+            (
+                "Annual Tech & CAD Portfolio Expo",
+                "Students from Master Diploma, BIM, and Mechanical batches will present capstone projects in Lab 2.",
+                "EVENT",
+                "ALL",
+                today + timedelta(days=10),
+                True,
+                None,
+            ),
+            (
+                "Monthly Practical Assessment Week",
+                "Module-end hands-on practical exams begin next Monday. Ensure 75%+ attendance and clear pending fee dues.",
+                "NOTICE",
+                "STUDENTS",
+                today + timedelta(days=5),
+                True,
+                None,
+            ),
+            (
+                "Faculty Curriculum Calibration Sync",
+                "All batch mentors are requested to update weekly syllabus topic completion before Friday 5 PM.",
+                "NOTICE",
+                "FACULTY",
+                today + timedelta(days=2),
+                False,
+                None,
+            ),
+        ]:
+            Announcement.objects.create(
+                title=ann_spec[0],
+                message=ann_spec[1],
+                kind=ann_spec[2],
+                audience=ann_spec[3],
+                event_date=ann_spec[4],
+                is_pinned=ann_spec[5],
+                batch=ann_spec[6],
+                created_by=admin_user,
+            )
+            announcements_created += 1
+
+        enquiries_created = 0
+        staff_counselor = managing_staff[0].user if managing_staff else admin_user
+        for enq_spec in [
+            ("Rutuja Sawant", "+91 98230 11201", "rutuja.lead@example.com", "Master Diploma", "Masters In Data Analysis and Data Science with AI", "FOLLOW_UP", "Website", today + timedelta(days=2), "Interested in weekend batch options.", None),
+            ("Sanket Joshi", "+91 98230 11202", "sanket.lead@example.com", "Mechanical", "Solidworks", "CONTACTED", "Walk-in", today + timedelta(days=1), "Attended demo session; reviewing fee installment plan.", None),
+            ("Megha Patil", "+91 98230 11203", "megha.lead@example.com", "Architectural BIM", "Revit Architecture", "NEW", "Referral", today + timedelta(days=3), "Referred by alumni Kshitija Sawant.", None),
+            ("Omkar Vichare", "+91 98190 50110", "omkar.vichare@student-mit.test", "Data Science / IT", "Power BI", "CONVERTED", "Walk-in", None, "Admitted into Power BI batch.", students["omkar_v"]),
+        ]:
+            Enquiry.objects.create(
+                name=enq_spec[0],
+                phone=enq_spec[1],
+                email=enq_spec[2],
+                department=departments[enq_spec[3]],
+                course=courses_by_key[(enq_spec[3], enq_spec[4])],
+                status=enq_spec[5],
+                source=enq_spec[6],
+                follow_up_date=enq_spec[7],
+                notes=enq_spec[8],
+                converted_student=enq_spec[9],
+                assigned_to=staff_counselor,
+                created_by=staff_counselor,
+            )
+            enquiries_created += 1
+
+        syllabus_topic_specs = [
+            (("Data Science / IT", "Power BI"), 0, "Power Query ETL & Data Profiling", 1, -4, "DS-PowerBI-Afternoon", True),
+            (("Data Science / IT", "Power BI"), 0, "Star Schema & DAX Measures", 2, 3, "DS-PowerBI-Afternoon", False),
+            (("Master Diploma", "Masters in Python Full Stack Development"), 3, "Django Models, Migrations & ORM", 1, -6, "MD-PyFS-Django-Morning", True),
+            (("Master Diploma", "Masters in Python Full Stack Development"), 3, "DRF Serializers & Role Permissions", 2, 4, "MD-PyFS-Django-Morning", False),
+            (("Mechanical", "Solidworks"), 0, "Parametric 2D Sketching & Constraints", 1, -5, "MECH-SolidWorks-Morning", True),
+        ]
+        for c_key, _mod_idx, topic_title, seq, planned_offset, batch_key_name, done in syllabus_topic_specs:
+            course = courses_by_key[c_key]
+            topic = SyllabusTopic.objects.create(
+                course=course,
+                title=topic_title,
+                position=seq,
+                planned_date=today + timedelta(days=planned_offset),
+            )
+            batch_obj = next((b for b in batches.values() if b.name == batch_key_name), None)
+            if batch_obj:
+                SyllabusProgress.objects.create(
+                    batch=batch_obj,
+                    topic=topic,
+                    completed=done,
+                    completed_at=now_local - timedelta(days=2) if done else None,
+                    updated_by=admin_user,
+                )
+
+        FacultyTask.objects.create(
+            faculty=faculty["pranjal"],
+            batch=batches["b_ds_pbi"],
+            title="Publish Power BI DAX Practice Workbook",
+            details="Upload 10 scenario-based DAX case studies for afternoon batch review.",
+            due_date=today + timedelta(days=3),
+            status="IN_PROGRESS",
+        )
+        FacultyTask.objects.create(
+            faculty=faculty["nitin"],
+            batch=batches["b_mech_sw"],
+            title="Evaluate Sheet Metal Capstone Drawings",
+            details="Grade student assembly drawings and share corrective notes.",
+            due_date=today + timedelta(days=4),
+            status="OPEN",
+        )
+        FacultyReport.objects.create(
+            faculty=faculty["pranjal"],
+            batch=batches["b_ds_pbi"],
+            period_start=today - timedelta(days=7),
+            period_end=today - timedelta(days=1),
+            details="Completed Power Query transformations and started DAX time-intelligence functions.",
+            status="SUBMITTED",
+            admin_remarks="",
+        )
+
+        assessments_created = 0
+        assess_pbi = Assessment.objects.create(
+            course=courses_by_key[("Data Science / IT", "Power BI")],
+            module=get_mod("Data Science / IT", "Power BI", 0),
+            batch=batches["b_ds_pbi"],
+            title="Power BI & DAX Practical Test",
+            kind="FINAL_EXAM",
+            max_marks=Decimal("100.00"),
+            passing_marks=Decimal("40.00"),
+            held_on=today - timedelta(days=3),
+            created_by=faculty["pranjal"].user,
+        )
+        assessments_created += 1
+        AssessmentScore.objects.create(
+            assessment=assess_pbi,
+            student=students["omkar_v"],
+            marks_obtained=Decimal("88.00"),
+            remarks="Clean star-schema model and KPI cards.",
+            graded_by=faculty["pranjal"].user,
+        )
+        AssessmentScore.objects.create(
+            assessment=assess_pbi,
+            student=students["saloni"],
+            marks_obtained=Decimal("76.00"),
+            remarks="Good DAX measures; refine tooltip page.",
+            graded_by=faculty["pranjal"].user,
+        )
+
+        assess_sw = Assessment.objects.create(
+            course=courses_by_key[("Mechanical", "Solidworks")],
+            module=get_mod("Mechanical", "Solidworks", 0),
+            batch=batches["b_mech_sw"],
+            title="SolidWorks Assembly Modeling Exam",
+            kind="PROJECT",
+            max_marks=Decimal("100.00"),
+            passing_marks=Decimal("40.00"),
+            held_on=today - timedelta(days=4),
+            created_by=faculty["nitin"].user,
+        )
+        assessments_created += 1
+        AssessmentScore.objects.create(
+            assessment=assess_sw,
+            student=students["tanmay"],
+            marks_obtained=Decimal("91.00"),
+            remarks="Zero interference mates and full BOM drafting.",
+            graded_by=faculty["nitin"].user,
+        )
+
+        LeaveRequest.objects.create(
+            requester=students["saloni"].user,
+            student=students["saloni"],
+            batch=batches["b_ds_pbi"],
+            start_date=today + timedelta(days=1),
+            end_date=today + timedelta(days=2),
+            reason="University semester exam scheduled in morning slot.",
+            status="PENDING",
+        )
+        LeaveRequest.objects.create(
+            requester=faculty["saurabh"].user,
+            faculty=faculty["saurabh"],
+            batch=batches["b_civ_staad"],
+            start_date=today - timedelta(days=2),
+            end_date=today - timedelta(days=2),
+            reason="Site structural inspection visit.",
+            status="APPROVED",
+            reviewed_by=admin_user,
+            reviewed_at=now_local - timedelta(days=3),
+            review_notes="Approved; coordinate reschedule session.",
+        )
+
+        StatusHistory.objects.create(
+            student=students["rohit_arch"],
+            previous_status="ACTIVE",
+            new_status="ARCHIVED",
+            reason="Course track deferred by student; admission number reserved.",
+            changed_by=admin_user,
+        )
+        StatusHistory.objects.create(
+            student=students["aditya"],
+            previous_status="",
+            new_status="ACTIVE",
+            reason="Admitted into Master Diploma (Python Full Stack Development).",
+            changed_by=staff_counselor,
+        )
+
         AuditLog.objects.create(
             actor=admin_user,
             action="RESET_AND_SEED_MILESTONE_CATALOG",
@@ -801,6 +1053,8 @@ class Command(BaseCommand):
                 "seeded_at": now_local.isoformat(),
                 "departments": len(departments),
                 "courses": len(courses_by_key),
+                "managing_staff": len(managing_staff),
+                "faculty": len(faculty),
                 "students": len(students),
             },
         )
@@ -810,10 +1064,14 @@ class Command(BaseCommand):
             "courses": len(courses_by_key),
             "modules": modules_created,
             "packages": packages_created,
+            "managing_staff": len(managing_staff),
             "faculty": len(faculty),
             "students": len(students),
             "batches": len(batches),
             "sessions": sessions_created,
             "attendance": attendance_created,
             "payments": Payment.objects.count(),
+            "announcements": announcements_created,
+            "enquiries": enquiries_created,
+            "assessments": assessments_created,
         }
