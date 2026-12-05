@@ -1,4 +1,4 @@
-import React, { Suspense, useMemo } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppIcon,
   RecordsSkeleton,
@@ -8,12 +8,199 @@ import {
   getAttendanceBatchKey,
   getBatchObjectKey,
   getSessionStatusMeta,
+  isAnnouncementVisibleToRole,
   rateHealthClass,
   summarizeAttendanceStatuses,
   useTodayIso,
 } from './shared';
 
 const AttendanceReportDashboard = React.lazy(() => import('./AttendanceReportDashboard'));
+
+const ANNOUNCEMENT_KIND_META = {
+  EVENT: { label: 'Event', cls: 'is-live', tone: 'is-event' },
+  NEWS: { label: 'News', cls: 'is-completed', tone: 'is-news' },
+  HOLIDAY: { label: 'Holiday', cls: 'is-planned', tone: 'is-holiday' },
+  NOTICE: { label: 'Notice', cls: 'is-ongoing', tone: 'is-notice' },
+};
+
+const AUDIENCE_LABEL = {
+  ALL: 'Everyone',
+  STUDENTS: 'Students only',
+  FACULTY: 'Faculty only',
+  STAFF: 'Managing Staff only',
+  BATCH: 'Batch',
+};
+
+function EventsSlideshow({ announcements = [], role, onNavigate }) {
+  const slides = useMemo(() => {
+    const list = (announcements || []).filter(a => isAnnouncementVisibleToRole(a, role));
+    // Prioritize Events and Pinned notices so upcoming events lead the slideshow for Students and Faculty.
+    return list.sort((a, b) => {
+      const aScore = (a.kind === 'EVENT' ? 2 : 0) + (a.is_pinned ? 1 : 0);
+      const bScore = (b.kind === 'EVENT' ? 2 : 0) + (b.is_pinned ? 1 : 0);
+      return bScore - aScore;
+    });
+  }, [announcements, role]);
+
+  const [slideIdx, setSlideIdx] = useState(0);
+  const [hovered, setHovered] = useState(false);
+  const [manualPaused, setManualPaused] = useState(false);
+  const touchStartX = useRef(null);
+
+  const count = slides.length;
+  const safeIdx = count ? ((slideIdx % count) + count) % count : 0;
+
+  useEffect(() => {
+    if (count <= 1 || hovered || manualPaused) return undefined;
+    const timer = setInterval(() => {
+      setSlideIdx(curr => (curr + 1) % count);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [count, hovered, manualPaused]);
+
+  if (count === 0) return null;
+
+  const goPrev = () => setSlideIdx(curr => (curr - 1 + count) % count);
+  const goNext = () => setSlideIdx(curr => (curr + 1) % count);
+
+  const onTouchStart = event => {
+    touchStartX.current = event.changedTouches?.[0]?.clientX ?? null;
+  };
+
+  const onTouchEnd = event => {
+    if (touchStartX.current == null) return;
+    const endX = event.changedTouches?.[0]?.clientX ?? touchStartX.current;
+    const delta = endX - touchStartX.current;
+    touchStartX.current = null;
+    if (Math.abs(delta) > 42) {
+      if (delta < 0) goNext();
+      else goPrev();
+    }
+  };
+
+  return (
+    <section
+      className="panel ov-slideshow-panel"
+      aria-roledescription="carousel"
+      aria-label="Institute events and notices slideshow"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocusCapture={() => setHovered(true)}
+      onBlurCapture={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setHovered(false);
+      }}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
+      <div className="panel-head">
+        <div>
+          <h3 className="icon-heading"><AppIcon name="Notices & Events" size={16} />Events &amp; announcements</h3>
+          <p>Upcoming workshops, institute events, holidays &amp; pinned updates</p>
+        </div>
+        <div className="ov-slideshow-controls">
+          {count > 1 && (
+            <>
+              <span className="ov-slide-counter" aria-live="polite">{safeIdx + 1} / {count}</span>
+              <button
+                type="button"
+                className="ov-slide-btn"
+                onClick={goPrev}
+                aria-label="Previous event or notice"
+                title="Previous slide"
+              >
+                <AppIcon name="chevronLeft" size={14} />
+              </button>
+              <button
+                type="button"
+                className="ov-slide-btn"
+                onClick={() => setManualPaused(p => !p)}
+                aria-label={manualPaused ? 'Resume slideshow' : 'Pause slideshow'}
+                aria-pressed={manualPaused}
+                title={manualPaused ? 'Resume auto-play' : 'Pause auto-play'}
+              >
+                {manualPaused ? '▶' : '❚❚'}
+              </button>
+              <button
+                type="button"
+                className="ov-slide-btn"
+                onClick={goNext}
+                aria-label="Next event or notice"
+                title="Next slide"
+              >
+                <AppIcon name="chevronRight" size={14} />
+              </button>
+            </>
+          )}
+          <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Notices & Events')}>
+            View all <AppIcon name="chevronRight" size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="ov-slideshow-viewport mt-3">
+        <div className="ov-slideshow-track" style={{ transform: `translateX(-${safeIdx * 100}%)` }}>
+          {slides.map((ann, idx) => {
+            const kMeta = ANNOUNCEMENT_KIND_META[ann.kind] || ANNOUNCEMENT_KIND_META.NOTICE;
+            return (
+              <div
+                className="ov-slide-frame"
+                key={ann.id}
+                role="group"
+                aria-roledescription="slide"
+                aria-label={`${idx + 1} of ${count}: ${ann.title}`}
+              >
+                <button
+                  type="button"
+                  className={`ov-slide-card ${kMeta.tone}`}
+                  onClick={() => onNavigate('Notices & Events')}
+                >
+                  <div className="ov-slide-top">
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                      <span className={`mod-assign-pill ${kMeta.cls}`}>{kMeta.label}</span>
+                      {ann.is_pinned && <span className="cm-subpill">Pinned</span>}
+                      {ann.batch_name ? <span className="cm-subpill">{ann.batch_name}</span> : ann.audience && ann.audience !== 'ALL' && <span className="cm-subpill">{AUDIENCE_LABEL[ann.audience] || ann.audience}</span>}
+                    </div>
+                    {ann.event_date && (
+                      <span className="ov-slide-date">
+                        <AppIcon name="calendar" size={12} />
+                        {formatRecordValue('date', ann.event_date)}
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="ov-slide-title">{ann.title}</h4>
+                  <p className="ov-slide-message">{ann.message}</p>
+                  <div className="ov-slide-foot">
+                    <small className="muted">
+                      {ann.created_by_name ? `Posted by ${ann.created_by_name} · ` : ''}
+                      {ann.created_at ? formatRecordValue('created_at', ann.created_at) : ''}
+                    </small>
+                    <span className="ov-slide-link">Open notice board →</span>
+                  </div>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {count > 1 && (
+        <div className="ov-slideshow-dots" role="tablist" aria-label="Choose event slide">
+          {slides.map((ann, idx) => (
+            <button
+              key={ann.id}
+              type="button"
+              role="tab"
+              aria-selected={idx === safeIdx}
+              aria-label={`Slide ${idx + 1}: ${ann.title}`}
+              className={`ov-slideshow-dot ${idx === safeIdx ? 'is-active' : ''}`}
+              onClick={() => setSlideIdx(idx)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export default function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAddStudent, onSelectSession }) {
   const role = String(user?.role || '').toUpperCase();
@@ -207,6 +394,8 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
         </div>
         <div className="welcome-orbit"><i /><i /><i /></div>
       </div>
+
+      <EventsSlideshow announcements={announcements} role={role} onNavigate={onNavigate} />
 
       <div className="stat-grid">
         <button
@@ -474,35 +663,6 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
           )}
         </section>
       </div>
-
-      {announcements.length > 0 && (
-        <section className="panel mb-3">
-          <div className="panel-head">
-            <div>
-              <h3 className="icon-heading"><AppIcon name="Notices & Events" size={16} />Latest notices &amp; events</h3>
-              <p>Pinned institute updates, holidays &amp; workshops</p>
-            </div>
-            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Notices & Events')}>
-              View all <AppIcon name="chevronRight" size={13} />
-            </button>
-          </div>
-          <div className="ov-list mt-3">
-            {announcements.slice(0, 3).map(ann => (
-              <button type="button" className="ov-list-row" key={ann.id} onClick={() => onNavigate('Notices & Events')}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="d-flex align-items-center gap-2 flex-wrap">
-                    <strong className="text-break">{ann.title}</strong>
-                    <span className={`mod-assign-pill ${ann.kind === 'EVENT' ? 'is-live' : ann.kind === 'NEWS' ? 'is-completed' : 'is-planned'}`}>{ann.kind}</span>
-                    {ann.is_pinned && <span className="cm-subpill">Pinned</span>}
-                  </div>
-                  <small className="muted d-block mt-1 text-break">{ann.message}</small>
-                </div>
-                {ann.event_date && <span className="cm-subpill text-nowrap">{formatRecordValue('date', ann.event_date)}</span>}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
       <div className="lower-grid">
         <section className="panel">

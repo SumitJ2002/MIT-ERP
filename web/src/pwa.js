@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
+import { api } from './api';
 
 function detectStandalone() {
   if (typeof window === 'undefined') return false;
@@ -15,11 +16,28 @@ function detectIos() {
   return /iphone|ipad|ipod/i.test(ua) && !window.MSStream;
 }
 
+/** Convert a URL-safe base64 VAPID public key string into a Uint8Array for PushManager.subscribe. */
+export function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (String(base64String || '').length % 4)) % 4);
+  const base64 = (String(base64String || '') + padding).replaceAll('-', '+').replaceAll('_', '/');
+  const rawData = atob(base64);
+  const output = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    output[i] = rawData.charCodeAt(i);
+  }
+  return output;
+}
+
+function isPushApiSupported() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
 /**
  * Tracks PWA installation prompt, standalone display mode, offline connectivity,
- * retry health checks, and service worker update availability.
+ * retry health checks, Web Push notification subscription, and service worker updates.
  */
-export function usePwa({ onReconnect } = {}) {
+export function usePwa({ onReconnect, authenticated = false, userId = null } = {}) {
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [offlineDismissed, setOfflineDismissed] = useState(false);
   const [checkingConnection, setCheckingConnection] = useState(false);
@@ -28,6 +46,15 @@ export function usePwa({ onReconnect } = {}) {
   const [needRefresh, setNeedRefresh] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [installDismissed, setInstallDismissed] = useState(false);
+  const [push, setPush] = useState(() => ({
+    supported: isPushApiSupported(),
+    permission: typeof Notification !== 'undefined' ? Notification.permission : 'default',
+    enabledOnServer: false,
+    publicKey: '',
+    subscribed: false,
+    busy: false,
+    error: '',
+  }));
   const updateSwRef = useRef(null);
   const onReconnectRef = useRef(onReconnect);
   onReconnectRef.current = onReconnect;
@@ -86,6 +113,154 @@ export function usePwa({ onReconnect } = {}) {
       window.removeEventListener('appinstalled', handleAppInstalled);
       mediaQuery?.removeEventListener?.('change', handleDisplayModeChange);
     };
+  }, []);
+
+  const refreshPushStatus = useCallback(async () => {
+    const supported = isPushApiSupported();
+    const permission = typeof Notification !== 'undefined' ? Notification.permission : 'default';
+    if (!authenticated || !userId || !supported) {
+      setPush(prev => ({
+        ...prev,
+        supported,
+        permission,
+        subscribed: false,
+        enabledOnServer: false,
+        error: '',
+      }));
+      return;
+    }
+    try {
+      const cfg = await api('/push/config/', { cache: 'no-store' });
+      const reg = await navigator.serviceWorker.ready;
+      const existingSub = await reg.pushManager.getSubscription();
+      const serverEnabled = Boolean(cfg?.enabled && cfg?.public_key);
+      if (existingSub && serverEnabled && permission === 'granted' && Number(cfg?.subscribed_count || 0) === 0) {
+        // Re-bind browser subscription to the currently signed-in account after user switching.
+        const raw = existingSub.toJSON();
+        await api('/push/subscribe/', {
+          method: 'POST',
+          body: JSON.stringify({ endpoint: existingSub.endpoint, keys: raw?.keys || {} }),
+        }).catch(() => {});
+      }
+      setPush(prev => ({
+        ...prev,
+        supported,
+        permission,
+        enabledOnServer: serverEnabled,
+        publicKey: cfg?.public_key || '',
+        subscribed: Boolean(existingSub && permission === 'granted' && serverEnabled),
+        error: '',
+      }));
+    } catch {
+      // Keep UI usable when offline or unconfigured.
+    }
+  }, [authenticated, userId]);
+
+  useEffect(() => {
+    refreshPushStatus();
+  }, [refreshPushStatus]);
+
+  const enablePushNotifications = useCallback(async () => {
+    if (!isPushApiSupported()) {
+      const msg = isIos && !isStandalone
+        ? 'Install MIT-ERP to your Home Screen first to enable iOS push notifications.'
+        : 'Push notifications require HTTPS or localhost with Service Worker support.';
+      setPush(prev => ({ ...prev, error: msg }));
+      return { ok: false, message: msg };
+    }
+    setPush(prev => ({ ...prev, busy: true, error: '' }));
+    try {
+      const cfg = await api('/push/config/', { cache: 'no-store' });
+      if (!cfg?.enabled || !cfg?.public_key) {
+        const msg = 'Push notifications are not enabled on the server yet.';
+        setPush(prev => ({ ...prev, busy: false, error: msg }));
+        return { ok: false, message: msg };
+      }
+      const perm = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+      if (perm !== 'granted') {
+        const msg = perm === 'denied'
+          ? 'Notifications are blocked in your browser site settings.'
+          : 'Notification permission request was dismissed.';
+        setPush(prev => ({ ...prev, busy: false, permission: perm, subscribed: false, error: msg }));
+        return { ok: false, message: msg };
+      }
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(cfg.public_key),
+        });
+      }
+      const raw = sub.toJSON();
+      await api('/push/subscribe/', {
+        method: 'POST',
+        body: JSON.stringify({
+          endpoint: sub.endpoint,
+          keys: raw?.keys || {},
+        }),
+      });
+      setPush(prev => ({
+        ...prev,
+        permission: 'granted',
+        enabledOnServer: true,
+        publicKey: cfg.public_key,
+        subscribed: true,
+        busy: false,
+        error: '',
+      }));
+      return { ok: true };
+    } catch (err) {
+      const msg = err?.message || 'Could not enable push notifications.';
+      setPush(prev => ({ ...prev, busy: false, error: msg }));
+      return { ok: false, message: msg };
+    }
+  }, [isIos, isStandalone]);
+
+  const disablePushNotifications = useCallback(async () => {
+    setPush(prev => ({ ...prev, busy: true, error: '' }));
+    try {
+      if (isPushApiSupported()) {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await api('/push/unsubscribe/', {
+            method: 'POST',
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          }).catch(() => {});
+          await sub.unsubscribe().catch(() => {});
+        } else {
+          await api('/push/unsubscribe/', { method: 'POST', body: JSON.stringify({}) }).catch(() => {});
+        }
+      }
+      setPush(prev => ({ ...prev, subscribed: false, busy: false, error: '' }));
+      return { ok: true };
+    } catch (err) {
+      const msg = err?.message || 'Could not disable push notifications.';
+      setPush(prev => ({ ...prev, busy: false, error: msg }));
+      return { ok: false, message: msg };
+    }
+  }, []);
+
+  const cleanupPushOnLogout = useCallback(async () => {
+    if (!isPushApiSupported()) return;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager?.getSubscription();
+      if (sub) {
+        await api('/push/unsubscribe/', {
+          method: 'POST',
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        }).catch(() => {});
+        await sub.unsubscribe().catch(() => {});
+      }
+    } catch {
+      // Never block user sign-out if push cleanup fails offline.
+    } finally {
+      setPush(prev => ({ ...prev, subscribed: false }));
+    }
   }, []);
 
   const retryConnection = useCallback(async () => {
@@ -159,5 +334,10 @@ export function usePwa({ onReconnect } = {}) {
     setNeedRefresh,
     promptInstall,
     applyUpdate,
+    push,
+    refreshPushStatus,
+    enablePushNotifications,
+    disablePushNotifications,
+    cleanupPushOnLogout,
   };
 }

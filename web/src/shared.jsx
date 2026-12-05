@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, readApiCache, writeApiCache } from './api';
+import { rafSchedule } from './timing';
 
 export function useWindowedItems(items = [], batchSize = 50) {
   const [limit, setLimit] = useState(batchSize);
@@ -93,6 +94,7 @@ export const iconPaths = {
   calendar: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'],
   clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
   wallet: ['M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2', 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4'],
+  bell: ['M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9', 'M13.73 21a2 2 0 0 1-3.46 0'],
   creditCard: ['M2 7h20v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7z', 'M2 7V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1', 'M2 11h20', 'M6 16h4'],
   bank: ['M3 10h18', 'M12 3 2 8h20L12 3z', 'M5 10v8', 'M10 10v8', 'M14 10v8', 'M19 10v8', 'M2 21h20'],
   cash: ['M2 6h20v12H2z', 'M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', 'M6 12h.01', 'M18 12h.01'],
@@ -100,6 +102,7 @@ export const iconPaths = {
   alertCircle: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 8v4', 'M12 16h.01'],
   info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 16v-4', 'M12 8h.01'],
   inbox: ['M22 12h-6l-2 3h-4l-2-3H2', 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'],
+  chevronLeft: ['m15 18-6-6 6-6'],
   chevronRight: ['m9 18 6-6-6-6'],
   chevronDown: ['m6 9 6 6 6-6'],
   more: ['M12 12h.01', 'M19 12h.01', 'M5 12h.01', 'M4 6h16', 'M4 18h16'],
@@ -115,7 +118,7 @@ export const iconPaths = {
 };
 
 export const AppIcon = React.memo(function AppIcon({ name, size = 18, className = '' }) {
-  return <svg className={`app-icon ${className}`} style={{ '--icon-size': `${size}px` }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{(iconPaths[name] || iconPaths.Overview).map((path, index) => <path d={path} key={`${name}-${index}`} />)}</svg>;
+  return <svg className={`app-icon ${className}`} style={{ '--icon-size': `${size}px` }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{(iconPaths[name] || iconPaths.Overview).map((path, index) => <path d={path} key={`${name}-${index}`} />)}</svg>;
 });
 
 export const RoleBadge = React.memo(function RoleBadge({ role, label: customLabel, size = 'sm' }) {
@@ -123,7 +126,7 @@ export const RoleBadge = React.memo(function RoleBadge({ role, label: customLabe
   const normalized = String(role).toUpperCase();
   const label = customLabel || (normalized === 'ADMIN' ? 'Admin' : normalized === 'STAFF' ? 'Managing Staff' : normalized === 'FACULTY' ? 'Faculty' : normalized === 'SYSTEM' ? 'System' : 'Student');
   const iconName = normalized === 'ADMIN' ? 'shield' : normalized === 'STAFF' ? 'Managing Staff' : normalized === 'FACULTY' ? 'Faculty' : normalized === 'SYSTEM' ? 'system' : 'graduation';
-  return <span className={`role-badge role-badge-${normalized.toLowerCase()} ${size === 'lg' ? 'role-badge-lg' : ''}`}><AppIcon name={iconName} size={size === 'lg' ? 12 : 10} />{label}</span>;
+  return <span className={`role-badge role-badge-${normalized.toLowerCase()} ${size === 'lg' ? 'role-badge-lg' : ''}`}><AppIcon name={iconName} size={size === 'lg' ? 13 : 11} />{label}</span>;
 });
 
 export function RecordsSkeleton() {
@@ -272,14 +275,22 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
         setIndicator(prev => (prev.ready ? { ...prev, ready: false } : prev));
         return;
       }
-      setIndicator({ left: btn.offsetLeft, width: btn.offsetWidth, ready: true });
+      const nextLeft = btn.offsetLeft;
+      const nextWidth = btn.offsetWidth;
+      setIndicator(prev => (
+        prev.ready && prev.left === nextLeft && prev.width === nextWidth
+          ? prev
+          : { left: nextLeft, width: nextWidth, ready: true }
+      ));
     }
     syncIndicator();
+    const rafSync = rafSchedule(syncIndicator);
     const frame = requestAnimationFrame(syncIndicator);
-    window.addEventListener('resize', syncIndicator);
+    window.addEventListener('resize', rafSync, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener('resize', syncIndicator);
+      rafSync.cancel();
+      window.removeEventListener('resize', rafSync);
     };
   }, [value, tabs.map(t => `${t.value}:${t.count ?? ''}`).join('|')]);
 
@@ -1324,16 +1335,22 @@ export function SwipeModalBackdrop({ className = 'modal-backdrop-custom', role, 
       const clampedDy = Math.max(0, dy);
       currentDy = clampedDy;
       if (clampedDy > 0 && prevent) prevent();
+      scheduleDragPaint(clampedDy);
+    };
+
+    const scheduleDragPaint = rafSchedule(clampedDy => {
+      if (!dragging) return;
       sheet.style.willChange = 'transform';
       sheet.style.transition = 'none';
       backdrop.style.transition = 'none';
       sheet.style.transform = `translateY(${clampedDy}px)`;
       backdrop.style.opacity = String(Math.max(0.25, 1 - clampedDy / 360));
-    };
+    });
 
     const finishDrag = () => {
       if (!dragging) return;
       dragging = false;
+      scheduleDragPaint.cancel();
       const elapsed = Math.max(16, Date.now() - startTime);
       const velocity = currentDy / elapsed;
       const shouldDismiss = lockedAxis === 'y' && (currentDy >= 90 || (currentDy >= 36 && velocity >= 0.42));
@@ -1390,6 +1407,7 @@ export function SwipeModalBackdrop({ className = 'modal-backdrop-custom', role, 
 
     return () => {
       clearTimeout(closeTimer);
+      scheduleDragPaint.cancel();
       sheet.removeEventListener('touchstart', onTouchStart);
       sheet.removeEventListener('touchmove', onTouchMove);
       sheet.removeEventListener('touchend', onTouchEnd);
@@ -1484,7 +1502,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
       const left = Math.max(12, Math.min(rect.left, viewportW - menuWidth - 12));
       const baseTop = Math.round(rect.bottom + 6);
 
-      setMenuStyle({
+      const nextStyle = {
         position: 'fixed',
         boxSizing: 'border-box',
         top: placeAbove ? 'auto' : Math.max(inModal ? 12 : Math.max(12, Math.round(topbarRect?.bottom || 0)), baseTop),
@@ -1498,21 +1516,34 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
         zIndex: inModal ? 1090 : 80,
         margin: 0,
         transformOrigin: placeAbove ? 'bottom left' : 'top left',
-      });
+      };
+      setMenuStyle(prev => (
+        prev
+        && prev.top === nextStyle.top
+        && prev.bottom === nextStyle.bottom
+        && prev.left === nextStyle.left
+        && prev.width === nextStyle.width
+        && prev.maxHeight === nextStyle.maxHeight
+        && prev.transformOrigin === nextStyle.transformOrigin
+          ? prev
+          : nextStyle
+      ));
     };
 
     updatePosition();
     const rafId = requestAnimationFrame(updatePosition);
+    const schedulePosition = rafSchedule(updatePosition);
     const handleScroll = event => {
       if (menuRef.current && menuRef.current.contains(event.target)) return;
-      updatePosition();
+      schedulePosition();
     };
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', schedulePosition, { passive: true });
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', handleScroll, true);
+      schedulePosition.cancel();
+      window.removeEventListener('resize', schedulePosition);
+      window.removeEventListener('scroll', handleScroll, { capture: true });
     };
   }, [open, triggerRef, menuRef]);
 
@@ -1865,6 +1896,18 @@ export class AppErrorBoundary extends React.Component {
     };
   }
 
+  componentDidCatch(error) {
+    const msg = String(error?.message || '');
+    const isStaleChunk = /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i.test(msg);
+    if (isStaleChunk && typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
+      const reloadKey = 'mit_erp_chunk_reload';
+      if (!sessionStorage.getItem(reloadKey)) {
+        sessionStorage.setItem(reloadKey, '1');
+        window.location.reload();
+      }
+    }
+  }
+
   render() {
     if (!this.state.hasError) return this.props.children;
     return (
@@ -1884,6 +1927,18 @@ export class AppErrorBoundary extends React.Component {
       </main>
     );
   }
+}
+
+/** Return true if the signed-in role is permitted to view an announcement notice/event. */
+export function isAnnouncementVisibleToRole(ann, role) {
+  if (!ann) return false;
+  const normalizedRole = String(role || '').toUpperCase();
+  if (['ADMIN', 'STAFF'].includes(normalizedRole)) return true;
+  if (ann.is_active === false) return false;
+  const aud = String(ann.audience || 'ALL').toUpperCase();
+  if (normalizedRole === 'STUDENT') return ['ALL', 'STUDENTS', 'BATCH'].includes(aud);
+  if (normalizedRole === 'FACULTY') return ['ALL', 'FACULTY', 'BATCH'].includes(aud);
+  return aud === 'ALL';
 }
 
 /** Escape a scalar cell safely per RFC-4180 for CSV downloads. */

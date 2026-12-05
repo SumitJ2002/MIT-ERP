@@ -301,8 +301,8 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
                         {row.department_name && <span className="cm-subpill">{row.department_name}</span>}
                         {row.fee_summary && Number(row.fee_summary.discount_amount || 0) > 0 && (
                           <span className="mod-assign-pill is-completed">
-                            <AppIcon name="award" size={11} />
-                            Discount {formatINR(row.fee_summary.discount_amount)}{row.fee_summary.discount_reason ? ` · ${row.fee_summary.discount_reason}` : ''}
+                            <AppIcon name="award" size={13} />
+                            <span>Discount {formatINR(row.fee_summary.discount_amount)}{row.fee_summary.discount_reason ? ` · ${row.fee_summary.discount_reason}` : ''}</span>
                           </span>
                         )}
                       </div>

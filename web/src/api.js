@@ -75,20 +75,32 @@ function formatApiError(body, statusCode, retryAfter) {
 const listCache = new Map();
 const LIST_CACHE_MAX = 60;
 const LIST_CACHE_TTL_MS = 30000;
+const inFlightGets = new Map();
+
+function pruneExpiredCache(now = Date.now()) {
+  for (const [key, entry] of listCache.entries()) {
+    if (now - entry.ts > LIST_CACHE_TTL_MS) listCache.delete(key);
+  }
+}
 
 export function readApiCache(key, { allowStale = false } = {}) {
   const entry = listCache.get(key);
   if (!entry) return null;
-  if (!allowStale && Date.now() - entry.ts > LIST_CACHE_TTL_MS) return null;
+  if (!allowStale && Date.now() - entry.ts > LIST_CACHE_TTL_MS) {
+    listCache.delete(key);
+    return null;
+  }
   return entry.data;
 }
 
 export function writeApiCache(key, data) {
+  const now = Date.now();
+  if (listCache.size >= LIST_CACHE_MAX) pruneExpiredCache(now);
   if (listCache.size >= LIST_CACHE_MAX) {
     const oldestKey = listCache.keys().next().value;
     if (oldestKey !== undefined) listCache.delete(oldestKey);
   }
-  listCache.set(key, { ts: Date.now(), data });
+  listCache.set(key, { ts: now, data });
 }
 
 export function invalidateApiCache(prefix = '') {
@@ -101,63 +113,106 @@ export function invalidateApiCache(prefix = '') {
   }
 }
 
+function awaitWithSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      val => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function api(path, { token, timeoutMs = 15000, ...options } = {}) {
   const method = (options.method || 'GET').toUpperCase();
-  const csrf = document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1];
-  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const canCoalesceGet = method === 'GET' && !token && !options.headers && options.cache !== 'no-store';
+  const requestKey = `${base}${path}`;
 
-  const controller = new AbortController();
-  let timedOut = false;
-  const callerSignal = options.signal;
-  const abortFromCaller = () => controller.abort();
-  if (callerSignal) {
-    if (callerSignal.aborted) controller.abort();
-    else callerSignal.addEventListener('abort', abortFromCaller, { once: true });
+  if (canCoalesceGet) {
+    const pendingGet = inFlightGets.get(requestKey);
+    if (pendingGet) return awaitWithSignal(pendingGet, options.signal);
   }
-  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
 
-  let response;
-  try {
-    response = await fetch(`${base}${path}`, {
-      ...options,
-      signal: controller.signal,
-      credentials: 'include',
-      headers: { ...(!isFormData ? { 'Content-Type': 'application/json' } : {}), ...(csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-CSRFToken': decodeURIComponent(csrf) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options?.headers },
-    });
-  } catch (error) {
-    if (error?.name === 'AbortError' && !timedOut) throw error;
-    const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (browserOffline && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mit:network-offline'));
+  const execute = async signalForFetch => {
+    const csrf = typeof document !== 'undefined'
+      ? document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1]
+      : '';
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const abortFromCaller = () => controller.abort();
+    if (signalForFetch) {
+      if (signalForFetch.aborted) controller.abort();
+      else signalForFetch.addEventListener('abort', abortFromCaller, { once: true });
     }
-    const netError = new Error(
-      timedOut
-        ? 'Request timed out. Check your internet connection and try again.'
-        : browserOffline
-          ? 'No internet connection. Turn on Wi-Fi or mobile data and try again.'
-          : 'Could not reach the ERP server. Check your internet connection or try again shortly.'
-    );
-    netError.status = timedOut ? 408 : 0;
-    netError.isOffline = browserOffline;
-    netError.isNetworkError = true;
-    throw netError;
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (callerSignal) callerSignal.removeEventListener('abort', abortFromCaller);
+    const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
+
+    let response;
+    try {
+      response = await fetch(requestKey, {
+        ...options,
+        signal: controller.signal,
+        credentials: 'include',
+        headers: { ...(!isFormData ? { 'Content-Type': 'application/json' } : {}), ...(csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-CSRFToken': decodeURIComponent(csrf) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options?.headers },
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError' && !timedOut) throw error;
+      const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (browserOffline && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mit:network-offline'));
+      }
+      const netError = new Error(
+        timedOut
+          ? 'Request timed out. Check your internet connection and try again.'
+          : browserOffline
+            ? 'No internet connection. Turn on Wi-Fi or mobile data and try again.'
+            : 'Could not reach the ERP server. Check your internet connection or try again shortly.'
+      );
+      netError.status = timedOut ? 408 : 0;
+      netError.isOffline = browserOffline;
+      netError.isNetworkError = true;
+      throw netError;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signalForFetch) signalForFetch.removeEventListener('abort', abortFromCaller);
+    }
+
+    const body = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok) {
+      if (response.status === 401 && !path.startsWith('/auth/session/') && !path.startsWith('/auth/me/') && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mit:auth-expired'));
+      }
+      const err = new Error(formatApiError(body, response.status, response.headers.get('Retry-After')));
+      err.status = response.status;
+      err.body = body;
+      throw err;
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) invalidateApiCache();
+    return body;
+  };
+
+  if (!canCoalesceGet) {
+    return execute(options.signal);
   }
 
-  const body = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) {
-    if (response.status === 401 && !path.startsWith('/auth/session/') && !path.startsWith('/auth/me/') && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mit:auth-expired'));
+  // Coalesce concurrent identical GETs without tying one caller's AbortSignal to another caller.
+  const sharedPromise = execute(null).finally(() => {
+    if (inFlightGets.get(requestKey) === sharedPromise) {
+      inFlightGets.delete(requestKey);
     }
-    const err = new Error(formatApiError(body, response.status, response.headers.get('Retry-After')));
-    err.status = response.status;
-    err.body = body;
-    throw err;
-  }
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) invalidateApiCache();
-  return body;
+  });
+  inFlightGets.set(requestKey, sharedPromise);
+  return awaitWithSignal(sharedPromise, options.signal);
 }
 
 /** Fetch one paginated page from a DRF endpoint with optional query parameters. */

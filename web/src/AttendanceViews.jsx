@@ -7,6 +7,7 @@ import {
   AttendanceFilterControl,
   AttendanceStatusControl,
   RecordsSkeleton,
+  SwipeModalBackdrop,
   ThemedSelect,
   WindowSentinel,
   batchToneClass,
@@ -46,6 +47,17 @@ function AttendanceCalendarImpl({
   const [selectedStudent, setSelectedStudent] = useState('ALL');
   const [selectedModule, setSelectedModule] = useState('ALL');
   const [collapsedDayBatches, setCollapsedDayBatches] = useState({});
+  const [longPressPreview, setLongPressPreview] = useState(null);
+  const longPressTimerRef = useRef(null);
+  const longPressTriggeredRef = useRef(false);
+  const pressOriginRef = useRef(null);
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+  useEffect(() => () => clearLongPressTimer(), []);
   const todayIso = useTodayIso();
   const [todayYear, todayMonth] = todayIso.split('-').map(Number);
   const prevTodayRef = useRef(todayIso);
@@ -276,6 +288,7 @@ function AttendanceCalendarImpl({
                 : '';
               return {
                 key: `rec:${batch.key}`,
+                sessionId: batch.records.find(r => r.session)?.session || null,
                 name: batch.name,
                 moduleName: batch.moduleName || '',
                 timeText,
@@ -293,6 +306,7 @@ function AttendanceCalendarImpl({
                 : '';
               return {
                 key: `plan:${ses.id}`,
+                sessionId: ses.id,
                 name: label,
                 moduleName: ses.module_name || meta?.moduleName || '',
                 timeText,
@@ -315,12 +329,56 @@ function AttendanceCalendarImpl({
           const dayTooltip = tileItems.length
             ? `${hoverDateLabel}: ${tileItems.map(item => `${item.name} (${item.stat})`).join(', ')}`
             : dateIso;
+          const startDayLongPress = event => {
+            if (!tileItems.length) return;
+            if (event.pointerType === 'mouse' && event.button !== 0) return;
+            clearLongPressTimer();
+            longPressTriggeredRef.current = false;
+            pressOriginRef.current = { x: event.clientX, y: event.clientY };
+            longPressTimerRef.current = setTimeout(() => {
+              longPressTimerRef.current = null;
+              longPressTriggeredRef.current = true;
+              try {
+                if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                  navigator.vibrate(18);
+                }
+              } catch { /* Vibration may be blocked before gesture allowance. */ }
+              setLongPressPreview({
+                dateIso,
+                dateLabel: hoverDateLabel,
+                totalBadgeCount,
+                daySummary,
+                tileItems,
+              });
+            }, 420);
+          };
+          const moveDayLongPress = event => {
+            if (!longPressTimerRef.current || !pressOriginRef.current) return;
+            const dx = Math.abs(event.clientX - pressOriginRef.current.x);
+            const dy = Math.abs(event.clientY - pressOriginRef.current.y);
+            if (dx > 10 || dy > 10) clearLongPressTimer();
+          };
           return (
             <button
               type="button"
               key={dateIso}
               className={`att-day ${(records.length || dayPlanned.length) ? 'has-records' : ''} ${tileItems.length ? 'has-batches' : ''} ${isWeekend ? 'is-weekend' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''} ${hasLive ? 'has-live' : ''}`}
-              onClick={() => { setSelectedDate(dateIso); onClearSessionDetail?.(); }}
+              onPointerDown={startDayLongPress}
+              onPointerMove={moveDayLongPress}
+              onPointerUp={clearLongPressTimer}
+              onPointerCancel={clearLongPressTimer}
+              onPointerLeave={clearLongPressTimer}
+              onContextMenu={event => {
+                if (tileItems.length > 0) event.preventDefault();
+              }}
+              onClick={() => {
+                if (longPressTriggeredRef.current) {
+                  longPressTriggeredRef.current = false;
+                  return;
+                }
+                setSelectedDate(dateIso);
+                onClearSessionDetail?.();
+              }}
               aria-label={dayTooltip}
               title={tileItems.length ? undefined : dateIso}
             >
@@ -541,6 +599,68 @@ function AttendanceCalendarImpl({
           </div>
         )}
       </div>
+    )}
+
+    {longPressPreview && (
+      <SwipeModalBackdrop onClose={() => setLongPressPreview(null)}>
+        <section className="create-card att-peek-modal" role="dialog" aria-modal="true" aria-labelledby="att-peek-title">
+          <div className="d-flex justify-content-between align-items-start gap-2">
+            <div>
+              <p className="eyebrow">DAY OVERVIEW</p>
+              <h3 id="att-peek-title" className="m-0">{longPressPreview.dateLabel}</h3>
+              <small className="muted">
+                {longPressPreview.totalBadgeCount} batch{longPressPreview.totalBadgeCount === 1 ? '' : 'es'}
+                {longPressPreview.daySummary && longPressPreview.daySummary.total > 0 ? ` · ${longPressPreview.daySummary.pct}% attendance` : ''}
+              </small>
+            </div>
+            <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setLongPressPreview(null)}>
+              <AppIcon name="close" size={15} />Close
+            </button>
+          </div>
+          <div className="att-hover-list att-peek-list mt-3">
+            {longPressPreview.tileItems.map(chip => (
+              <button
+                type="button"
+                key={chip.key}
+                className={`att-hover-item att-peek-item ${chip.tone}`}
+                onClick={() => {
+                  const targetDate = longPressPreview.dateIso;
+                  setSelectedDate(targetDate);
+                  setLongPressPreview(null);
+                  if (chip.sessionId && onSelectSession) {
+                    onSelectSession({ id: chip.sessionId, date: targetDate });
+                  } else {
+                    onClearSessionDetail?.();
+                  }
+                }}
+              >
+                <div className="att-hover-item-main">
+                  <span className="att-hover-item-name">{chip.name}</span>
+                  {(chip.moduleName || chip.timeText) && (
+                    <span className="att-hover-item-meta">
+                      {[chip.moduleName, chip.timeText].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </div>
+                <span className="att-hover-item-stat">{chip.stat}</span>
+              </button>
+            ))}
+          </div>
+          <div className="d-flex justify-content-end gap-2 mt-3 pt-2 border-top">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary button-icon"
+              onClick={() => {
+                setSelectedDate(longPressPreview.dateIso);
+                onClearSessionDetail?.();
+                setLongPressPreview(null);
+              }}
+            >
+              <AppIcon name="calendar" size={14} />Open day details
+            </button>
+          </div>
+        </section>
+      </SwipeModalBackdrop>
     )}
   </div>;
 }

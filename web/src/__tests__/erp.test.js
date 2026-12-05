@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('virtual:pwa-register', () => ({
+  registerSW: () => () => Promise.resolve(),
+}));
+
+import { urlBase64ToUint8Array } from '../pwa.js';
+import { api, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
+import { rafSchedule, throttle } from '../timing.js';
 import {
   buildAutoBatchName,
   computeSelectionBaseFee,
@@ -7,6 +15,7 @@ import {
   formatINR,
   formatTime12h,
   getFeeStatusMeta,
+  isAnnouncementVisibleToRole,
   matchesDateFilter,
   summarizeAttendanceStatuses,
   toIstDateIso,
@@ -102,5 +111,107 @@ describe('Fee, package & attendance helpers', () => {
     expect(stats.counts.LEAVE).toBe(1);
     expect(stats.counts.ABSENT).toBe(1);
     expect(stats.pct).toBe(50);
+  });
+
+  it('hides faculty, managing staff, and inactive notices from students', () => {
+    expect(isAnnouncementVisibleToRole({ audience: 'FACULTY', is_active: true }, 'STUDENT')).toBe(false);
+    expect(isAnnouncementVisibleToRole({ audience: 'STAFF', is_active: true }, 'STUDENT')).toBe(false);
+    expect(isAnnouncementVisibleToRole({ audience: 'STUDENTS', is_active: false }, 'STUDENT')).toBe(false);
+    expect(isAnnouncementVisibleToRole({ audience: 'STUDENTS', is_active: true }, 'STUDENT')).toBe(true);
+    expect(isAnnouncementVisibleToRole({ audience: 'ALL', is_active: true }, 'STUDENT')).toBe(true);
+    expect(isAnnouncementVisibleToRole({ audience: 'STAFF', is_active: true }, 'FACULTY')).toBe(false);
+    expect(isAnnouncementVisibleToRole({ audience: 'STUDENTS', is_active: true }, 'FACULTY')).toBe(false);
+    expect(isAnnouncementVisibleToRole({ audience: 'FACULTY', is_active: true }, 'FACULTY')).toBe(true);
+  });
+
+  it('decodes URL-safe base64 VAPID keys to Uint8Array', () => {
+    const sampleKey = 'BE1IvTl7J2wxn3ty19ry9hdGaTuYqaIALZTalKZBClOstYycct103ZIDVPfOpLFVsMko878aO75bXsjOhk3oPdU';
+    const bytes = urlBase64ToUint8Array(sampleKey);
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(bytes.length).toBe(65);
+    expect(bytes[0]).toBe(0x04);
+  });
+});
+
+describe('Throttling, rAF coalescing & API optimization', () => {
+  it('throttles rapid bursts with leading + trailing execution and supports cancel()', () => {
+    vi.useFakeTimers();
+    try {
+      const seen = [];
+      const fn = throttle(val => seen.push(val), 100);
+      fn('first');
+      fn('second');
+      fn('third');
+      expect(seen).toEqual(['first']);
+
+      vi.advanceTimersByTime(100);
+      expect(seen).toEqual(['first', 'third']);
+
+      vi.advanceTimersByTime(100);
+      fn('fourth');
+      fn('fifth');
+      fn.cancel();
+      vi.advanceTimersByTime(120);
+      expect(seen).toEqual(['first', 'third', 'fourth']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('coalesces multiple rafSchedule calls into a single frame with latest args', () => {
+    vi.useFakeTimers();
+    try {
+      const calls = [];
+      const scheduled = rafSchedule(x => calls.push(x));
+      scheduled(10);
+      scheduled(20);
+      scheduled(30);
+      expect(calls).toEqual([]);
+      vi.advanceTimersByTime(20);
+      expect(calls).toEqual([30]);
+
+      scheduled(40);
+      scheduled.cancel();
+      vi.advanceTimersByTime(20);
+      expect(calls).toEqual([30]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('coalesces concurrent identical GET requests and isolates caller aborts', async () => {
+    let fetchCount = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => {
+      fetchCount += 1;
+      await new Promise(resolve => setTimeout(resolve, 15));
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const ac1 = new AbortController();
+      const ac2 = new AbortController();
+      const p1 = api('/students/?page_size=250', { signal: ac1.signal });
+      const p2 = api('/students/?page_size=250', { signal: ac2.signal });
+      ac1.abort();
+
+      await expect(p1).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(p2).resolves.toEqual({ ok: true });
+      expect(fetchCount).toBe(1);
+    } finally {
+      globalThis.fetch = origFetch;
+      invalidateApiCache();
+    }
+  });
+
+  it('stores and invalidates API list cache cleanly', () => {
+    invalidateApiCache();
+    writeApiCache('/students/?page_size=250', [{ id: 1 }]);
+    expect(readApiCache('/students/?page_size=250')).toEqual([{ id: 1 }]);
+    invalidateApiCache('/students/');
+    expect(readApiCache('/students/?page_size=250')).toBeNull();
   });
 });

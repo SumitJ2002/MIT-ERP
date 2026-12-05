@@ -58,12 +58,14 @@ from .models import (
     LeaveRequest,
     ManagingStaff,
     Payment,
+    PushSubscription,
     StatusHistory,
     Student,
     SyllabusProgress,
     SyllabusTopic,
 )
 from .batch_sync import ensure_session_attendance_defaults, get_available_alternate_faculty, get_session_faculty_conflicts, student_edit_window_state, sync_due_batches
+from .push import is_push_configured, notify_announcement, notify_faculty_task, notify_leave_reviewed, notify_leave_submitted
 from .permissions import AdminOrReadOnly, FeeAccessPermission, IsAdminRole, MANAGER_ROLES
 from .serializers import (
     AnnouncementSerializer,
@@ -1523,6 +1525,11 @@ class FacultyTaskViewSet(AuditLogMixin, viewsets.ModelViewSet):
         if request.method in ("POST", "DELETE") and request.user.role not in MANAGER_ROLES:
             raise PermissionDenied("Only admins or managing staff can assign or delete faculty tasks.")
 
+    def perform_create(self, serializer):
+        task = serializer.save()
+        self._audit_create(task)
+        notify_faculty_task(task)
+
     def perform_update(self, serializer):
         if self.request.user.role == "FACULTY":
             if serializer.instance.faculty.user_id != self.request.user.id:
@@ -1628,6 +1635,15 @@ class AnnouncementViewSet(AuditLogMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         ann = serializer.save(created_by=self.request.user)
         self._audit_create(ann)
+        notify_announcement(ann)
+
+    def perform_update(self, serializer):
+        was_active = serializer.instance.is_active
+        before = snapshot_instance(serializer.instance)
+        ann = serializer.save()
+        self._audit_update(before, ann)
+        if not was_active and ann.is_active:
+            notify_announcement(ann)
 
 
 class EnquiryViewSet(AuditLogMixin, viewsets.ModelViewSet):
@@ -1760,6 +1776,7 @@ class LeaveRequestViewSet(AuditLogMixin, viewsets.ModelViewSet):
         faculty = Faculty.objects.filter(user=user).first() if user.role == "FACULTY" else None
         item = serializer.save(requester=user, student=student, faculty=faculty, status=LeaveRequest.Status.PENDING)
         self._audit_create(item)
+        notify_leave_submitted(item)
 
     @action(detail=True, methods=["post"], url_path="review")
     def review(self, request, pk=None):
@@ -1801,4 +1818,61 @@ class LeaveRequestViewSet(AuditLogMixin, viewsets.ModelViewSet):
             request=request,
             details={"decision": decision, "review_notes": notes},
         )
+        notify_leave_reviewed(leave)
         return Response(self.get_serializer(leave).data)
+
+
+class PushConfigView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        enabled = is_push_configured()
+        return Response(
+            {
+                "enabled": enabled,
+                "public_key": settings.VAPID_PUBLIC_KEY if enabled else "",
+                "subscribed_count": PushSubscription.objects.filter(user=request.user, is_active=True).count(),
+            }
+        )
+
+
+class PushSubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        if not is_push_configured():
+            return Response({"detail": "Web Push is not configured on the server."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        endpoint = str(request.data.get("endpoint", "") or "").strip()
+        keys = request.data.get("keys") or {}
+        p256dh = str((keys.get("p256dh") if isinstance(keys, dict) else "") or "").strip()
+        auth = str((keys.get("auth") if isinstance(keys, dict) else "") or "").strip()
+        if not endpoint.startswith(("https://", "http://localhost", "http://127.0.0.1")) or len(endpoint) > 2000:
+            return Response({"endpoint": "A valid push subscription endpoint URL is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if not p256dh or not auth:
+            return Response({"keys": "Push encryption keys (p256dh and auth) are required."}, status=status.HTTP_400_BAD_REQUEST)
+        endpoint_hash = PushSubscription.hash_endpoint(endpoint)
+        ua = str(request.META.get("HTTP_USER_AGENT", "") or "")[:250]
+        sub, _created = PushSubscription.objects.update_or_create(
+            endpoint_hash=endpoint_hash,
+            defaults={
+                "user": request.user,
+                "endpoint": endpoint,
+                "p256dh": p256dh,
+                "auth": auth,
+                "user_agent": ua,
+                "is_active": True,
+            },
+        )
+        return Response({"status": "subscribed", "id": sub.id}, status=status.HTTP_201_CREATED if _created else status.HTTP_200_OK)
+
+
+class PushUnsubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        endpoint = str(request.data.get("endpoint", "") or "").strip()
+        qs = PushSubscription.objects.filter(user=request.user, is_active=True)
+        if endpoint:
+            qs = qs.filter(endpoint_hash=PushSubscription.hash_endpoint(endpoint))
+        updated = qs.update(is_active=False)
+        return Response({"status": "unsubscribed", "count": updated})

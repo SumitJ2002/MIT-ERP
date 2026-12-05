@@ -103,28 +103,39 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
     if (selectedStudent !== 'ALL' && !filterCtx.students.includes(selectedStudent)) setSelectedStudent('ALL');
   }, [selectedDepartment, selectedFaculty, selectedBatch, selectedModule]);
 
-  const searchFiltered = filterCtx.filtered.filter(fee => {
-    if (!q) return true;
-    const dept = fee.department_name || 'Unassigned';
-    const hay = [fee.student_name, fee.admission_number, fee.course_name, dept, fee.discount_reason];
-    return hay.some(v => String(v || '').toLowerCase().includes(q));
-  });
+  const searchFiltered = useMemo(() => {
+    if (!q) return filterCtx.filtered;
+    return filterCtx.filtered.filter(fee => {
+      const dept = fee.department_name || 'Unassigned';
+      const hay = [fee.student_name, fee.admission_number, fee.course_name, dept, fee.discount_reason];
+      return hay.some(v => String(v || '').toLowerCase().includes(q));
+    });
+  }, [filterCtx.filtered, q]);
 
   const calendarDates = useMemo(
     () => searchFiltered.flatMap(fee => getFeeDates(fee)),
     [searchFiltered, enrolledOnByEnrId]
   );
 
-  const preStatusFiltered = searchFiltered.filter(fee => matchesDateFilter(getFeeDates(fee), dateFilter));
+  const preStatusFiltered = useMemo(
+    () => searchFiltered.filter(fee => matchesDateFilter(getFeeDates(fee), dateFilter)),
+    [searchFiltered, enrolledOnByEnrId, dateFilter]
+  );
 
-  const overdueCount = preStatusFiltered.filter(fee => fee.is_overdue).length;
-  const filtered = statusFilter === 'ALL'
-    ? preStatusFiltered
-    : statusFilter === 'OVERDUE'
-      ? preStatusFiltered.filter(fee => fee.is_overdue)
-      : preStatusFiltered.filter(fee => fee.status === statusFilter);
+  const overdueCount = useMemo(
+    () => preStatusFiltered.filter(fee => fee.is_overdue).length,
+    [preStatusFiltered]
+  );
 
-  const totals = filtered.reduce(
+  const filtered = useMemo(() => (
+    statusFilter === 'ALL'
+      ? preStatusFiltered
+      : statusFilter === 'OVERDUE'
+        ? preStatusFiltered.filter(fee => fee.is_overdue)
+        : preStatusFiltered.filter(fee => fee.status === statusFilter)
+  ), [preStatusFiltered, statusFilter]);
+
+  const totals = useMemo(() => filtered.reduce(
     (acc, f) => {
       acc.totalFee += Number(f.total_fee || 0);
       acc.totalPaid += Number(f.total_paid || 0);
@@ -135,46 +146,47 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
       return acc;
     },
     { totalFee: 0, totalPaid: 0, balance: 0, paidCount: 0, waivedCount: 0, openCount: 0 }
-  );
+  ), [filtered]);
 
-  // Group Department -> Student -> Courses
-  const deptMap = new Map();
-  for (const fee of filtered) {
-    const deptName = fee.department_name || 'Unassigned';
-    if (!deptMap.has(deptName)) deptMap.set(deptName, new Map());
-    const studentMap = deptMap.get(deptName);
-    const stuKey = fee.student_id ? `id:${fee.student_id}` : `adm:${fee.admission_number || fee.student_name || fee.enrollment}`;
-    if (!studentMap.has(stuKey)) {
-      studentMap.set(stuKey, {
-        key: stuKey,
-        studentId: fee.student_id || null,
-        name: fee.student_name || 'Student',
-        admissionNumber: fee.admission_number || '',
-        departmentName: deptName,
-        courses: [],
-      });
+  const deptList = useMemo(() => {
+    const deptMap = new Map();
+    for (const fee of filtered) {
+      const deptName = fee.department_name || 'Unassigned';
+      if (!deptMap.has(deptName)) deptMap.set(deptName, new Map());
+      const studentMap = deptMap.get(deptName);
+      const stuKey = fee.student_id ? `id:${fee.student_id}` : `adm:${fee.admission_number || fee.student_name || fee.enrollment}`;
+      if (!studentMap.has(stuKey)) {
+        studentMap.set(stuKey, {
+          key: stuKey,
+          studentId: fee.student_id || null,
+          name: fee.student_name || 'Student',
+          admissionNumber: fee.admission_number || '',
+          departmentName: deptName,
+          courses: [],
+        });
+      }
+      studentMap.get(stuKey).courses.push(fee);
     }
-    studentMap.get(stuKey).courses.push(fee);
-  }
 
-  const deptList = Array.from(deptMap.entries())
-    .map(([deptName, studentMap]) => {
-      const students = Array.from(studentMap.values())
-        .map(stu => {
-          const courses = [...stu.courses].sort((a, b) => String(a.course_name || '').localeCompare(String(b.course_name || '')) || (a.id - b.id));
-          const stuTotalFee = courses.reduce((s, c) => s + Number(c.total_fee || 0), 0);
-          const stuPaid = courses.reduce((s, c) => s + Number(c.total_paid || 0), 0);
-          const stuBal = courses.reduce((s, c) => s + Number(c.balance || 0), 0);
-          return { ...stu, courses, totalFee: stuTotalFee, totalPaid: stuPaid, balance: stuBal };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const deptTotalFee = students.reduce((s, st) => s + st.totalFee, 0);
-      const deptPaid = students.reduce((s, st) => s + st.totalPaid, 0);
-      const deptBal = students.reduce((s, st) => s + st.balance, 0);
-      const courseCount = students.reduce((s, st) => s + st.courses.length, 0);
-      return { name: deptName, students, courseCount, totalFee: deptTotalFee, totalPaid: deptPaid, balance: deptBal };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
+    return Array.from(deptMap.entries())
+      .map(([deptName, studentMap]) => {
+        const students = Array.from(studentMap.values())
+          .map(stu => {
+            const courses = [...stu.courses].sort((a, b) => String(a.course_name || '').localeCompare(String(b.course_name || '')) || (a.id - b.id));
+            const stuTotalFee = courses.reduce((s, c) => s + Number(c.total_fee || 0), 0);
+            const stuPaid = courses.reduce((s, c) => s + Number(c.total_paid || 0), 0);
+            const stuBal = courses.reduce((s, c) => s + Number(c.balance || 0), 0);
+            return { ...stu, courses, totalFee: stuTotalFee, totalPaid: stuPaid, balance: stuBal };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+        const deptTotalFee = students.reduce((s, st) => s + st.totalFee, 0);
+        const deptPaid = students.reduce((s, st) => s + st.totalPaid, 0);
+        const deptBal = students.reduce((s, st) => s + st.balance, 0);
+        const courseCount = students.reduce((s, st) => s + st.courses.length, 0);
+        return { name: deptName, students, courseCount, totalFee: deptTotalFee, totalPaid: deptPaid, balance: deptBal };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [filtered]);
 
   return (
     <div className="fees-wrap">
@@ -441,45 +453,49 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                                         <span className={`fees-method-pill ${mMeta.cls}`}><AppIcon name={mMeta.icon} size={11} />{mMeta.label}</span>
                                                         {tx.timeLabel && <small className="muted">{tx.timeLabel}</small>}
                                                         {tx.reference && <span className="fees-ref-text">Ref: {tx.reference}</span>}
-                                                        {tx.remarks && <small className="muted">· {tx.remarks}</small>}
+                                                        {tx.remarks && <span className="fees-tx-remark">{tx.remarks}</span>}
                                                       </div>
-                                                      <div className="d-inline-flex align-items-center gap-2">
-                                                        <strong className="text-success">+{formatINR(tx.amount)}</strong>
-                                                        <button
-                                                          type="button"
-                                                          className="btn btn-sm btn-outline-secondary button-icon py-0 px-2"
-                                                          onClick={() => printPaymentReceipt({
-                                                            ...tx,
-                                                            student_name: stu.name,
-                                                            admission_number: stu.admissionNumber,
-                                                            course_name: fee.course_name,
-                                                            fee_balance: fee.balance,
-                                                          })}
-                                                          title="Print / Save PDF receipt"
-                                                        >
-                                                          <AppIcon name="printer" size={12} />
-                                                        </button>
-                                                        {isAdmin && (
-                                                          <>
-                                                            <button
-                                                              type="button"
-                                                              className="btn btn-sm btn-outline-primary button-icon py-0 px-2"
-                                                              onClick={() => onEditPayment?.(tx, fee)}
-                                                              title="Edit payment details"
-                                                            >
-                                                              <AppIcon name="edit" size={12} />
-                                                              Edit
-                                                            </button>
-                                                            <button
-                                                              type="button"
-                                                              className="btn btn-sm btn-outline-danger button-icon py-0 px-2"
-                                                              onClick={() => onDeletePayment?.(tx, fee)}
-                                                              title="Delete payment entry"
-                                                            >
-                                                              <AppIcon name="trash" size={12} />
-                                                            </button>
-                                                          </>
-                                                        )}
+                                                      <div className="fees-pay-tx-actions d-inline-flex align-items-center gap-2 flex-wrap">
+                                                        <strong className="tx-amount text-success">+{formatINR(tx.amount)}</strong>
+                                                        <div className="d-inline-flex align-items-center gap-1">
+                                                          <button
+                                                            type="button"
+                                                            className="btn btn-sm btn-outline-secondary button-icon fees-tx-btn"
+                                                            onClick={() => printPaymentReceipt({
+                                                              ...tx,
+                                                              student_name: stu.name,
+                                                              admission_number: stu.admissionNumber,
+                                                              course_name: fee.course_name,
+                                                              fee_balance: fee.balance,
+                                                            })}
+                                                            title="Print / Save PDF receipt"
+                                                          >
+                                                            <AppIcon name="printer" size={13} />
+                                                            Receipt
+                                                          </button>
+                                                          {isAdmin && (
+                                                            <>
+                                                              <button
+                                                                type="button"
+                                                                className="btn btn-sm btn-outline-primary button-icon fees-tx-btn"
+                                                                onClick={() => onEditPayment?.(tx, fee)}
+                                                                title="Edit payment details"
+                                                              >
+                                                                <AppIcon name="edit" size={13} />
+                                                                Edit
+                                                              </button>
+                                                              <button
+                                                                type="button"
+                                                                className="btn btn-sm btn-outline-danger button-icon fees-tx-btn"
+                                                                onClick={() => onDeletePayment?.(tx, fee)}
+                                                                title="Delete payment entry"
+                                                                aria-label="Delete payment entry"
+                                                              >
+                                                                <AppIcon name="trash" size={13} />
+                                                              </button>
+                                                            </>
+                                                          )}
+                                                        </div>
                                                       </div>
                                                     </div>
                                                   );
@@ -541,24 +557,30 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
     if (selectedStudent !== 'ALL' && !filterCtx.students.includes(selectedStudent)) setSelectedStudent('ALL');
   }, [selectedDepartment, selectedFaculty, selectedBatch, selectedModule]);
 
-  const searchFiltered = filterCtx.filtered.filter(tx => {
-    if (!q) return true;
-    const hay = [tx.student_name, tx.course_name, tx.reference, tx.remarks, tx.method];
-    return hay.some(v => String(v || '').toLowerCase().includes(q));
-  });
+  const searchFiltered = useMemo(() => {
+    if (!q) return filterCtx.filtered;
+    return filterCtx.filtered.filter(tx => {
+      const hay = [tx.student_name, tx.course_name, tx.reference, tx.remarks, tx.method];
+      return hay.some(v => String(v || '').toLowerCase().includes(q));
+    });
+  }, [filterCtx.filtered, q]);
 
   const calendarDates = useMemo(
     () => searchFiltered.map(tx => toIstDateIso(tx.paid_at)).filter(Boolean),
     [searchFiltered]
   );
 
-  const preMethodFiltered = searchFiltered.filter(tx => matchesDateFilter([toIstDateIso(tx.paid_at)], dateFilter));
+  const preMethodFiltered = useMemo(
+    () => searchFiltered.filter(tx => matchesDateFilter([toIstDateIso(tx.paid_at)], dateFilter)),
+    [searchFiltered, dateFilter]
+  );
 
-  const filtered = methodFilter === 'ALL'
-    ? preMethodFiltered
-    : preMethodFiltered.filter(tx => tx.method === methodFilter);
+  const filtered = useMemo(
+    () => (methodFilter === 'ALL' ? preMethodFiltered : preMethodFiltered.filter(tx => tx.method === methodFilter)),
+    [preMethodFiltered, methodFilter]
+  );
 
-  const totals = filtered.reduce(
+  const totals = useMemo(() => filtered.reduce(
     (acc, tx) => {
       if (tx.reversed_at) return acc;
       const amt = Number(tx.amount || 0);
@@ -568,7 +590,7 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
       return acc;
     },
     { total: 0, cash: 0, digital: 0 }
-  );
+  ), [filtered]);
 
   const dateGroups = useMemo(() => groupPaymentsByDate(filtered), [filtered]);
   const txWindow = useWindowedItems(dateGroups, 25);
@@ -695,14 +717,14 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                         <div className="tx-row-info">
                           <div className="tx-row-title">
                             <strong>{tx.student_name || `Fee #${tx.fee_record}`}</strong>
-                            {tx.course_name && <small className="muted">· {tx.course_name}</small>}
+                            {tx.course_name && <span className="tx-row-course">{tx.course_name}</span>}
                             {tx.reversed_at && <span className="mod-assign-pill is-unassigned text-danger ms-1">Reversed</span>}
                           </div>
                           <div className="fees-pay-tx-meta mt-1">
                             <span className={`fees-method-pill ${mMeta.cls}`}><AppIcon name={mMeta.icon} size={11} />{mMeta.label}</span>
                             {tx.timeLabel && <small className="muted">{tx.timeLabel}</small>}
                             {tx.reference && <span className="fees-ref-text">Ref: {tx.reference}</span>}
-                            {tx.remarks && <small className="muted">· {tx.remarks}</small>}
+                            {tx.remarks && <span className="fees-tx-remark">{tx.remarks}</span>}
                           </div>
                         </div>
                       </div>

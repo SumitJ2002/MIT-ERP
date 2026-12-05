@@ -92,6 +92,7 @@ function ProfileImageCropper({ imageUrl, onCancel, onApply }) {
 
 function ProfilePageImpl({ user, onSave, saving, onLogout }) {
   const [editing, setEditing] = useState(false);
+  const [showFullPhoto, setShowFullPhoto] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(user?.profile_picture || '');
   const [photoFile, setPhotoFile] = useState(null);
   const [cropSource, setCropSource] = useState('');
@@ -223,17 +224,59 @@ function ProfilePageImpl({ user, onSave, saving, onLogout }) {
     return true;
   });
   const roleSubtitle = user?.role ? `${user.role === 'ADMIN' ? 'Administrator' : user.role === 'STAFF' ? 'Managing Staff' : user.role === 'FACULTY' ? 'Faculty Member' : 'Student'} account` : 'User account';
+  const activePhotoUrl = editing ? photoPreview : (user?.profile_picture || '');
+  const fullPhotoModal = showFullPhoto && activePhotoUrl ? (
+    <SwipeModalBackdrop onClose={() => setShowFullPhoto(false)}>
+      <section className="create-card profile-photo-lightbox" role="dialog" aria-modal="true" aria-labelledby="full-photo-title">
+        <div className="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <p className="eyebrow">PROFILE PICTURE</p>
+            <h3 id="full-photo-title" className="m-0">{user?.display_name || user?.username || 'Profile photo'}</h3>
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setShowFullPhoto(false)}>
+            <AppIcon name="close" size={15} />Close
+          </button>
+        </div>
+        <div className="profile-lightbox-frame mt-3">
+          <img src={activePhotoUrl} alt={user?.display_name || 'Profile picture'} />
+        </div>
+      </section>
+    </SwipeModalBackdrop>
+  ) : null;
+  const renderAvatar = (src, alt) => (
+    <div className="profile-avatar-wrapper">
+      {src ? (
+        <button
+          type="button"
+          className={`avatar profile-avatar profile-avatar-btn avatar-${(user?.role || '').toLowerCase()}`}
+          onClick={() => setShowFullPhoto(true)}
+          title="Click to view full profile picture"
+          aria-label="View full profile picture"
+        >
+          <img src={src} alt={alt} loading="lazy" decoding="async" />
+        </button>
+      ) : (
+        <div className={`avatar profile-avatar avatar-${(user?.role || '').toLowerCase()}`}>{initials}</div>
+      )}
+      {user?.role === 'ADMIN' && <span className="avatar-corner-badge badge-admin" title="Administrator"><AppIcon name="shield" size={12} /></span>}
+      {user?.role === 'STAFF' && <span className="avatar-corner-badge badge-staff" title="Managing Staff"><AppIcon name="Managing Staff" size={12} /></span>}
+      {user?.role === 'FACULTY' && <span className="avatar-corner-badge badge-faculty" title="Faculty"><AppIcon name="Faculty" size={12} /></span>}
+      {user?.role === 'STUDENT' && <span className="avatar-corner-badge badge-student" title="Student"><AppIcon name="graduation" size={12} /></span>}
+    </div>
+  );
   if (!editing) return <section className="panel profile-panel">
-    <div className="profile-heading"><div className="profile-avatar-wrapper"><div className={`avatar profile-avatar avatar-${(user?.role || '').toLowerCase()}`}>{user?.profile_picture ? <img src={user.profile_picture} alt="Profile" loading="lazy" decoding="async" /> : initials}</div>{user?.role === 'ADMIN' && <span className="avatar-corner-badge badge-admin" title="Administrator"><AppIcon name="shield" size={12} /></span>}{user?.role === 'STAFF' && <span className="avatar-corner-badge badge-staff" title="Managing Staff"><AppIcon name="Managing Staff" size={12} /></span>}{user?.role === 'FACULTY' && <span className="avatar-corner-badge badge-faculty" title="Faculty"><AppIcon name="Faculty" size={12} /></span>}{user?.role === 'STUDENT' && <span className="avatar-corner-badge badge-student" title="Student"><AppIcon name="graduation" size={12} /></span>}</div><div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">{user?.display_name || 'Profile information'}</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{roleSubtitle}</p></div><div className="profile-action-group"><button type="button" className="btn btn-primary button-icon" onClick={() => setEditing(true)}><AppIcon name="edit" size={16} />Edit profile</button><button type="button" className="btn btn-outline-secondary button-icon profile-signout-btn" onClick={onLogout}><AppIcon name="logout" size={16} />Sign out</button></div></div>
+    <div className="profile-heading">{renderAvatar(user?.profile_picture, 'Profile')}<div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">{user?.display_name || 'Profile information'}</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{roleSubtitle}</p></div><div className="profile-action-group"><button type="button" className="btn btn-primary button-icon" onClick={() => setEditing(true)}><AppIcon name="edit" size={16} />Edit profile</button><button type="button" className="btn btn-outline-secondary button-icon profile-signout-btn" onClick={onLogout}><AppIcon name="logout" size={16} />Sign out</button></div></div>
     <dl className="profile-details">{details.map(([label, value]) => <div className="profile-detail" key={label}><dt>{label}</dt><dd>{value ? formatRecordValue(label, value) : 'Not provided'}</dd></div>)}</dl>
+    {fullPhotoModal}
   </section>;
   return <form className="panel profile-panel" onSubmit={submit}>
-    <div className="profile-heading"><div className="profile-avatar-wrapper"><div className={`avatar profile-avatar avatar-${(user?.role || '').toLowerCase()}`}>{photoPreview ? <img src={photoPreview} alt="Profile preview" loading="lazy" decoding="async" /> : initials}</div>{user?.role === 'ADMIN' && <span className="avatar-corner-badge badge-admin" title="Administrator"><AppIcon name="shield" size={12} /></span>}{user?.role === 'STAFF' && <span className="avatar-corner-badge badge-staff" title="Managing Staff"><AppIcon name="Managing Staff" size={12} /></span>}{user?.role === 'FACULTY' && <span className="avatar-corner-badge badge-faculty" title="Faculty"><AppIcon name="Faculty" size={12} /></span>}{user?.role === 'STUDENT' && <span className="avatar-corner-badge badge-student" title="Student"><AppIcon name="graduation" size={12} /></span>}</div><div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">Edit profile</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{roleSubtitle}</p></div></div>
-    <div className="profile-photo-control"><span className="form-label">Profile picture</span><input ref={galleryInput} className="visually-hidden" type="file" accept="image/*" onChange={choosePhoto} /><input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="user" onChange={choosePhoto} /><div className="profile-photo-actions"><button type="button" className="btn btn-outline-primary button-icon" onClick={openCamera}><AppIcon name="camera" size={16} />Use camera</button><button type="button" className="btn btn-outline-secondary button-icon" onClick={() => galleryInput.current?.click()}><AppIcon name="image" size={16} />Choose from gallery</button>{photoPreview && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => { setPhotoPreview(''); setPhotoFile(null); setClearPicture(true); }}><AppIcon name="trash" size={15} />Remove picture</button>}</div><small>PNG, JPG, GIF, or WebP. Up to 5 MB.</small></div>
+    <div className="profile-heading">{renderAvatar(photoPreview, 'Profile preview')}<div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">Edit profile</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{roleSubtitle}</p></div></div>
+    <div className="profile-photo-control"><span className="form-label">Profile picture</span><input ref={galleryInput} className="visually-hidden" type="file" accept="image/*" onChange={choosePhoto} /><input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="user" onChange={choosePhoto} /><div className="profile-photo-actions"><button type="button" className="btn btn-outline-primary button-icon" onClick={openCamera}><AppIcon name="camera" size={16} />Use camera</button><button type="button" className="btn btn-outline-secondary button-icon" onClick={() => galleryInput.current?.click()}><AppIcon name="image" size={16} />Choose from gallery</button>{photoPreview && <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setShowFullPhoto(true)}><AppIcon name="image" size={15} />View full</button>}{photoPreview && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => { setPhotoPreview(''); setPhotoFile(null); setClearPicture(true); }}><AppIcon name="trash" size={15} />Remove picture</button>}</div><small>PNG, JPG, GIF, or WebP. Up to 5 MB.</small></div>
     {profileError && <div className="alert alert-danger mt-3 mb-0" role="alert">{profileError}</div>}
     <div className="profile-form-grid"><label className="profile-field"><span className="form-label">Full name</span><input className="form-control" value={name} onChange={event => setName(event.target.value)} autoComplete="name" maxLength={200} required /></label><label className="profile-field"><span className="form-label">Email</span><input className="form-control" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required /></label>{['STUDENT', 'FACULTY', 'STAFF'].includes(user?.role) && <label className="profile-field"><span className="form-label">Mobile</span><input className="form-control" type="tel" value={mobile} onChange={event => { setMobile(event.target.value); setProfileError(''); }} autoComplete="tel" maxLength={30} aria-invalid={Boolean(profileError)} /></label>}<label className="profile-field"><span className="form-label">Username</span><input className="form-control" value={user?.username || ''} readOnly aria-readonly="true" /></label></div>
     <div className="profile-save-row"><button type="button" className="btn btn-outline-secondary" onClick={cancelEdit} disabled={saving}>Cancel</button><button className="btn btn-primary button-icon" disabled={saving}><AppIcon name="save" size={16} />{saving ? 'Saving...' : 'Save profile'}</button></div>
     {cameraOpen && <SwipeModalBackdrop className="camera-modal-backdrop" role="presentation" onClose={stopCamera}><section className="camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="crop-modal-heading"><div><h3 id="camera-title">Take profile photo</h3><p>Position yourself in the camera preview.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={stopCamera}><AppIcon name="close" size={15} />Close</button></div>{cameraError && <div className="alert alert-warning mt-3 mb-0" role="alert"><div>{cameraError}</div><div className="mt-2"><button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { stopCamera(); cameraInput.current?.click(); }}><AppIcon name="camera" size={15} />Take photo with device camera</button></div></div>}{cameraStream.current && <video ref={videoRef} className="camera-preview" autoPlay playsInline muted />}{cameraStream.current && <div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={stopCamera}>Cancel</button><button type="button" className="btn btn-primary" onClick={captureCameraPhoto}>Capture photo</button></div>}</section></SwipeModalBackdrop>}    {cropSource && <ProfileImageCropper imageUrl={cropSource} onCancel={() => setCropSource('')} onApply={(file, preview) => { setPhotoFile(file); setPhotoPreview(preview); setClearPicture(false); setCropSource(''); }} />}
+    {fullPhotoModal}
   </form>;
 }
 function CredentialsSettingsImpl({ user, onSave, saving }) {
@@ -291,3 +334,59 @@ function CredentialsSettingsImpl({ user, onSave, saving }) {
 export const ProfilePage = React.memo(ProfilePageImpl);
 
 export const CredentialsSettings = React.memo(CredentialsSettingsImpl);
+
+function PushNotificationSettingsImpl({ pwa, user, notifyToast }) {
+  const push = pwa?.push || {};
+  const roleAlerts = user?.role === 'STUDENT'
+    ? 'Notices & events for students/batches and leave request status updates'
+    : user?.role === 'FACULTY'
+      ? 'Faculty announcements, assigned tasks, and leave updates'
+      : 'Institute notices, incoming leave requests, and operational updates';
+
+  const handleToggle = async () => {
+    if (push.subscribed) {
+      const res = await pwa.disablePushNotifications();
+      if (res?.ok) notifyToast?.('Push notifications disabled', 'This device will no longer receive background push alerts.');
+      else if (res?.message) notifyToast?.('Could not turn off alerts', res.message, 'error');
+    } else {
+      const res = await pwa.enablePushNotifications();
+      if (res?.ok) notifyToast?.('Push notifications enabled', 'You will now receive real-time alerts even when MIT-ERP is closed.');
+      else if (res?.message) notifyToast?.('Push notifications unavailable', res.message, 'error');
+    }
+  };
+
+  return (
+    <section className="panel credential-settings">
+      <div className="security-heading">
+        <div>
+          <h3 className="icon-heading"><AppIcon name="bell" size={18} />PWA push notifications</h3>
+          <p>{roleAlerts}</p>
+        </div>
+        {push.supported && push.enabledOnServer ? (
+          <button
+            type="button"
+            className={`btn button-icon ${push.subscribed ? 'btn-outline-secondary' : 'btn-primary'}`}
+            disabled={push.busy}
+            onClick={handleToggle}
+          >
+            <AppIcon name="bell" size={16} />
+            {push.busy ? 'Updating...' : push.subscribed ? 'Turn off notifications' : 'Enable push notifications'}
+          </button>
+        ) : (
+          <span className="mod-assign-pill is-unassigned">
+            {!push.supported ? 'Requires HTTPS / localhost' : 'Server push disabled'}
+          </span>
+        )}
+      </div>
+      <div className="d-flex align-items-center gap-2 flex-wrap mt-2">
+        <span className={`mod-assign-pill ${push.subscribed ? 'is-completed' : push.permission === 'denied' ? 'is-due' : 'is-unassigned'}`}>
+          {push.subscribed ? 'Active on this device' : push.permission === 'denied' ? 'Blocked in browser' : 'Not enabled on this device'}
+        </span>
+        <small className="muted">Zero background battery polling — alerts arrive only when an event happens.</small>
+      </div>
+      {push.error && <div className="alert alert-warning mt-3 mb-0 py-2 px-3" role="alert" style={{ fontSize: 13 }}>{push.error}</div>}
+    </section>
+  );
+}
+
+export const PushNotificationSettings = React.memo(PushNotificationSettingsImpl);

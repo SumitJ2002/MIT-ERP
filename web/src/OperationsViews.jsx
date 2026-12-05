@@ -9,6 +9,7 @@ import {
   ThemedSelect,
   cardActionProps,
   formatRecordValue,
+  isAnnouncementVisibleToRole,
 } from './shared';
 
 const ANN_KIND_META = {
@@ -33,7 +34,7 @@ const LEAVE_STATUS_META = {
   REJECTED: { label: 'Rejected', cls: 'is-unassigned' },
 };
 
-export function AnnouncementsView({ items = [], batches = [], isManager, onRefresh, notifyToast }) {
+export function AnnouncementsView({ items = [], batches = [], isManager, userRole, onRefresh, notifyToast }) {
   const [kindFilter, setKindFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -43,11 +44,16 @@ export function AnnouncementsView({ items = [], batches = [], isManager, onRefre
   const debouncedSearch = useDebouncedValue(search, 180);
   const q = debouncedSearch.trim().toLowerCase();
 
-  const filtered = useMemo(() => (items || []).filter(item => {
+  const roleScopedItems = useMemo(
+    () => (items || []).filter(item => isAnnouncementVisibleToRole(item, userRole)),
+    [items, userRole]
+  );
+
+  const filtered = useMemo(() => roleScopedItems.filter(item => {
     if (kindFilter !== 'ALL' && item.kind !== kindFilter) return false;
     if (!q) return true;
     return [item.title, item.message, item.created_by_name, item.batch_name].some(v => String(v || '').toLowerCase().includes(q));
-  }), [items, kindFilter, q]);
+  }), [roleScopedItems, kindFilter, q]);
 
   const openForm = (record = null) => {
     setEditing(record);
@@ -115,7 +121,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, onRefre
         <div className="d-flex gap-1 flex-wrap align-items-center">
           {['ALL', 'NOTICE', 'EVENT', 'NEWS', 'HOLIDAY'].map(k => (
             <button key={k} type="button" className={`btn btn-sm ${kindFilter === k ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setKindFilter(k)}>
-              {k === 'ALL' ? `All (${items.length})` : ANN_KIND_META[k]?.label || k}
+              {k === 'ALL' ? `All (${roleScopedItems.length})` : ANN_KIND_META[k]?.label || k}
             </button>
           ))}
           {isManager && (
@@ -186,9 +192,9 @@ export function AnnouncementsView({ items = [], batches = [], isManager, onRefre
                 <label className="form-label mt-3">Audience</label>
                 <ThemedSelect name="audience" value={audience} onChange={e => setAudience(e.target.value)}>
                   <option value="ALL">Everyone</option>
-                  <option value="STUDENTS">Students</option>
-                  <option value="FACULTY">Faculty</option>
-                  <option value="STAFF">Managing Staff</option>
+                  <option value="STUDENTS">Students only</option>
+                  <option value="FACULTY">Faculty only (hidden from students)</option>
+                  <option value="STAFF">Managing Staff only (hidden from students)</option>
                   <option value="BATCH">Specific Batch</option>
                 </ThemedSelect>
               </div>

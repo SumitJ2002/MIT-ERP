@@ -33,12 +33,20 @@
         display: none;
         place-items: center;
         padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
-        background:
-          radial-gradient(circle at 50% 42%, rgba(236, 101, 2, 0.14), transparent 54%),
-          linear-gradient(180deg, #fbfaf8 0%, #f8f7f4 100%);
+        /* Match manifest background_color (#f8f7f4) on frame 1 for a seamless OS splash handoff */
+        background: #f8f7f4;
         color: #171717;
         font-family: 'Manrope', 'Inter', 'Segoe UI', sans-serif;
-        transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s;
+        transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1), transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.34s;
+      }
+      #app-launch-splash::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 50% 44%, rgba(234, 106, 8, 0.11), transparent 56%);
+        opacity: 0;
+        pointer-events: none;
+        animation: splash-fade-in 0.45s ease-out 0.06s forwards;
       }
       @media (display-mode: standalone) {
         #app-launch-splash {
@@ -50,16 +58,16 @@
       }
       #app-launch-splash.is-leaving {
         opacity: 0;
-        transform: scale(1.03);
+        transform: scale(1.02);
         visibility: hidden;
         pointer-events: none;
       }
       .splash-inner {
+        position: relative;
         display: grid;
         justify-items: center;
         text-align: center;
         gap: 14px;
-        animation: splash-card-in 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
       }
       .splash-emblem {
         position: relative;
@@ -69,28 +77,28 @@
         place-items: center;
         border-radius: 50%;
         background: #ffffff;
-        box-shadow: 0 18px 42px rgba(37, 40, 43, 0.1), 0 0 0 8px rgba(239, 135, 34, 0.08);
+        animation: splash-emblem-lift 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       }
       .splash-emblem::before {
         content: '';
         position: absolute;
         inset: -8px;
         border-radius: 50%;
-        border: 1.5px dashed rgba(239, 135, 34, 0.32);
-        animation: splash-halo 6s linear infinite;
+        border: 1.5px dashed rgba(234, 106, 8, 0.36);
+        opacity: 0;
+        animation: splash-fade-in 0.4s ease-out 0.1s forwards, splash-halo 6s linear infinite;
       }
       .splash-svg {
-        width: 82px;
-        height: 82px;
+        width: 92px;
+        height: 92px;
         display: block;
       }
       .splash-ring {
         transform-origin: 32px 32px;
-        animation: splash-spin 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+        animation: splash-spin 1.9s cubic-bezier(0.42, 0.04, 0.58, 0.96) infinite;
       }
       .splash-letters {
         transform-origin: 32px 32px;
-        animation: splash-pop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       .splash-eyebrow {
         margin: 4px 0 0;
@@ -98,6 +106,8 @@
         font-weight: 800;
         letter-spacing: 0.18em;
         color: #ec6502;
+        opacity: 0;
+        animation: splash-rise-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.08s forwards;
       }
       .splash-title {
         margin: -6px 0 0;
@@ -105,6 +115,8 @@
         font-weight: 800;
         letter-spacing: -0.02em;
         color: #1d1d1d;
+        opacity: 0;
+        animation: splash-rise-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.12s forwards;
       }
       .splash-bar {
         width: 124px;
@@ -113,6 +125,8 @@
         background: #e7e3dc;
         overflow: hidden;
         margin-top: 4px;
+        opacity: 0;
+        animation: splash-fade-in 0.32s ease-out 0.14s forwards;
       }
       .splash-bar > span {
         display: block;
@@ -122,13 +136,17 @@
         background: linear-gradient(90deg, #ec6502, #e9a97d);
         animation: splash-progress 1.15s ease-in-out infinite;
       }
-      @keyframes splash-card-in {
-        from { opacity: 0; transform: translateY(10px) scale(0.95); }
+      @keyframes splash-fade-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      @keyframes splash-rise-in {
+        from { opacity: 0; transform: translateY(6px); }
         to { opacity: 1; transform: none; }
       }
-      @keyframes splash-pop {
-        from { opacity: 0; transform: scale(0.84); }
-        to { opacity: 1; transform: scale(1); }
+      @keyframes splash-emblem-lift {
+        from { box-shadow: none; }
+        to { box-shadow: 0 18px 42px rgba(37, 40, 43, 0.1), 0 0 0 8px rgba(234, 106, 8, 0.08); }
       }
       @keyframes splash-spin {
         from { transform: rotate(0deg); }
@@ -143,8 +161,10 @@
         100% { transform: translateX(250%); }
       }
       @media (prefers-reduced-motion: reduce) {
-        .splash-inner, .splash-emblem::before, .splash-ring, .splash-letters, .splash-bar > span {
+        #app-launch-splash::before, .splash-emblem, .splash-emblem::before, .splash-ring, .splash-eyebrow, .splash-title, .splash-bar, .splash-bar > span {
           animation: none !important;
+          opacity: 1 !important;
+          transform: none !important;
         }
       }
     </style>
@@ -155,13 +175,13 @@
         <div class="splash-emblem" aria-hidden="true">
           <svg class="splash-svg" viewBox="0 0 64 64">
             <g class="splash-ring" fill="none" stroke-width="4.2" stroke-linecap="round">
-              <path d="M 6 32 A 26 26 0 0 1 58 32" stroke="#ef8722" />
-              <path d="M 58 32 A 26 26 0 0 1 6 32" stroke="#414244" />
+              <path d="M 6 32 A 26 26 0 0 1 58 32" stroke="#ea6a08" />
+              <path d="M 58 32 A 26 26 0 0 1 6 32" stroke="#636466" />
             </g>
             <g class="splash-letters">
-              <path d="M 12.5 41 V 23.5 H 16.5 L 21.5 34.2 L 26.5 23.5 H 30.5 V 41 H 26.8 V 30.2 L 22.8 39 H 20.2 L 16.2 30.2 V 41 Z" fill="#ef8722" />
-              <rect x="32.6" y="21.5" width="4.6" height="20.5" rx="0.8" fill="#414244" />
-              <path d="M 39.2 23.5 H 51.5 V 27.1 H 47.2 V 41 H 43.3 V 27.1 H 39.2 Z" fill="#ef8722" />
+              <path d="M 12.5 41 V 23.5 H 16.5 L 21.5 34.2 L 26.5 23.5 H 30.5 V 41 H 26.8 V 30.2 L 22.8 39 H 20.2 L 16.2 30.2 V 41 Z" fill="#ea6a08" />
+              <rect x="32.6" y="21.5" width="4.6" height="20.5" rx="0.8" fill="#636466" />
+              <path d="M 39.2 23.5 H 51.5 V 27.1 H 47.2 V 41 H 43.3 V 27.1 H 39.2 Z" fill="#ea6a08" />
             </g>
           </svg>
         </div>

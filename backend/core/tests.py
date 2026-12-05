@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
@@ -32,6 +32,7 @@ from .models import (
     LeaveRequest,
     ManagingStaff,
     Payment,
+    PushSubscription,
     StatusHistory,
     Student,
     SyllabusProgress,
@@ -1447,11 +1448,17 @@ class ComprehensiveErpFeatureTests(TestCase):
         fac.force_authenticate(self.faculty_user)
 
         adm.post("/api/v1/announcements/", {"title": "Faculty Only", "message": "Meet at 5", "kind": "NOTICE", "audience": "FACULTY"}, format="json")
+        adm.post("/api/v1/announcements/", {"title": "Staff Internal", "message": "Fee audit", "kind": "NOTICE", "audience": "STAFF"}, format="json")
+        adm.post("/api/v1/announcements/", {"title": "Other Batch Only", "message": "DAX lab moved", "kind": "NOTICE", "audience": "BATCH", "batch": self.batch_b.id}, format="json")
+        adm.post("/api/v1/announcements/", {"title": "Students Exam", "message": "Lab exam", "kind": "NOTICE", "audience": "STUDENTS"}, format="json")
         adm.post("/api/v1/announcements/", {"title": "Expo Day", "message": "Friday", "kind": "EVENT", "audience": "ALL"}, format="json")
         stu_titles = [r["title"] for r in stu.get("/api/v1/announcements/").data["results"]]
         fac_titles = [r["title"] for r in fac.get("/api/v1/announcements/").data["results"]]
-        self.assertEqual(stu_titles, ["Expo Day"])
-        self.assertEqual(set(fac_titles), {"Faculty Only", "Expo Day"})
+        self.assertEqual(set(stu_titles), {"Expo Day", "Students Exam"})
+        self.assertNotIn("Faculty Only", stu_titles)
+        self.assertNotIn("Staff Internal", stu_titles)
+        self.assertNotIn("Other Batch Only", stu_titles)
+        self.assertEqual(set(fac_titles), {"Faculty Only", "Other Batch Only", "Expo Day"})
 
         enq_res = adm.post(
             "/api/v1/enquiries/",
@@ -1593,6 +1600,117 @@ class ComprehensiveErpFeatureTests(TestCase):
         self.student_user.refresh_from_db()
         self.assertTrue(self.student_user.check_password("NewStrongPass!99"))
         self.assertTrue(AuditLog.objects.filter(action="PASSWORD_RESET_CONFIRM", actor=self.student_user).exists())
+
+
+@override_settings(
+    VAPID_PUBLIC_KEY="BE1IvTl7J2wxn3ty19ry9hdGaTuYqaIALZTalKZBClOstYycct103ZIDVPfOpLFVsMko878aO75bXsjOhk3oPdU",
+    VAPID_PRIVATE_KEY="RuSo791AS9XEz9AWqwhcfZN4ihz4c7fOT0t-IzVF4bo",
+    VAPID_ADMIN_EMAIL="mailto:test@milestone.ac.in",
+)
+class WebPushNotificationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(username="push_admin", email="padmin@example.test", password="safe-test-password", role=User.Role.ADMIN)
+        self.staff_user = User.objects.create_user(username="push_staff", email="pstaff@example.test", password="safe-test-password", role=User.Role.STAFF)
+        self.faculty_user = User.objects.create_user(username="push_faculty", email="pfac@example.test", password="safe-test-password", role=User.Role.FACULTY)
+        self.student_user = User.objects.create_user(username="push_stu1", email="pstu1@example.test", password="safe-test-password", role=User.Role.STUDENT)
+        self.other_student_user = User.objects.create_user(username="push_stu2", email="pstu2@example.test", password="safe-test-password", role=User.Role.STUDENT)
+
+        self.faculty = Faculty.objects.create(user=self.faculty_user, name="Push Faculty")
+        self.student1 = Student.objects.create(user=self.student_user, admission_number="MIT-PUSH-1", name="Student One")
+        self.student2 = Student.objects.create(user=self.other_student_user, admission_number="MIT-PUSH-2", name="Student Two")
+        self.course = Course.objects.create(name="Push Course", standard_fee=Decimal("5000.00"))
+        self.module = CourseModule.objects.create(course=self.course, name="Push Module")
+        self.batch1 = Batch.objects.create(course=self.course, module=self.module, name="Push Batch 1", start_date=date(2026, 1, 1))
+        self.batch1.faculty.add(self.faculty)
+        self.enr1 = Enrollment.objects.create(student=self.student1, course=self.course, batch=self.batch1, agreed_fee=Decimal("5000.00"))
+        EnrollmentModule.objects.create(enrollment=self.enr1, module=self.module, batch=self.batch1)
+
+    def test_subscribe_reassigns_device_across_users_and_unsubscribe(self):
+        stu1 = APIClient()
+        stu1.force_authenticate(self.student_user)
+        cfg = stu1.get("/api/v1/push/config/")
+        self.assertEqual(cfg.status_code, 200)
+        self.assertTrue(cfg.data["enabled"])
+        self.assertEqual(cfg.data["subscribed_count"], 0)
+
+        endpoint = "https://fcm.googleapis.com/fcm/send/shared-device-token-123"
+        bad = stu1.post("/api/v1/push/subscribe/", {"endpoint": "ftp://bad", "keys": {"p256dh": "a", "auth": "b"}}, format="json")
+        self.assertEqual(bad.status_code, 400)
+
+        sub_res = stu1.post("/api/v1/push/subscribe/", {"endpoint": endpoint, "keys": {"p256dh": "k1", "auth": "a1"}}, format="json")
+        self.assertEqual(sub_res.status_code, 201)
+        self.assertEqual(PushSubscription.objects.get(endpoint_hash=PushSubscription.hash_endpoint(endpoint)).user_id, self.student_user.id)
+
+        # Shared browser re-subscribing as Faculty must cleanly reassign endpoint ownership
+        fac = APIClient()
+        fac.force_authenticate(self.faculty_user)
+        resub = fac.post("/api/v1/push/subscribe/", {"endpoint": endpoint, "keys": {"p256dh": "k1", "auth": "a1"}}, format="json")
+        self.assertEqual(resub.status_code, 200)
+        self.assertEqual(PushSubscription.objects.get(endpoint_hash=PushSubscription.hash_endpoint(endpoint)).user_id, self.faculty_user.id)
+
+        unsub = fac.post("/api/v1/push/unsubscribe/", {"endpoint": endpoint}, format="json")
+        self.assertEqual(unsub.status_code, 200)
+        self.assertFalse(PushSubscription.objects.get(endpoint_hash=PushSubscription.hash_endpoint(endpoint)).is_active)
+
+    def test_role_scoped_push_delivery_and_expired_endpoint_pruning(self):
+        PushSubscription.objects.create(user=self.staff_user, endpoint="https://push.test/staff", p256dh="k", auth="a")
+        PushSubscription.objects.create(user=self.faculty_user, endpoint="https://push.test/faculty", p256dh="k", auth="a")
+        PushSubscription.objects.create(user=self.student_user, endpoint="https://push.test/student1", p256dh="k", auth="a")
+        PushSubscription.objects.create(user=self.other_student_user, endpoint="https://push.test/student2", p256dh="k", auth="a")
+
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        sent_targets = []
+
+        def fake_send(sub, payload_json):
+            sent_targets.append((sub["endpoint"], payload_json))
+
+        with patch("core.push._send_single_push", side_effect=fake_send):
+            # 1. Faculty notice must NEVER push to students or staff
+            adm.post("/api/v1/announcements/", {"title": "Faculty Brief", "message": "Grading sync", "kind": "NOTICE", "audience": "FACULTY"}, format="json")
+            self.assertEqual([t[0] for t in sent_targets], ["https://push.test/faculty"])
+
+            sent_targets.clear()
+            # 2. Staff notice must NEVER push to students or faculty
+            adm.post("/api/v1/announcements/", {"title": "Staff Only", "message": "Payroll review", "kind": "NOTICE", "audience": "STAFF"}, format="json")
+            self.assertEqual([t[0] for t in sent_targets], ["https://push.test/staff"])
+
+            sent_targets.clear()
+            # 3. Batch notice pushes ONLY to enrolled student1, batch faculty, and staff (NOT student2!)
+            adm.post("/api/v1/announcements/", {"title": "Batch 1 Lab", "message": "Bring laptops", "kind": "EVENT", "audience": "BATCH", "batch": self.batch1.id}, format="json")
+            self.assertEqual({t[0] for t in sent_targets}, {"https://push.test/student1", "https://push.test/faculty", "https://push.test/staff"})
+
+            sent_targets.clear()
+            # 4. Faculty task notifies assigned faculty member
+            adm.post("/api/v1/faculty-tasks/", {"faculty": self.faculty.id, "batch": self.batch1.id, "title": "Submit rubric"}, format="json")
+            self.assertEqual([t[0] for t in sent_targets], ["https://push.test/faculty"])
+
+            sent_targets.clear()
+            # 5. Leave review notifies requester student
+            stu_client = APIClient()
+            stu_client.force_authenticate(self.student_user)
+            leave = stu_client.post("/api/v1/leave-requests/", {"batch": self.batch1.id, "start_date": "2026-03-01", "end_date": "2026-03-01", "reason": "Doctor"}, format="json")
+            sent_targets.clear()
+            adm.post(f"/api/v1/leave-requests/{leave.data['id']}/review/", {"status": "APPROVED", "review_notes": "Approved"}, format="json")
+            self.assertEqual([t[0] for t in sent_targets], ["https://push.test/student1"])
+
+        # 6. 410 Gone endpoint from push service gets deactivated automatically
+        from pywebpush import WebPushException
+
+        class DummyResp:
+            status_code = 410
+
+        def fail_410(sub, payload_json):
+            exc = WebPushException("Gone")
+            exc.response = DummyResp()
+            raise exc
+
+        with patch("core.push._send_single_push", side_effect=fail_410):
+            adm.post("/api/v1/announcements/", {"title": "Final Notice", "message": "Check", "kind": "NOTICE", "audience": "FACULTY"}, format="json")
+        self.assertFalse(PushSubscription.objects.get(user=self.faculty_user).is_active)
+
 
 
 

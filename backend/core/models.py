@@ -1,3 +1,4 @@
+import hashlib
 from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
@@ -405,3 +406,31 @@ class LeaveRequest(models.Model):
 
     def __str__(self):
         return f"{self.requester.username} ({self.start_date} to {self.end_date})"
+
+
+class PushSubscription(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_subscriptions")
+    endpoint = models.TextField()
+    endpoint_hash = models.CharField(max_length=64, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=250, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+        indexes = [models.Index(fields=["user", "is_active"], name="idx_push_user_active")]
+
+    @staticmethod
+    def hash_endpoint(endpoint):
+        return hashlib.sha256(str(endpoint or "").encode("utf-8")).hexdigest()
+
+    def save(self, *args, **kwargs):
+        if self.endpoint:
+            self.endpoint_hash = self.hash_endpoint(self.endpoint)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"PushSub #{self.pk} ({self.user.username})"
