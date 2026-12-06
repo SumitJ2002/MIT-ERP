@@ -1,5 +1,8 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ANNOUNCEMENT_AUDIENCE_LABEL,
+  ANNOUNCEMENT_KIND_META,
+  AnnouncementDetailModal,
   AppIcon,
   RecordsSkeleton,
   RoleBadge,
@@ -16,22 +19,7 @@ import {
 
 const AttendanceReportDashboard = React.lazy(() => import('./AttendanceReportDashboard'));
 
-const ANNOUNCEMENT_KIND_META = {
-  EVENT: { label: 'Event', cls: 'is-live', tone: 'is-event' },
-  NEWS: { label: 'News', cls: 'is-completed', tone: 'is-news' },
-  HOLIDAY: { label: 'Holiday', cls: 'is-planned', tone: 'is-holiday' },
-  NOTICE: { label: 'Notice', cls: 'is-ongoing', tone: 'is-notice' },
-};
-
-const AUDIENCE_LABEL = {
-  ALL: 'Everyone',
-  STUDENTS: 'Students only',
-  FACULTY: 'Faculty only',
-  STAFF: 'Managing Staff only',
-  BATCH: 'Batch',
-};
-
-function EventsSlideshow({ announcements = [], role, onNavigate }) {
+function EventsSlideshow({ announcements = [], role, onNavigate, onSelectAnnouncement, isModalOpen = false }) {
   const slides = useMemo(() => {
     const list = (announcements || []).filter(a => isAnnouncementVisibleToRole(a, role));
     // Prioritize Events and Pinned notices so upcoming events lead the slideshow for Students and Faculty.
@@ -51,12 +39,12 @@ function EventsSlideshow({ announcements = [], role, onNavigate }) {
   const safeIdx = count ? ((slideIdx % count) + count) % count : 0;
 
   useEffect(() => {
-    if (count <= 1 || hovered || manualPaused) return undefined;
+    if (count <= 1 || hovered || manualPaused || isModalOpen) return undefined;
     const timer = setInterval(() => {
       setSlideIdx(curr => (curr + 1) % count);
     }, 5000);
     return () => clearInterval(timer);
-  }, [count, hovered, manualPaused]);
+  }, [count, hovered, manualPaused, isModalOpen]);
 
   if (count === 0) return null;
 
@@ -151,30 +139,37 @@ function EventsSlideshow({ announcements = [], role, onNavigate }) {
               >
                 <button
                   type="button"
-                  className={`ov-slide-card ${kMeta.tone}`}
-                  onClick={() => onNavigate('Notices & Events')}
+                  className={`ov-slide-card ${kMeta.tone} ${ann.banner ? 'has-banner' : ''}`}
+                  onClick={() => (onSelectAnnouncement ? onSelectAnnouncement(ann) : onNavigate('Notices & Events'))}
                 >
-                  <div className="ov-slide-top">
-                    <div className="d-flex align-items-center gap-2 flex-wrap">
-                      <span className={`mod-assign-pill ${kMeta.cls}`}>{kMeta.label}</span>
-                      {ann.is_pinned && <span className="cm-subpill">Pinned</span>}
-                      {ann.batch_name ? <span className="cm-subpill">{ann.batch_name}</span> : ann.audience && ann.audience !== 'ALL' && <span className="cm-subpill">{AUDIENCE_LABEL[ann.audience] || ann.audience}</span>}
+                  {ann.banner && (
+                    <div className="ov-slide-media">
+                      <img src={ann.banner} alt="" loading="lazy" decoding="async" />
                     </div>
-                    {ann.event_date && (
-                      <span className="ov-slide-date">
-                        <AppIcon name="calendar" size={12} />
-                        {formatRecordValue('date', ann.event_date)}
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="ov-slide-title">{ann.title}</h4>
-                  <p className="ov-slide-message">{ann.message}</p>
-                  <div className="ov-slide-foot">
-                    <small className="muted">
-                      {ann.created_by_name ? `Posted by ${ann.created_by_name} · ` : ''}
-                      {ann.created_at ? formatRecordValue('created_at', ann.created_at) : ''}
-                    </small>
-                    <span className="ov-slide-link">Open notice board →</span>
+                  )}
+                  <div className="ov-slide-content">
+                    <div className="ov-slide-top">
+                      <div className="d-flex align-items-center gap-2 flex-wrap">
+                        <span className={`mod-assign-pill ${kMeta.cls}`}>{kMeta.label}</span>
+                        {ann.is_pinned && <span className="cm-subpill">Pinned</span>}
+                        {ann.batch_name ? <span className="cm-subpill">{ann.batch_name}</span> : ann.audience && ann.audience !== 'ALL' && <span className="cm-subpill">{ANNOUNCEMENT_AUDIENCE_LABEL[ann.audience] || ann.audience}</span>}
+                      </div>
+                      {ann.event_date && (
+                        <span className="ov-slide-date">
+                          <AppIcon name="calendar" size={12} />
+                          {formatRecordValue('date', ann.event_date)}
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="ov-slide-title">{ann.title}</h4>
+                    <p className="ov-slide-message">{ann.message}</p>
+                    <div className="ov-slide-foot">
+                      <small className="muted">
+                        {ann.created_by_name ? `Posted by ${ann.created_by_name} · ` : ''}
+                        {ann.created_at ? formatRecordValue('created_at', ann.created_at) : ''}
+                      </small>
+                      <span className="ov-slide-link">View details →</span>
+                    </div>
                   </div>
                 </button>
               </div>
@@ -203,6 +198,7 @@ function EventsSlideshow({ announcements = [], role, onNavigate }) {
 }
 
 export default function OverviewDashboard({ user, data, visibleSections, pwa, onNavigate, onAddStudent, onSelectSession }) {
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState(null);
   const role = String(user?.role || '').toUpperCase();
   const loading = Boolean(data?.loading);
   const departments = data?.departments || [];
@@ -395,7 +391,13 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
         <div className="welcome-orbit"><i /><i /><i /></div>
       </div>
 
-      <EventsSlideshow announcements={announcements} role={role} onNavigate={onNavigate} />
+      <EventsSlideshow
+        announcements={announcements}
+        role={role}
+        onNavigate={onNavigate}
+        onSelectAnnouncement={setSelectedAnnouncement}
+        isModalOpen={Boolean(selectedAnnouncement)}
+      />
 
       <div className="stat-grid">
         <button
@@ -451,6 +453,28 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
           </button>
         )}
       </div>
+
+      <section className="panel records-panel" style={{ marginBottom: 16 }} aria-label="Attendance report & analytics">
+        <div className="table-toolbar">
+          <div>
+            <h3 className="icon-heading"><AppIcon name="barChart" size={16} />Attendance report &amp; analytics</h3>
+            <p>KPIs, attendance trends, batch comparisons, and student regularity</p>
+          </div>
+          <div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">
+            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Attendance')}>
+              Open attendance <AppIcon name="chevronRight" size={13} />
+            </button>
+            <span className="panel-badge">{attendance.length} RECORD{attendance.length === 1 ? '' : 'S'}</span>
+          </div>
+        </div>
+        {loading && attendance.length === 0 && batches.length === 0 && sessions.length === 0 ? (
+          <RecordsSkeleton />
+        ) : (
+          <Suspense fallback={<RecordsSkeleton />}>
+            <AttendanceReportDashboard items={attendance} batches={batches} sessions={sessions} userRole={role} />
+          </Suspense>
+        )}
+      </section>
 
       <div className="ov-detail-grid">
         <section className="panel">
@@ -572,28 +596,6 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
         )}
       </div>
 
-      <section className="panel records-panel" style={{ marginBottom: 16 }} aria-label="Attendance report & analytics">
-        <div className="table-toolbar">
-          <div>
-            <h3 className="icon-heading"><AppIcon name="barChart" size={16} />Attendance report &amp; analytics</h3>
-            <p>KPIs, attendance trends, batch comparisons, and student regularity</p>
-          </div>
-          <div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">
-            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onNavigate('Attendance')}>
-              Open attendance <AppIcon name="chevronRight" size={13} />
-            </button>
-            <span className="panel-badge">{attendance.length} RECORD{attendance.length === 1 ? '' : 'S'}</span>
-          </div>
-        </div>
-        {loading && attendance.length === 0 && batches.length === 0 && sessions.length === 0 ? (
-          <RecordsSkeleton />
-        ) : (
-          <Suspense fallback={<RecordsSkeleton />}>
-            <AttendanceReportDashboard items={attendance} batches={batches} sessions={sessions} userRole={role} />
-          </Suspense>
-        )}
-      </section>
-
       <div className="ov-detail-grid">
         <section className="panel">
           <div className="panel-head">
@@ -702,6 +704,12 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
           </div>
         </section>
       </div>
+
+      <AnnouncementDetailModal
+        announcement={selectedAnnouncement}
+        onClose={() => setSelectedAnnouncement(null)}
+        onOpenBoard={() => onNavigate('Notices & Events')}
+      />
     </>
   );
 }

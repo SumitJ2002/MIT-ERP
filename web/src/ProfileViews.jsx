@@ -1,94 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useRafThrottle } from './timing';
 import {
   AppIcon,
+  ImageCropModal,
   RoleBadge,
   SwipeModalBackdrop,
   formatRecordValue,
 } from './shared';
-
-function ProfileImageCropper({ imageUrl, onCancel, onApply }) {
-  const imageRef = useRef(null);
-  const frameRef = useRef(null);
-  const dragRef = useRef(null);
-  const pendingDeltaRef = useRef({ dx: 0, dy: 0 });
-  const [crop, setCrop] = useState(null);
-  function initializeCrop(event) {
-    const image = event.currentTarget;
-    const size = frameRef.current?.getBoundingClientRect().width || 280;
-    const scale = Math.max(size / image.naturalWidth, size / image.naturalHeight);
-    setCrop({ size, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, baseScale: scale, zoom: 1, x: (size - image.naturalWidth * scale) / 2, y: (size - image.naturalHeight * scale) / 2 });
-  }
-  function clampPosition(x, y, state) {
-    const scaled = state.baseScale * state.zoom;
-    return { x: Math.min(0, Math.max(state.size - state.naturalWidth * scaled, x)), y: Math.min(0, Math.max(state.size - state.naturalHeight * scaled, y)) };
-  }
-  const [flushCropMove, cancelCropMove] = useRafThrottle(() => {
-    const { dx, dy } = pendingDeltaRef.current;
-    pendingDeltaRef.current = { dx: 0, dy: 0 };
-    if (!dx && !dy) return;
-    setCrop(current => {
-      if (!current) return current;
-      return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
-    });
-  });
-  function moveCrop(event) {
-    if (!dragRef.current) return;
-    pendingDeltaRef.current.dx += event.clientX - dragRef.current.clientX;
-    pendingDeltaRef.current.dy += event.clientY - dragRef.current.clientY;
-    dragRef.current = { clientX: event.clientX, clientY: event.clientY };
-    flushCropMove();
-  }
-  function endCropDrag() {
-    dragRef.current = null;
-    cancelCropMove();
-    const { dx, dy } = pendingDeltaRef.current;
-    pendingDeltaRef.current = { dx: 0, dy: 0 };
-    if (dx || dy) {
-      setCrop(current => {
-        if (!current) return current;
-        return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
-      });
-    }
-  }
-  function changeZoom(value) {
-    setCrop(current => {
-      if (!current) return current;
-      const zoom = Number(value);
-      const factor = zoom / current.zoom;
-      const x = current.size / 2 + (current.x - current.size / 2) * factor;
-      const y = current.size / 2 + (current.y - current.size / 2) * factor;
-      return { ...current, zoom, ...clampPosition(x, y, { ...current, zoom }) };
-    });
-  }
-  function applyCrop() {
-    const image = imageRef.current;
-    if (!crop || !image) return;
-    const scale = crop.baseScale * crop.zoom;
-    const sourceX = -crop.x / scale;
-    const sourceY = -crop.y / scale;
-    const sourceSize = crop.size / scale;
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    canvas.getContext('2d')?.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, 512, 512);
-    const finish = (blob, mime, ext) => {
-      if (!blob) return;
-      const file = new File([blob], `profile-picture.${ext}`, { type: mime });
-      onApply(file, canvas.toDataURL(mime, mime === 'image/webp' ? 0.86 : 0.9));
-    };
-    canvas.toBlob(blob => {
-      if (blob && blob.type === 'image/webp') {
-        finish(blob, 'image/webp', 'webp');
-        return;
-      }
-      canvas.toBlob(jpgBlob => finish(jpgBlob, 'image/jpeg', 'jpg'), 'image/jpeg', 0.9);
-    }, 'image/webp', 0.86);
-  }
-  return <SwipeModalBackdrop className="crop-modal-backdrop" role="presentation" onClose={onCancel}><section className="crop-modal" role="dialog" aria-modal="true" aria-labelledby="crop-title"><div className="crop-modal-heading"><div><h3 id="crop-title">Crop profile picture</h3><p>Drag the image and adjust zoom to frame your photo.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={onCancel}><AppIcon name="close" size={15} />Close</button></div><div className="crop-frame" ref={frameRef} onPointerDown={event => { if (!crop) return; event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { clientX: event.clientX, clientY: event.clientY }; }} onPointerMove={moveCrop} onPointerUp={endCropDrag} onPointerCancel={endCropDrag}>
-    <img ref={imageRef} src={imageUrl} alt="Crop preview" onLoad={initializeCrop} draggable="false" style={crop ? { left: crop.x, top: crop.y, width: crop.naturalWidth * crop.baseScale * crop.zoom, height: crop.naturalHeight * crop.baseScale * crop.zoom } : undefined} />
-  </div><label className="crop-zoom-label">Zoom<input type="range" min="1" max="3" step="0.01" value={crop?.zoom || 1} disabled={!crop} onChange={event => changeZoom(event.target.value)} /></label><div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={onCancel}>Cancel</button><button type="button" className="btn btn-primary" disabled={!crop} onClick={applyCrop}>Use cropped photo</button></div></section></SwipeModalBackdrop>;
-}
 
 function ProfilePageImpl({ user, onSave, saving, onLogout }) {
   const [editing, setEditing] = useState(false);
@@ -275,7 +192,7 @@ function ProfilePageImpl({ user, onSave, saving, onLogout }) {
     {profileError && <div className="alert alert-danger mt-3 mb-0" role="alert">{profileError}</div>}
     <div className="profile-form-grid"><label className="profile-field"><span className="form-label">Full name</span><input className="form-control" value={name} onChange={event => setName(event.target.value)} autoComplete="name" maxLength={200} required /></label><label className="profile-field"><span className="form-label">Email</span><input className="form-control" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required /></label>{['STUDENT', 'FACULTY', 'STAFF'].includes(user?.role) && <label className="profile-field"><span className="form-label">Mobile</span><input className="form-control" type="tel" value={mobile} onChange={event => { setMobile(event.target.value); setProfileError(''); }} autoComplete="tel" maxLength={30} aria-invalid={Boolean(profileError)} /></label>}<label className="profile-field"><span className="form-label">Username</span><input className="form-control" value={user?.username || ''} readOnly aria-readonly="true" /></label></div>
     <div className="profile-save-row"><button type="button" className="btn btn-outline-secondary" onClick={cancelEdit} disabled={saving}>Cancel</button><button className="btn btn-primary button-icon" disabled={saving}><AppIcon name="save" size={16} />{saving ? 'Saving...' : 'Save profile'}</button></div>
-    {cameraOpen && <SwipeModalBackdrop className="camera-modal-backdrop" role="presentation" onClose={stopCamera}><section className="camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="crop-modal-heading"><div><h3 id="camera-title">Take profile photo</h3><p>Position yourself in the camera preview.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={stopCamera}><AppIcon name="close" size={15} />Close</button></div>{cameraError && <div className="alert alert-warning mt-3 mb-0" role="alert"><div>{cameraError}</div><div className="mt-2"><button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { stopCamera(); cameraInput.current?.click(); }}><AppIcon name="camera" size={15} />Take photo with device camera</button></div></div>}{cameraStream.current && <video ref={videoRef} className="camera-preview" autoPlay playsInline muted />}{cameraStream.current && <div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={stopCamera}>Cancel</button><button type="button" className="btn btn-primary" onClick={captureCameraPhoto}>Capture photo</button></div>}</section></SwipeModalBackdrop>}    {cropSource && <ProfileImageCropper imageUrl={cropSource} onCancel={() => setCropSource('')} onApply={(file, preview) => { setPhotoFile(file); setPhotoPreview(preview); setClearPicture(false); setCropSource(''); }} />}
+    {cameraOpen && <SwipeModalBackdrop className="camera-modal-backdrop" role="presentation" onClose={stopCamera}><section className="camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="crop-modal-heading"><div><h3 id="camera-title">Take profile photo</h3><p>Position yourself in the camera preview.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={stopCamera}><AppIcon name="close" size={15} />Close</button></div>{cameraError && <div className="alert alert-warning mt-3 mb-0" role="alert"><div>{cameraError}</div><div className="mt-2"><button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { stopCamera(); cameraInput.current?.click(); }}><AppIcon name="camera" size={15} />Take photo with device camera</button></div></div>}{cameraStream.current && <video ref={videoRef} className="camera-preview" autoPlay playsInline muted />}{cameraStream.current && <div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={stopCamera}>Cancel</button><button type="button" className="btn btn-primary" onClick={captureCameraPhoto}>Capture photo</button></div>}</section></SwipeModalBackdrop>}    {cropSource && <ImageCropModal imageUrl={cropSource} title="Crop profile picture" subtitle="Drag the image and adjust zoom to frame your photo." confirmLabel="Use cropped photo" fileNamePrefix="profile-picture" outputWidth={512} outputHeight={512} onCancel={() => setCropSource('')} onApply={(file, preview) => { setPhotoFile(file); setPhotoPreview(preview); setClearPicture(false); setCropSource(''); }} />}
     {fullPhotoModal}
   </form>;
 }

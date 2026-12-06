@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, readApiCache, writeApiCache } from './api';
-import { rafSchedule } from './timing';
+import { rafSchedule, useRafThrottle } from './timing';
 
 export function useWindowedItems(items = [], batchSize = 50) {
   const [limit, setLimit] = useState(batchSize);
@@ -48,7 +48,7 @@ export function WindowSentinel({ hasMore, remainingCount, batchSize = 50, onShow
   );
 }
 
-export const sections = ['Overview', 'Account Credentials', 'Departments', 'Managing Staff', 'Faculty', 'Courses', 'Modules', 'Students', 'Batches & Sessions', 'Attendance', 'Fees', 'Notices & Events', 'Audit Logs'];
+export const sections = ['Overview', 'Account Credentials', 'Attendance', 'Batches & Sessions', 'Students', 'Fees', 'Notices & Events', 'Courses', 'Modules', 'Departments', 'Faculty', 'Managing Staff', 'Audit Logs'];
 export const apiResources = { Students: 'students', Faculty: 'faculty', 'Managing Staff': 'managing-staff', Departments: 'departments', Courses: 'courses', Modules: 'modules', 'Batches & Sessions': 'batches', Attendance: 'attendance', Fees: 'fee-records', 'Notices & Events': 'announcements', 'Audit Logs': 'audit-logs' };
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 420;
@@ -1939,6 +1939,300 @@ export function isAnnouncementVisibleToRole(ann, role) {
   if (normalizedRole === 'STUDENT') return ['ALL', 'STUDENTS', 'BATCH'].includes(aud);
   if (normalizedRole === 'FACULTY') return ['ALL', 'FACULTY', 'BATCH'].includes(aud);
   return aud === 'ALL';
+}
+
+export const ANNOUNCEMENT_KIND_META = {
+  NOTICE: { label: 'Notice', cls: 'is-planned', tone: 'is-notice' },
+  EVENT: { label: 'Event', cls: 'is-live', tone: 'is-event' },
+  NEWS: { label: 'News', cls: 'is-completed', tone: 'is-news' },
+  HOLIDAY: { label: 'Holiday', cls: 'is-unassigned', tone: 'is-holiday' },
+};
+
+export const ANNOUNCEMENT_AUDIENCE_LABEL = {
+  ALL: 'Everyone',
+  STUDENTS: 'Students only',
+  FACULTY: 'Faculty only',
+  STAFF: 'Managing Staff only',
+  BATCH: 'Batch',
+};
+
+export function ImageCropModal({
+  imageUrl,
+  title = 'Crop image',
+  subtitle = 'Drag the image and adjust zoom to frame your image cleanly.',
+  confirmLabel = 'Use cropped image',
+  fileNamePrefix = 'cropped-image',
+  outputWidth = 512,
+  outputHeight = 512,
+  isWide = false,
+  onSkip,
+  onCancel,
+  onApply,
+}) {
+  const imageRef = useRef(null);
+  const frameRef = useRef(null);
+  const dragRef = useRef(null);
+  const pendingDeltaRef = useRef({ dx: 0, dy: 0 });
+  const [crop, setCrop] = useState(null);
+
+  useEffect(() => {
+    setCrop(null);
+  }, [imageUrl, outputWidth, outputHeight]);
+
+  function initializeCrop(event) {
+    const image = event.currentTarget;
+    const rect = frameRef.current?.getBoundingClientRect();
+    const defaultW = isWide ? 480 : 280;
+    const frameW = rect?.width || defaultW;
+    const frameH = rect?.height || Math.round(frameW * (outputHeight / outputWidth));
+    const scale = Math.max(frameW / image.naturalWidth, frameH / image.naturalHeight);
+    setCrop({
+      frameW,
+      frameH,
+      naturalWidth: image.naturalWidth,
+      naturalHeight: image.naturalHeight,
+      baseScale: scale,
+      zoom: 1,
+      x: (frameW - image.naturalWidth * scale) / 2,
+      y: (frameH - image.naturalHeight * scale) / 2,
+    });
+  }
+
+  function clampPosition(x, y, state) {
+    const scaled = state.baseScale * state.zoom;
+    return {
+      x: Math.min(0, Math.max(state.frameW - state.naturalWidth * scaled, x)),
+      y: Math.min(0, Math.max(state.frameH - state.naturalHeight * scaled, y)),
+    };
+  }
+
+  const [flushCropMove, cancelCropMove] = useRafThrottle(() => {
+    const { dx, dy } = pendingDeltaRef.current;
+    pendingDeltaRef.current = { dx: 0, dy: 0 };
+    if (!dx && !dy) return;
+    setCrop(current => {
+      if (!current) return current;
+      return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
+    });
+  });
+
+  function moveCrop(event) {
+    if (!dragRef.current) return;
+    pendingDeltaRef.current.dx += event.clientX - dragRef.current.clientX;
+    pendingDeltaRef.current.dy += event.clientY - dragRef.current.clientY;
+    dragRef.current = { clientX: event.clientX, clientY: event.clientY };
+    flushCropMove();
+  }
+
+  function endCropDrag() {
+    dragRef.current = null;
+    cancelCropMove();
+    const { dx, dy } = pendingDeltaRef.current;
+    pendingDeltaRef.current = { dx: 0, dy: 0 };
+    if (dx || dy) {
+      setCrop(current => {
+        if (!current) return current;
+        return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
+      });
+    }
+  }
+
+  function changeZoom(value) {
+    setCrop(current => {
+      if (!current) return current;
+      const zoom = Number(value);
+      const factor = zoom / current.zoom;
+      const x = current.frameW / 2 + (current.x - current.frameW / 2) * factor;
+      const y = current.frameH / 2 + (current.y - current.frameH / 2) * factor;
+      return { ...current, zoom, ...clampPosition(x, y, { ...current, zoom }) };
+    });
+  }
+
+  function applyCrop() {
+    const image = imageRef.current;
+    if (!crop || !image) return;
+    const scale = crop.baseScale * crop.zoom;
+    const sourceX = -crop.x / scale;
+    const sourceY = -crop.y / scale;
+    const sourceW = crop.frameW / scale;
+    const sourceH = crop.frameH / scale;
+    const canvas = document.createElement('canvas');
+    canvas.width = outputWidth;
+    canvas.height = outputHeight;
+    canvas.getContext('2d')?.drawImage(image, sourceX, sourceY, sourceW, sourceH, 0, 0, outputWidth, outputHeight);
+    const finish = (blob, mime, ext) => {
+      if (!blob) return;
+      const file = new File([blob], `${fileNamePrefix}.${ext}`, { type: mime });
+      onApply(file, canvas.toDataURL(mime, mime === 'image/webp' ? 0.86 : 0.9));
+    };
+    canvas.toBlob(blob => {
+      if (blob && blob.type === 'image/webp') {
+        finish(blob, 'image/webp', 'webp');
+        return;
+      }
+      canvas.toBlob(jpgBlob => finish(jpgBlob, 'image/jpeg', 'jpg'), 'image/jpeg', 0.9);
+    }, 'image/webp', 0.86);
+  }
+
+  return (
+    <SwipeModalBackdrop className="crop-modal-backdrop" role="presentation" onClose={onCancel}>
+      <section className={`crop-modal ${isWide ? 'is-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="crop-title">
+        <div className="crop-modal-heading">
+          <div>
+            <h3 id="crop-title">{title}</h3>
+            <p>{subtitle}</p>
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={onCancel}>
+            <AppIcon name="close" size={15} />Close
+          </button>
+        </div>
+        <div
+          className={`crop-frame ${isWide ? 'is-wide' : ''}`}
+          ref={frameRef}
+          onPointerDown={event => {
+            if (!crop) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            dragRef.current = { clientX: event.clientX, clientY: event.clientY };
+          }}
+          onPointerMove={moveCrop}
+          onPointerUp={endCropDrag}
+          onPointerCancel={endCropDrag}
+        >
+          <img
+            ref={imageRef}
+            src={imageUrl}
+            alt="Crop preview"
+            onLoad={initializeCrop}
+            draggable="false"
+            style={crop ? { left: crop.x, top: crop.y, width: crop.naturalWidth * crop.baseScale * crop.zoom, height: crop.naturalHeight * crop.baseScale * crop.zoom } : undefined}
+          />
+        </div>
+        <label className="crop-zoom-label">
+          Zoom
+          <input type="range" min="1" max="3" step="0.01" value={crop?.zoom || 1} disabled={!crop} onChange={event => changeZoom(event.target.value)} />
+        </label>
+        <div className="crop-actions">
+          <button type="button" className="btn btn-outline-secondary" onClick={onCancel}>Cancel</button>
+          {onSkip && (
+            <button type="button" className="btn btn-outline-primary" onClick={onSkip}>Use original</button>
+          )}
+          <button type="button" className="btn btn-primary" disabled={!crop} onClick={applyCrop}>{confirmLabel}</button>
+        </div>
+      </section>
+    </SwipeModalBackdrop>
+  );
+}
+
+/** Modal showing full notice/event banner, full description, schedule, and audience details. */
+export function AnnouncementDetailModal({
+  announcement,
+  onClose,
+  onOpenBoard,
+  isManager = false,
+  onEdit,
+  onDelete,
+}) {
+  if (!announcement) return null;
+  const kMeta = ANNOUNCEMENT_KIND_META[announcement.kind] || ANNOUNCEMENT_KIND_META.NOTICE;
+  const audienceLabel = announcement.audience === 'BATCH'
+    ? `Batch: ${announcement.batch_name || 'Target batch'}`
+    : (ANNOUNCEMENT_AUDIENCE_LABEL[announcement.audience] || announcement.audience || 'Everyone');
+
+  return (
+    <SwipeModalBackdrop onClose={onClose}>
+      <div
+        className="create-card ov-ann-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ann-detail-title"
+      >
+        <div className="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <div className="d-flex align-items-center gap-1 flex-wrap mb-2">
+              <span className={`mod-assign-pill ${kMeta.cls}`}>{kMeta.label}</span>
+              {announcement.is_pinned && <span className="cm-subpill">Pinned</span>}
+              <span className="enr-count-chip">{audienceLabel}</span>
+              {announcement.is_active === false && <span className="mod-assign-pill is-unassigned">Hidden</span>}
+            </div>
+            <h2 id="ann-detail-title" className="m-0">{announcement.title}</h2>
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon flex-shrink-0" onClick={onClose}>
+            <AppIcon name="close" size={15} />Close
+          </button>
+        </div>
+
+        {announcement.banner && (
+          <div className="ov-ann-detail-banner mt-3">
+            <img src={announcement.banner} alt={announcement.title} decoding="async" />
+          </div>
+        )}
+
+        <div className="ov-ann-detail-meta mt-3">
+          {announcement.event_date && (
+            <div className="ov-ann-meta-chip">
+              <AppIcon name="calendar" size={14} />
+              <span>Event date: <strong>{formatRecordValue('date', announcement.event_date)}</strong></span>
+            </div>
+          )}
+          <div className="ov-ann-meta-chip">
+            <AppIcon name="Students" size={14} />
+            <span>Audience: <strong>{audienceLabel}</strong></span>
+          </div>
+          <div className="ov-ann-meta-chip">
+            <AppIcon name="clock" size={14} />
+            <span>
+              Posted {announcement.created_at ? formatRecordValue('created_at', announcement.created_at) : '-'}
+              {announcement.created_by_name ? ` by ${announcement.created_by_name}` : ''}
+            </span>
+          </div>
+        </div>
+
+        <div className="ov-ann-detail-body mt-3">
+          {announcement.message}
+        </div>
+
+        <div className="d-flex justify-content-end gap-2 flex-wrap mt-4">
+          {onOpenBoard && (
+            <button
+              type="button"
+              className="btn btn-outline-primary button-icon"
+              onClick={() => {
+                onClose?.();
+                onOpenBoard();
+              }}
+            >
+              Open notice board <AppIcon name="chevronRight" size={14} />
+            </button>
+          )}
+          {isManager && onEdit && (
+            <button
+              type="button"
+              className="btn btn-outline-primary button-icon"
+              onClick={() => {
+                onClose?.();
+                onEdit(announcement);
+              }}
+            >
+              <AppIcon name="edit" size={14} />Edit
+            </button>
+          )}
+          {isManager && onDelete && (
+            <button
+              type="button"
+              className="btn btn-outline-danger button-icon"
+              onClick={() => {
+                onClose?.();
+                onDelete(announcement);
+              }}
+            >
+              <AppIcon name="trash" size={14} />Delete
+            </button>
+          )}
+          <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </SwipeModalBackdrop>
+  );
 }
 
 /** Escape a scalar cell safely per RFC-4180 for CSV downloads. */

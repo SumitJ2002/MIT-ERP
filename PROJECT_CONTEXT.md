@@ -146,7 +146,12 @@ The existing enrollment model supports one course per enrollment. Selecting modu
   - Added interactive auto-playing `EventsSlideshow` near the top of **Overview** (`OverviewDashboard.jsx`) with pause-on-hover/focus, prev/next controls, slide dots, and mobile swipe gestures; reinforced strict Student exclusion from Faculty/Staff/unrelated-batch notices (`isAnnouncementVisibleToRole` + session-switch cache clearing in `App.jsx`).
   - Added async **Web Push Notifications** (`pywebpush` + VAPID keys configured via `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` in `.env`) with `PushSubscription` model (`0023`), `/api/v1/push/config/`, `/api/v1/push/subscribe/`, and `/api/v1/push/unsubscribe/`, role-scoped background thread dispatch on `Announcement`, `FacultyTask`, and `LeaveRequest` events, custom `injectManifest` Service Worker (`web/src/sw.js`), and opt-in toggle UI in the header bar & **My Profile**.
 
-Verified `.\.venv\Scripts\python.exe backend\manage.py test core` (`34/34` tests passing), `npm --prefix web test` (`11/11` Vitest tests passing), and `npm --prefix web run build`.
+- **Overview Report Placement, Sidebar Priority, Event Banners & Production Hosting Prep (`0024_announcement_banner`)**:
+  - `web/src/OverviewDashboard.jsx` & `web/src/shared.jsx`: Moved **Attendance report & analytics** directly beneath the top `.stat-grid` cards row on **Overview**; prioritized `sections` in `shared.jsx` so high-frequency daily pages (`Attendance`, `Batches & Sessions`, `Students`, `Fees`, `Notices & Events`) follow **Overview** across sidebar, topbar switcher, and Quick workspaces.
+  - `backend/core/models.py`, `backend/core/serializers.py`, `backend/core/views.py`, `web/src/OperationsViews.jsx`, `web/src/OverviewDashboard.jsx`, `web/src/shared.jsx`, `web/src/ProfileViews.jsx`: Added optional `Announcement.banner` (`0024`), shared `_detect_uploaded_image_extension` upload validation & file cleanup, responsive banner rendering across Overview slideshow cards and `Notices & Events` cards, `AnnouncementDetailModal` click-to-view details modal, and generalized `ImageCropModal` (`16:9` banner cropping with re-crop/use-original + 1:1 profile picture cropping); locked PWA manifest `orientation` to `portrait` (`web/vite.config.js`).
+  - Added free no-card cloud deploy configuration for **Vercel (frontend PWA) + Render (Django + Gunicorn + WhiteNoise) + TiDB Cloud Starter (MySQL)**: `render.yaml`, `web/vercel.json`, `/api/v1/health/` probe, production `MEDIA_ROOT` serving in `urls.py`, `RENDER_EXTERNAL_HOSTNAME` & `DATABASE_SSL_CA` / TiDB TLS auto-detection in `settings.py`.
+
+Verified `.\.venv\Scripts\python.exe backend\manage.py test core --verbosity 2`, `npm --prefix web test`, and `npm --prefix web run build`.
 
 ## Run locally
 

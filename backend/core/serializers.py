@@ -1153,12 +1153,16 @@ class StatusHistorySerializer(serializers.ModelSerializer):
 
 class AnnouncementSerializer(serializers.ModelSerializer):
     batch_name = serializers.CharField(source="batch.name", read_only=True, allow_null=True)
+    banner = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Announcement
-        fields = ["id", "title", "message", "kind", "audience", "batch", "batch_name", "event_date", "is_pinned", "is_active", "created_by", "created_by_name", "created_at"]
-        read_only_fields = ["created_by", "created_at"]
+        fields = ["id", "title", "message", "kind", "audience", "batch", "batch_name", "event_date", "banner", "is_pinned", "is_active", "created_by", "created_by_name", "created_at"]
+        read_only_fields = ["banner", "created_by", "created_at"]
+
+    def get_banner(self, obj):
+        return obj.banner.url if obj.banner else ""
 
     def get_created_by_name(self, obj):
         if not obj.created_by_id or not obj.created_by:

@@ -3,6 +3,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.http import JsonResponse
 from django.urls import include, path, re_path
+from django.views.static import serve as django_static_serve
 from rest_framework.routers import DefaultRouter
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from core.security import install_admin_security
@@ -75,6 +76,7 @@ r.register("assessments", AssessmentViewSet, basename="assessment")
 r.register("assessment-scores", AssessmentScoreViewSet, basename="assessment-score")
 r.register("leave-requests", LeaveRequestViewSet, basename="leave-request")
 urlpatterns = [
+    path("api/v1/health/", lambda _req: JsonResponse({"status": "ok"})),
     path("api/v1/auth/csrf/", CsrfView.as_view()),
     path("api/v1/auth/session/", SessionLoginView.as_view()),
     path("api/v1/auth/logout/", SessionLogoutView.as_view()),
@@ -97,4 +99,9 @@ urlpatterns = [
 if settings.ADMIN_URL:
     install_admin_security(admin.site)
     urlpatterns.insert(0, path(settings.ADMIN_URL, admin.site.urls))
-urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+else:
+    urlpatterns += [
+        re_path(r"^media/(?P<path>.*)$", django_static_serve, {"document_root": settings.MEDIA_ROOT}),
+    ]

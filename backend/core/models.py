@@ -294,6 +294,7 @@ class Announcement(models.Model):
     audience = models.CharField(max_length=12, choices=Audience.choices, default=Audience.ALL, db_index=True)
     batch = models.ForeignKey(Batch, null=True, blank=True, on_delete=models.CASCADE, related_name="announcements")
     event_date = models.DateField(null=True, blank=True, db_index=True)
+    banner = models.FileField(upload_to="announcement_banners/", blank=True)
     is_pinned = models.BooleanField(default=False, db_index=True)
     is_active = models.BooleanField(default=True, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="announcements")

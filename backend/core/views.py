@@ -23,8 +23,9 @@ from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie, csrf_protect
 from django.utils.decorators import method_decorator
 from rest_framework import permissions, status, viewsets
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError as DrfValidationError
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -102,6 +103,23 @@ def cache_ver(namespace):
 
 def bump_cache(namespace):
     cache.set(f"ver:{namespace}", int(cache_ver(namespace)) + 1, None)
+
+def _detect_uploaded_image_extension(file_obj):
+    """Validate size (<= 5 MB) and image magic header, returning (ext, error_message)."""
+    if file_obj.size > 5 * 1024 * 1024:
+        return None, "Choose an image smaller than 5 MB."
+    header = file_obj.read(12)
+    file_obj.seek(0)
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png", ""
+    if header.startswith(b"\xff\xd8\xff"):
+        return ".jpg", ""
+    if header.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif", ""
+    if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
+        return ".webp", ""
+    return None, "Upload a PNG, JPG, GIF, or WebP image."
+
 
 class CachedCatalogMixin:
     cache_namespace = "catalog"
@@ -324,20 +342,9 @@ class WhoAmIView(APIView):
         picture = request.FILES.get("profile_picture")
         picture_ext = ""
         if picture:
-            if picture.size > 5 * 1024 * 1024:
-                return Response({"profile_picture": ["Choose an image smaller than 5 MB."]}, status=status.HTTP_400_BAD_REQUEST)
-            header = picture.read(12)
-            picture.seek(0)
-            if header.startswith(b"\x89PNG\r\n\x1a\n"):
-                picture_ext = ".png"
-            elif header.startswith(b"\xff\xd8\xff"):
-                picture_ext = ".jpg"
-            elif header.startswith((b"GIF87a", b"GIF89a")):
-                picture_ext = ".gif"
-            elif header.startswith(b"RIFF") and header[8:12] == b"WEBP":
-                picture_ext = ".webp"
-            if not picture_ext:
-                return Response({"profile_picture": ["Upload a PNG, JPG, GIF, or WebP image."]}, status=status.HTTP_400_BAD_REQUEST)
+            picture_ext, img_err = _detect_uploaded_image_extension(picture)
+            if img_err:
+                return Response({"profile_picture": [img_err]}, status=status.HTTP_400_BAD_REQUEST)
 
         student = getattr(user, "student_profile", None)
         faculty = getattr(user, "faculty_profile", None)
@@ -1615,6 +1622,7 @@ class StatusHistoryViewSet(viewsets.ReadOnlyModelViewSet):
 class AnnouncementViewSet(AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = AnnouncementSerializer
     permission_classes = [permissions.IsAuthenticated, AdminOrReadOnly]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     filterset_fields = ["kind", "audience", "is_pinned", "is_active"]
     search_fields = ["title", "message"]
 
@@ -1632,18 +1640,47 @@ class AnnouncementViewSet(AuditLogMixin, viewsets.ModelViewSet):
             return qs.filter(Q(audience__in=["ALL", "STUDENTS"]) | Q(audience="BATCH", batch_id__in=batch_ids))
         return qs.none()
 
+    def _validated_banner(self):
+        banner = self.request.FILES.get("banner")
+        if not banner:
+            return None, None
+        banner_ext, img_err = _detect_uploaded_image_extension(banner)
+        if img_err:
+            raise DrfValidationError({"banner": [img_err]})
+        return banner, banner_ext
+
     def perform_create(self, serializer):
+        banner, banner_ext = self._validated_banner()
         ann = serializer.save(created_by=self.request.user)
+        if banner:
+            ann.banner.save(f"{uuid.uuid4().hex}{banner_ext}", banner, save=True)
         self._audit_create(ann)
         notify_announcement(ann)
 
     def perform_update(self, serializer):
         was_active = serializer.instance.is_active
         before = snapshot_instance(serializer.instance)
+        old_banner_name = serializer.instance.banner.name if serializer.instance.banner else ""
+        old_storage = serializer.instance.banner.storage if old_banner_name else None
+        banner, banner_ext = self._validated_banner()
+        clear_banner = str(self.request.data.get("clear_banner", "")).lower() == "true"
         ann = serializer.save()
+        if banner:
+            ann.banner.save(f"{uuid.uuid4().hex}{banner_ext}", banner, save=True)
+            if old_banner_name and old_banner_name != ann.banner.name:
+                old_storage.delete(old_banner_name)
+        elif clear_banner and ann.banner:
+            ann.banner.delete(save=True)
         self._audit_update(before, ann)
         if not was_active and ann.is_active:
             notify_announcement(ann)
+
+    def perform_destroy(self, instance):
+        old_name = instance.banner.name if instance.banner else ""
+        old_storage = instance.banner.storage if old_name else None
+        super().perform_destroy(instance)
+        if old_name and old_storage:
+            old_storage.delete(old_name)
 
 
 class EnquiryViewSet(AuditLogMixin, viewsets.ModelViewSet):

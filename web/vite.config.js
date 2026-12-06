@@ -16,7 +16,7 @@ export default defineConfig({
         theme_color: '#1d1d1d',
         background_color: '#f8f7f4',
         display: 'standalone',
-        orientation: 'any',
+        orientation: 'portrait',
         scope: '/',
         start_url: '/',
         categories: ['education', 'productivity'],

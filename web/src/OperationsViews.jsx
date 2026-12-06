@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { useDebouncedValue } from './timing';
 import {
+  ANNOUNCEMENT_KIND_META,
   AnimatedTabs,
+  AnnouncementDetailModal,
   AppIcon,
+  ImageCropModal,
   RoleBadge,
   SwipeModalBackdrop,
   ThemedSelect,
@@ -11,13 +14,6 @@ import {
   formatRecordValue,
   isAnnouncementVisibleToRole,
 } from './shared';
-
-const ANN_KIND_META = {
-  NOTICE: { label: 'Notice', cls: 'is-planned' },
-  EVENT: { label: 'Event', cls: 'is-live' },
-  NEWS: { label: 'News', cls: 'is-completed' },
-  HOLIDAY: { label: 'Holiday', cls: 'is-unassigned' },
-};
 
 const ENQ_STATUS_META = {
   NEW: { label: 'New', cls: 'is-planned' },
@@ -39,10 +35,37 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [selectedItem, setSelectedItem] = useState(null);
   const [audience, setAudience] = useState('ALL');
+  const [bannerFile, setBannerFile] = useState(null);
+  const [bannerPreview, setBannerPreview] = useState('');
+  const [clearBanner, setClearBanner] = useState(false);
+  const [bannerCropState, setBannerCropState] = useState(null);
   const [saving, setSaving] = useState(false);
+  const bannerObjectUrlRef = useRef('');
+  const bannerCropObjectUrlRef = useRef('');
+  const bannerInputRef = useRef(null);
   const debouncedSearch = useDebouncedValue(search, 180);
   const q = debouncedSearch.trim().toLowerCase();
+
+  useEffect(() => () => {
+    if (bannerObjectUrlRef.current) URL.revokeObjectURL(bannerObjectUrlRef.current);
+    if (bannerCropObjectUrlRef.current) URL.revokeObjectURL(bannerCropObjectUrlRef.current);
+  }, []);
+
+  const revokeBannerPreviewUrl = () => {
+    if (bannerObjectUrlRef.current) {
+      URL.revokeObjectURL(bannerObjectUrlRef.current);
+      bannerObjectUrlRef.current = '';
+    }
+  };
+
+  const revokeBannerCropUrl = () => {
+    if (bannerCropObjectUrlRef.current) {
+      URL.revokeObjectURL(bannerCropObjectUrlRef.current);
+      bannerCropObjectUrlRef.current = '';
+    }
+  };
 
   const roleScopedItems = useMemo(
     () => (items || []).filter(item => isAnnouncementVisibleToRole(item, userRole)),
@@ -56,33 +79,115 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
   }), [roleScopedItems, kindFilter, q]);
 
   const openForm = (record = null) => {
+    revokeBannerPreviewUrl();
+    revokeBannerCropUrl();
     setEditing(record);
     setAudience(record?.audience || 'ALL');
+    setBannerFile(null);
+    setClearBanner(false);
+    setBannerCropState(null);
+    setBannerPreview(record?.banner || '');
     setShowModal(true);
+  };
+
+  const handleBannerChange = event => {
+    const file = event.target.files?.[0] || null;
+    if (!file) return;
+    revokeBannerCropUrl();
+    const url = URL.createObjectURL(file);
+    bannerCropObjectUrlRef.current = url;
+    setBannerCropState({ src: url, originalFile: file });
+  };
+
+  const handleRemoveBanner = () => {
+    revokeBannerPreviewUrl();
+    revokeBannerCropUrl();
+    setBannerFile(null);
+    setBannerPreview('');
+    setBannerCropState(null);
+    setClearBanner(true);
+    if (bannerInputRef.current) bannerInputRef.current.value = '';
+  };
+
+  const closeBannerCrop = () => {
+    revokeBannerCropUrl();
+    setBannerCropState(null);
+    if (bannerInputRef.current) bannerInputRef.current.value = '';
+  };
+
+  const useOriginalBanner = () => {
+    if (!bannerCropState?.originalFile) {
+      closeBannerCrop();
+      return;
+    }
+    revokeBannerPreviewUrl();
+    const nextUrl = URL.createObjectURL(bannerCropState.originalFile);
+    bannerObjectUrlRef.current = nextUrl;
+    setBannerFile(bannerCropState.originalFile);
+    setClearBanner(false);
+    setBannerPreview(nextUrl);
+    closeBannerCrop();
+  };
+
+  const applyCroppedBanner = (croppedFile, previewDataUrl) => {
+    revokeBannerPreviewUrl();
+    setBannerFile(croppedFile);
+    setClearBanner(false);
+    setBannerPreview(previewDataUrl);
+    closeBannerCrop();
   };
 
   const handleSave = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const payload = {
-      title: String(form.get('title') || '').trim(),
-      message: String(form.get('message') || '').trim(),
-      kind: form.get('kind') || 'NOTICE',
-      audience,
-      batch: audience === 'BATCH' ? Number(form.get('batch')) || null : null,
-      event_date: form.get('event_date') || null,
-      is_pinned: form.get('is_pinned') === 'true',
-      is_active: form.get('is_active') !== 'false',
-    };
+    const title = String(form.get('title') || '').trim();
+    const message = String(form.get('message') || '').trim();
+    const kind = form.get('kind') || 'NOTICE';
+    const batchVal = audience === 'BATCH' ? (Number(form.get('batch')) || null) : null;
+    const eventDate = form.get('event_date') || null;
+    const isPinned = form.get('is_pinned') === 'true';
+    const isActive = form.get('is_active') !== 'false';
+
+    let body;
+    if (bannerFile || clearBanner) {
+      const fd = new FormData();
+      fd.set('title', title);
+      fd.set('message', message);
+      fd.set('kind', String(kind));
+      fd.set('audience', audience);
+      if (batchVal !== null) fd.set('batch', String(batchVal));
+      if (eventDate) fd.set('event_date', String(eventDate));
+      fd.set('is_pinned', isPinned ? 'true' : 'false');
+      fd.set('is_active', isActive ? 'true' : 'false');
+      if (bannerFile) fd.set('banner', bannerFile);
+      if (clearBanner && !bannerFile) fd.set('clear_banner', 'true');
+      body = fd;
+    } else {
+      body = JSON.stringify({
+        title,
+        message,
+        kind,
+        audience,
+        batch: batchVal,
+        event_date: eventDate,
+        is_pinned: isPinned,
+        is_active: isActive,
+      });
+    }
+
     setSaving(true);
     try {
       await api(editing ? `/announcements/${editing.id}/` : '/announcements/', {
         method: editing ? 'PATCH' : 'POST',
-        body: JSON.stringify(payload),
+        body,
       });
-      notifyToast?.(editing ? 'Notice updated' : 'Notice published', `${payload.title} is now live.`);
+      notifyToast?.(editing ? 'Notice updated' : 'Notice published', `${title} is now live.`);
+      revokeBannerPreviewUrl();
       setShowModal(false);
       setEditing(null);
+      setBannerFile(null);
+      setClearBanner(false);
+      setBannerPreview('');
       await onRefresh?.();
     } catch (e) {
       notifyToast?.('Could not save notice', e.message, 'error');
@@ -121,7 +226,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
         <div className="d-flex gap-1 flex-wrap align-items-center">
           {['ALL', 'NOTICE', 'EVENT', 'NEWS', 'HOLIDAY'].map(k => (
             <button key={k} type="button" className={`btn btn-sm ${kindFilter === k ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setKindFilter(k)}>
-              {k === 'ALL' ? `All (${roleScopedItems.length})` : ANN_KIND_META[k]?.label || k}
+              {k === 'ALL' ? `All (${roleScopedItems.length})` : ANNOUNCEMENT_KIND_META[k]?.label || k}
             </button>
           ))}
           {isManager && (
@@ -137,9 +242,18 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
       ) : (
         <div className="dir-grid">
           {filtered.map(item => {
-            const kMeta = ANN_KIND_META[item.kind] || ANN_KIND_META.NOTICE;
+            const kMeta = ANNOUNCEMENT_KIND_META[item.kind] || ANNOUNCEMENT_KIND_META.NOTICE;
             return (
-              <article className={`dir-card ${item.is_pinned ? 'is-selected' : ''}`} key={item.id}>
+              <article
+                className={`dir-card is-clickable ${item.is_pinned ? 'is-selected' : ''}`}
+                key={item.id}
+                {...cardActionProps(true, selectedItem?.id === item.id, () => setSelectedItem(item), `View details for ${item.title}`)}
+              >
+                {item.banner && (
+                  <div className="ann-card-banner">
+                    <img src={item.banner} alt={item.title} loading="lazy" decoding="async" />
+                  </div>
+                )}
                 <div className="d-flex align-items-start justify-content-between gap-2">
                   <div>
                     <div className="d-flex align-items-center gap-1 flex-wrap mb-1">
@@ -150,6 +264,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                     </div>
                     <h4 className="m-0">{item.title}</h4>
                   </div>
+                  <span className="cm-chevron" aria-hidden="true">›</span>
                 </div>
                 <p className="dir-card-desc mb-0" style={{ whiteSpace: 'pre-line' }}>{item.message}</p>
                 <div className="card-meta-stack">
@@ -157,7 +272,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                   <span className="card-meta-item"><AppIcon name="clock" size={12} />Posted {formatRecordValue('created_at', item.created_at)} by {item.created_by_name}</span>
                 </div>
                 {isManager && (
-                  <div className="dir-card-actions">
+                  <div className="dir-card-actions" onClick={e => e.stopPropagation()}>
                     <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => togglePin(item)}>{item.is_pinned ? 'Unpin' : 'Pin'}</button>
                     <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => openForm(item)}><AppIcon name="edit" size={13} />Edit</button>
                     <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteItem(item)}><AppIcon name="trash" size={13} />Delete</button>
@@ -169,12 +284,20 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
         </div>
       )}
 
+      <AnnouncementDetailModal
+        announcement={selectedItem}
+        onClose={() => setSelectedItem(null)}
+        isManager={isManager}
+        onEdit={openForm}
+        onDelete={deleteItem}
+      />
+
       {showModal && (
-        <SwipeModalBackdrop onClose={() => { setShowModal(false); setEditing(null); }}>
-          <form key={editing?.id || 'new-ann'} className="create-card" role="dialog" aria-modal="true" onSubmit={handleSave}>
+        <SwipeModalBackdrop onClose={() => { revokeBannerPreviewUrl(); setShowModal(false); setEditing(null); }}>
+          <form key={editing?.id || 'new-ann'} className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} role="dialog" aria-modal="true" onSubmit={handleSave}>
             <div className="d-flex justify-content-between align-items-start">
               <div><p className="eyebrow">NOTICE BOARD</p><h2>{editing ? 'Edit notice / event' : 'Post notice / event'}</h2></div>
-              <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowModal(false); setEditing(null); }}><AppIcon name="close" size={15} />Close</button>
+              <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { revokeBannerPreviewUrl(); setShowModal(false); setEditing(null); }}><AppIcon name="close" size={15} />Close</button>
             </div>
             <label className="form-label mt-3">Title</label>
             <input className="form-control" name="title" defaultValue={editing?.title || ''} required />
@@ -208,6 +331,32 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                 </ThemedSelect>
               </>
             )}
+            <label className="form-label mt-3">Banner image (optional)</label>
+            <input
+              ref={bannerInputRef}
+              className="form-control"
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              onChange={handleBannerChange}
+            />
+            <small className="muted">Shown in the Overview slideshow and notice card (PNG, JPG, GIF, or WebP, max 5 MB).</small>
+            {bannerPreview && (
+              <div className="ann-upload-preview mt-2">
+                <img src={bannerPreview} alt="Banner preview" />
+                <div className="ann-upload-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary button-icon"
+                    onClick={() => setBannerCropState({ src: bannerPreview, originalFile: null })}
+                  >
+                    <AppIcon name="edit" size={13} />Crop banner
+                  </button>
+                  <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={handleRemoveBanner}>
+                    <AppIcon name="trash" size={13} />Remove banner
+                  </button>
+                </div>
+              </div>
+            )}
             <label className="form-label mt-3">Message</label>
             <textarea className="form-control" name="message" rows="3" defaultValue={editing?.message || ''} required />
             <div className="row g-2">
@@ -224,11 +373,26 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
               </div>
             </div>
             <div className="d-flex justify-content-end gap-2 mt-4">
-              <button type="button" className="btn btn-outline-secondary" onClick={() => setShowModal(false)} disabled={saving}>Cancel</button>
+              <button type="button" className="btn btn-outline-secondary" onClick={() => { revokeBannerPreviewUrl(); closeBannerCrop(); setShowModal(false); setEditing(null); }} disabled={saving}>Cancel</button>
               <button className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editing ? 'Save changes' : 'Publish'}</button>
             </div>
           </form>
         </SwipeModalBackdrop>
+      )}
+      {bannerCropState?.src && (
+        <ImageCropModal
+          imageUrl={bannerCropState.src}
+          title="Crop event / announcement banner"
+          subtitle="Drag the image and adjust zoom to frame a clean 16:9 banner."
+          confirmLabel="Use cropped banner"
+          fileNamePrefix="announcement-banner"
+          outputWidth={1280}
+          outputHeight={720}
+          isWide
+          onSkip={bannerCropState.originalFile ? useOriginalBanner : undefined}
+          onCancel={closeBannerCrop}
+          onApply={applyCroppedBanner}
+        />
       )}
     </div>
   );

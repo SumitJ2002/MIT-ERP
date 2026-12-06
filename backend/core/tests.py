@@ -1711,6 +1711,53 @@ class WebPushNotificationTests(TestCase):
             adm.post("/api/v1/announcements/", {"title": "Final Notice", "message": "Check", "kind": "NOTICE", "audience": "FACULTY"}, format="json")
         self.assertFalse(PushSubscription.objects.get(user=self.faculty_user).is_active)
 
+    def test_announcement_banner_upload_validation_and_clear(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+
+        bad_file = SimpleUploadedFile("bad.txt", b"not-an-image", content_type="text/plain")
+        bad_res = adm.post(
+            "/api/v1/announcements/",
+            {"title": "Bad Banner", "message": "Invalid file", "kind": "EVENT", "audience": "ALL", "banner": bad_file},
+            format="multipart",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertIn("banner", bad_res.data)
+
+        valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        img_file = SimpleUploadedFile("event-banner.png", valid_png, content_type="image/png")
+        create_res = adm.post(
+            "/api/v1/announcements/",
+            {"title": "Annual Expo", "message": "Demo hall", "kind": "EVENT", "audience": "ALL", "banner": img_file},
+            format="multipart",
+        )
+        self.assertEqual(create_res.status_code, 201)
+        self.assertTrue(create_res.data["banner"].startswith("/media/announcement_banners/"))
+
+        ann_id = create_res.data["id"]
+        ann = Announcement.objects.get(pk=ann_id)
+        banner_name = ann.banner.name
+
+        clear_res = adm.patch(
+            f"/api/v1/announcements/{ann_id}/",
+            {"clear_banner": "true"},
+            format="multipart",
+        )
+        self.assertEqual(clear_res.status_code, 200)
+        self.assertEqual(clear_res.data["banner"], "")
+        ann.refresh_from_db()
+        self.assertFalse(bool(ann.banner))
+        if banner_name:
+            ann.banner.storage.delete(banner_name)
+
+    def test_health_endpoint_returns_ok_without_auth(self):
+        client = APIClient()
+        res = client.get("/api/v1/health/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), {"status": "ok"})
+
 
 
 
