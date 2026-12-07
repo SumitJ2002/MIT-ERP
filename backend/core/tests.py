@@ -1,3 +1,4 @@
+import os
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -1860,6 +1861,26 @@ class WebPushNotificationTests(TestCase):
             res = adm.get("/api/v1/payments/")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(res.data["results"]), 5)
+
+    def test_android_twa_assetlinks_endpoint(self):
+        client = APIClient()
+        empty_res = client.get("/.well-known/assetlinks.json")
+        self.assertEqual(empty_res.status_code, 200)
+        self.assertEqual(empty_res.json(), [])
+
+        with patch.dict(
+            os.environ,
+            {
+                "ANDROID_PWA_PACKAGE_NAME": "com.milestoneinstitute.miterp",
+                "ANDROID_PWA_SHA256_FINGERPRINTS": "AA:BB:CC:DD, 11:22:33:44",
+            },
+        ):
+            res = client.get("/.well-known/assetlinks.json")
+        self.assertEqual(res.status_code, 200)
+        payload = res.json()
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["target"]["package_name"], "com.milestoneinstitute.miterp")
+        self.assertEqual(payload[0]["target"]["sha256_cert_fingerprints"], ["AA:BB:CC:DD", "11:22:33:44"])
 
 
 

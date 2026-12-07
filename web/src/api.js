@@ -82,7 +82,85 @@ function formatApiError(body, statusCode, retryAfter) {
 const listCache = new Map();
 const LIST_CACHE_MAX = 60;
 const LIST_CACHE_TTL_MS = 30000;
+const OFFLINE_CACHE_KEY = 'mit_erp_offline_cache_v1';
+const OFFLINE_CACHE_MAX = 35;
 const inFlightGets = new Map();
+
+function getPersistStorage() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function shouldPersistCacheKey(key = '') {
+  const raw = String(key || '');
+  if (!raw) return false;
+  return !['/auth/csrf/', '/auth/session/', '/auth/logout/', '/auth/token/', '/auth/credentials/', '/auth/password-reset/', '/audit-logs/', '/push/'].some(prefix => raw.startsWith(prefix));
+}
+
+function readPersistentMap() {
+  const storage = getPersistStorage();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(OFFLINE_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersistentMap(mapObj) {
+  const storage = getPersistStorage();
+  if (!storage) return;
+  const entries = Object.entries(mapObj || {}).sort((a, b) => Number(a[1]?.ts || 0) - Number(b[1]?.ts || 0));
+  while (entries.length > OFFLINE_CACHE_MAX) entries.shift();
+  while (entries.length >= 0) {
+    try {
+      storage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+      return;
+    } catch {
+      if (entries.length === 0) return;
+      entries.shift();
+    }
+  }
+}
+
+function writePersistentCache(key, data, ts = Date.now()) {
+  if (!shouldPersistCacheKey(key)) return;
+  const mapObj = readPersistentMap();
+  mapObj[key] = { ts, data };
+  writePersistentMap(mapObj);
+}
+
+export function clearOfflineStorageCache() {
+  const storage = getPersistStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(OFFLINE_CACHE_KEY);
+  } catch {}
+}
+
+export function getLatestOfflineSnapshotTime() {
+  let latest = 0;
+  for (const entry of listCache.values()) {
+    if (entry?.ts > latest) latest = entry.ts;
+  }
+  const persisted = readPersistentMap();
+  for (const entry of Object.values(persisted)) {
+    if (Number(entry?.ts || 0) > latest) latest = Number(entry.ts || 0);
+  }
+  return latest || null;
+}
+
+export function readApiCacheTimestamp(key) {
+  const mem = listCache.get(key);
+  if (mem?.ts) return mem.ts;
+  const persisted = readPersistentMap();
+  return persisted[key]?.ts || null;
+}
 
 function pruneExpiredCache(now = Date.now()) {
   for (const [key, entry] of listCache.entries()) {
@@ -92,12 +170,18 @@ function pruneExpiredCache(now = Date.now()) {
 
 export function readApiCache(key, { allowStale = false } = {}) {
   const entry = listCache.get(key);
-  if (!entry) return null;
-  if (!allowStale && Date.now() - entry.ts > LIST_CACHE_TTL_MS) {
-    listCache.delete(key);
-    return null;
+  if (entry) {
+    if (!allowStale && Date.now() - entry.ts > LIST_CACHE_TTL_MS) {
+      listCache.delete(key);
+    } else {
+      return entry.data;
+    }
   }
-  return entry.data;
+  if (!allowStale) return null;
+  const persisted = readPersistentMap();
+  const saved = persisted[key];
+  if (!saved || saved.data === undefined) return null;
+  return saved.data;
 }
 
 export function writeApiCache(key, data) {
@@ -108,6 +192,7 @@ export function writeApiCache(key, data) {
     if (oldestKey !== undefined) listCache.delete(oldestKey);
   }
   listCache.set(key, { ts: now, data });
+  writePersistentCache(key, data, now);
 }
 
 export function invalidateApiCache(prefix = '') {
@@ -178,12 +263,26 @@ export async function api(path, { token, timeoutMs = 15000, ...options } = {}) {
       if (browserOffline && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('mit:network-offline'));
       }
+      if (method === 'GET' && !options.skipOfflineFallback) {
+        const fallback = readApiCache(path, { allowStale: true });
+        if (fallback !== null) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('mit:offline-cache-used', {
+              detail: { path, ts: readApiCacheTimestamp(path) || Date.now() },
+            }));
+          }
+          return fallback;
+        }
+      }
+      const isReadOnlyWriteBlock = !['GET', 'HEAD', 'OPTIONS'].includes(method) && browserOffline;
       const netError = new Error(
         timedOut
           ? 'Request timed out. Check your internet connection and try again.'
-          : browserOffline
-            ? 'No internet connection. Turn on Wi-Fi or mobile data and try again.'
-            : 'Could not reach the ERP server. Check your internet connection or try again shortly.'
+          : isReadOnlyWriteBlock
+            ? 'You are offline (read-only mode). Connect to Wi-Fi or mobile data to save changes.'
+            : browserOffline
+              ? 'No internet connection. Turn on Wi-Fi or mobile data and try again.'
+              : 'Could not reach the ERP server. Check your internet connection or try again shortly.'
       );
       netError.status = timedOut ? 408 : 0;
       netError.isOffline = browserOffline;
@@ -203,6 +302,9 @@ export async function api(path, { token, timeoutMs = 15000, ...options } = {}) {
       err.status = response.status;
       err.body = body;
       throw err;
+    }
+    if (method === 'GET' && !options.skipOfflineCache && path.startsWith('/auth/me/') && body) {
+      writePersistentCache('/auth/me/', body);
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) invalidateApiCache();
     return body;

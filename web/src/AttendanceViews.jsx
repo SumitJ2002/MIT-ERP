@@ -208,6 +208,32 @@ function AttendanceCalendarImpl({
   const selectedRecords = selectedDate ? (byDate[selectedDate] || []) : [];
   const selectedDayBatches = groupRecordsByBatch(selectedRecords);
   const selectedPlannedSessions = selectedDate ? [...(plannedByDate[selectedDate] || [])].sort((a, b) => String(a.starts_at || '').localeCompare(String(b.starts_at || ''))) : [];
+  const activeDetailId = selectedSessionDetail?.id ? String(selectedSessionDetail.id) : '';
+  const matchedBatchInline = Boolean(
+    activeDetailId && selectedDayBatches.some(batch => Array.from(batch.sessionIds).some(id => String(id) === activeDetailId))
+  );
+  const matchedPlannedInline = Boolean(
+    activeDetailId && selectedPlannedSessions.some(ses => String(ses.id) === activeDetailId)
+  );
+  const matchedInlineSessionCard = matchedBatchInline || matchedPlannedInline;
+  const renderSessionDetailPanel = (embedded = false) => (
+    <div
+      ref={detailPanelRef}
+      id="attendance-session-detail-panel"
+      className={`att-session-detail-wrap ${embedded ? 'is-embedded' : 'is-standalone'}`}
+    >
+      <SessionDetailsPanel
+        detailState={selectedSessionDetail}
+        userRole={userRole}
+        updatingAttendanceId={updatingId}
+        savingFaculty={savingSessionFaculty}
+        onClose={onClearSessionDetail}
+        onSaveFacultyStatus={onSaveFacultyStatus}
+        onUpdateStudentAttendance={onUpdateStatus}
+        onEditSession={onEditSession}
+      />
+    </div>
+  );
   const isViewingCurrentMonth = cursor.year === todayYear && cursor.month === todayMonth;
   const plannedMonthCount = monthPlannedSessions.length;
   const selectedDateLabel = selectedDate
@@ -449,28 +475,20 @@ function AttendanceCalendarImpl({
               : 'No attendance sessions scheduled'}
           </span>
         </div>
-        {selectedSessionDetail && (
-          <div ref={detailPanelRef} id="attendance-session-detail-panel" className="att-session-detail-wrap">
-            <SessionDetailsPanel
-              detailState={selectedSessionDetail}
-              userRole={userRole}
-              updatingAttendanceId={updatingId}
-              savingFaculty={savingSessionFaculty}
-              onClose={onClearSessionDetail}
-              onSaveFacultyStatus={onSaveFacultyStatus}
-              onUpdateStudentAttendance={onUpdateStatus}
-              onEditSession={onEditSession}
-            />
-          </div>
-        )}
+        {selectedSessionDetail && !matchedInlineSessionCard && renderSessionDetailPanel(false)}
         {selectedDayBatches.length > 0 && (
           <div className="att-day-batch-list">
             {selectedDayBatches.map(batch => {
               const collapseKey = `${selectedDate}:${batch.key}`;
               const isCollapsed = Boolean(collapsedDayBatches[collapseKey]);
               const sessionList = Array.from(batch.sessions);
+              const batchSessionIds = Array.from(batch.sessionIds);
+              const isBatchDetailOpen = Boolean(activeDetailId && batchSessionIds.some(id => String(id) === activeDetailId));
+              const visibleBatchRecords = isBatchDetailOpen
+                ? batch.records.filter(rec => String(rec.session || '') !== activeDetailId)
+                : batch.records;
               return (
-                <div className="att-batch-card" key={batch.key}>
+                <div className={`att-batch-card ${isBatchDetailOpen ? 'has-session-detail' : ''}`} key={batch.key}>
                   <div
                     role="button"
                     tabIndex={0}
@@ -500,16 +518,21 @@ function AttendanceCalendarImpl({
                       )}
                     </div>
                     <div className="att-batch-pills">
-                      {Array.from(batch.sessionIds).length > 0 && (
+                      {batchSessionIds.length > 0 && (
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-primary button-icon py-0 px-2"
+                          className={`btn btn-sm ${isBatchDetailOpen ? 'btn-primary' : 'btn-outline-primary'} button-icon py-0 px-2`}
+                          aria-expanded={isBatchDetailOpen}
                           onClick={e => {
                             e.stopPropagation();
-                            onSelectSession?.(Array.from(batch.sessionIds)[0]);
+                            if (isBatchDetailOpen) {
+                              onClearSessionDetail?.();
+                            } else {
+                              onSelectSession?.(batchSessionIds[0]);
+                            }
                           }}
                         >
-                          <AppIcon name="Sessions" size={12} />Session details
+                          <AppIcon name="eye" size={12} />{isBatchDetailOpen ? 'Hide details' : 'Session details'}
                         </button>
                       )}
                       <span className="enr-count-chip">{batch.total} student{batch.total === 1 ? '' : 's'}</span>
@@ -521,9 +544,10 @@ function AttendanceCalendarImpl({
                       <span className="att-pill att-more">{batch.pct}%</span>
                     </div>
                   </div>
-                  {!isCollapsed && (
+                  {isBatchDetailOpen && renderSessionDetailPanel(true)}
+                  {!isCollapsed && visibleBatchRecords.length > 0 && (
                     <div className="att-day-list cm-collapse-body">
-                      {batch.records.map(rec => (
+                      {visibleBatchRecords.map(rec => (
                         <div className={`att-day-item ${rec.is_own ? 'is-own-row' : ''}`} key={rec.id}>
                           <div className="d-flex align-items-center gap-2 att-day-item-main">
                             <span className="avatar avatar-student" style={{ width: 28, height: 28, fontSize: 11, flex: '0 0 28px' }}>
@@ -560,8 +584,9 @@ function AttendanceCalendarImpl({
               const meta = batchMetaByKey.get(bKey);
               const facNames = (ses.faculty_names && ses.faculty_names.length) ? ses.faculty_names : (meta?.facultyNames || []);
               const canEditSes = ['ADMIN', 'STAFF', 'FACULTY'].includes(userRole);
+              const isSessionDetailOpen = Boolean(activeDetailId && String(ses.id) === activeDetailId);
               return (
-                <div className="att-batch-card" key={`planned-${ses.id}`}>
+                <div className={`att-batch-card ${isSessionDetailOpen ? 'has-session-detail' : ''}`} key={`planned-${ses.id}`}>
                   <div className="att-batch-head" style={{ cursor: 'default' }}>
                     <div style={{ minWidth: 0, flex: '1 1 220px' }}>
                       <div className="d-flex align-items-center gap-2 flex-wrap">
@@ -583,16 +608,22 @@ function AttendanceCalendarImpl({
                       <small className="att-window-hint d-block mt-1">Future session — attendance cannot be marked until it starts.</small>
                     </div>
                     <div className="stu-actions flex-shrink-0">
-                      <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectSession?.(ses)}>
-                        <AppIcon name="Sessions" size={13} />Details
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${isSessionDetailOpen ? 'btn-primary' : 'btn-outline-secondary'} button-icon`}
+                        aria-expanded={isSessionDetailOpen}
+                        onClick={() => (isSessionDetailOpen ? onClearSessionDetail?.() : onSelectSession?.(ses))}
+                      >
+                        <AppIcon name="eye" size={13} />{isSessionDetailOpen ? 'Hide details' : 'Details'}
                       </button>
                       {canEditSes && (
-                        <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditSession?.(ses)}>
-                          <AppIcon name="edit" size={13} />Edit session
+                        <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label="Edit session" title="Edit session" onClick={() => onEditSession?.(ses)}>
+                          <AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit session</span>
                         </button>
                       )}
                     </div>
                   </div>
+                  {isSessionDetailOpen && renderSessionDetailPanel(true)}
                 </div>
               );
             })}
@@ -613,8 +644,8 @@ function AttendanceCalendarImpl({
                 {longPressPreview.daySummary && longPressPreview.daySummary.total > 0 ? ` · ${longPressPreview.daySummary.pct}% attendance` : ''}
               </small>
             </div>
-            <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setLongPressPreview(null)}>
-              <AppIcon name="close" size={15} />Close
+            <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => setLongPressPreview(null)}>
+              <AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span>
             </button>
           </div>
           <div className="att-hover-list att-peek-list mt-3">
@@ -1187,8 +1218,8 @@ function SessionDetailsPanel({
 
   return (
     <section className="att-session-detail-card ses-tab-panel" aria-labelledby="session-detail-title">
-      <div className="d-flex justify-content-between align-items-start gap-2 flex-wrap">
-        <div style={{ minWidth: 0 }}>
+      <div className="ses-detail-head">
+        <div className="ses-detail-head-copy">
           <p className="eyebrow">CLASS SESSION DETAILS</p>
           <h4 id="session-detail-title" className="text-break m-0">{ses?.topic || 'Class session'}</h4>
           {ses && (
@@ -1199,14 +1230,28 @@ function SessionDetailsPanel({
             </div>
           )}
         </div>
-        <div className="d-flex align-items-center gap-2 flex-shrink-0">
+        <div className="ses-detail-actions">
           {canEditSessionMeta && ses && (
-            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditSession?.(ses)}>
-              <AppIcon name="edit" size={14} />Edit
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-primary button-icon"
+              aria-label="Edit session"
+              title="Edit session"
+              onClick={() => onEditSession?.(ses)}
+            >
+              <AppIcon name="edit" size={15} />
+              <span className="ses-detail-btn-label">Edit</span>
             </button>
           )}
-          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={onClose}>
-            <AppIcon name="close" size={14} />Hide details
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-danger button-icon"
+            aria-label="Close session details"
+            title="Close"
+            onClick={onClose}
+          >
+            <AppIcon name="close" size={15} />
+            <span className="ses-detail-btn-label">Close</span>
           </button>
         </div>
       </div>

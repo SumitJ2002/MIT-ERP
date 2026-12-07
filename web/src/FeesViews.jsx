@@ -410,7 +410,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                       aria-expanded={isPayOpen}
                                       onClick={() => toggleFeePayments(fee.id)}
                                     >
-                                      <AppIcon name="receipt" size={13} />
+                                      <AppIcon name="wallet" size={13} />
                                       Payment record ({payCount}) <span aria-hidden="true">{isPayOpen ? '▴' : '▾'}</span>
                                     </button>
                                     {isAdmin && (
@@ -457,7 +457,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                                       </div>
                                                       <div className="fees-pay-tx-actions d-inline-flex align-items-center gap-2 flex-wrap">
                                                         <strong className="tx-amount text-success">+{formatINR(tx.amount)}</strong>
-                                                        <div className="d-inline-flex align-items-center gap-1">
+                                                        <div className="d-inline-flex align-items-center gap-1 flex-wrap">
                                                           <button
                                                             type="button"
                                                             className="btn btn-sm btn-outline-secondary button-icon fees-tx-btn"
@@ -470,7 +470,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                                             })}
                                                             title="Print / Save PDF receipt"
                                                           >
-                                                            <AppIcon name="printer" size={13} />
+                                                            <AppIcon name="receipt" size={13} />
                                                             Receipt
                                                           </button>
                                                           {isAdmin && (
@@ -480,6 +480,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                                                 className="btn btn-sm btn-outline-primary button-icon fees-tx-btn"
                                                                 onClick={() => onEditPayment?.(tx, fee)}
                                                                 title="Edit payment details"
+                                                                aria-label="Edit payment details"
                                                               >
                                                                 <AppIcon name="edit" size={13} />
                                                                 Edit
@@ -492,6 +493,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
                                                                 aria-label="Delete payment entry"
                                                               >
                                                                 <AppIcon name="trash" size={13} />
+                                                                Delete
                                                               </button>
                                                             </>
                                                           )}
@@ -730,14 +732,14 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                       </div>
                       <div className="tx-row-right">
                         <strong className={`tx-amount ${tx.reversed_at ? 'text-muted text-decoration-line-through' : 'text-success'}`}>+{formatINR(tx.amount)}</strong>
-                        <div className="d-inline-flex align-items-center gap-1">
+                        <div className="d-inline-flex align-items-center gap-1 flex-wrap justify-content-end">
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-secondary button-icon"
                             onClick={() => printPaymentReceipt(tx)}
                             title="Print / Save PDF receipt"
                           >
-                            <AppIcon name="printer" size={13} />
+                            <AppIcon name="receipt" size={13} />
                             Receipt
                           </button>
                           {isAdmin && !tx.reversed_at && (
@@ -746,6 +748,8 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                                 type="button"
                                 className="btn btn-sm btn-outline-primary button-icon"
                                 onClick={() => onEditPayment?.(tx)}
+                                title="Edit payment"
+                                aria-label="Edit payment"
                               >
                                 <AppIcon name="edit" size={13} />
                                 Edit
@@ -755,8 +759,9 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                                 className="btn btn-sm btn-outline-secondary button-icon"
                                 onClick={() => onReversePayment?.(tx)}
                                 title="Reverse / void payment cleanly"
+                                aria-label="Reverse payment"
                               >
-                                <AppIcon name="restore" size={13} />
+                                <AppIcon name="reverse" size={13} />
                                 Reverse
                               </button>
                               <button
@@ -764,8 +769,10 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
                                 className="btn btn-sm btn-outline-danger button-icon"
                                 onClick={() => onDeletePayment?.(tx)}
                                 title="Delete payment"
+                                aria-label="Delete payment"
                               >
                                 <AppIcon name="trash" size={13} />
+                                Delete
                               </button>
                             </>
                           )}

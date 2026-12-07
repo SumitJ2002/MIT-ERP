@@ -45,9 +45,9 @@ export function DepartmentsView({ items, isAdmin, onEdit, onToggleActive, onDele
             <p className="dir-card-desc">{dept.description || 'No description provided.'}</p>
             {isSelected && (
               <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
-                <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEdit(dept)}><AppIcon name="edit" size={13} />Edit</button>
+                <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${dept.name}`} title="Edit" onClick={() => onEdit(dept)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
                 <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(dept)}><AppIcon name="power" size={13} />{dept.is_active ? 'Deactivate' : 'Activate'}</button>
-                <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDelete(dept)}><AppIcon name="trash" size={13} />Delete</button>
+                <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${dept.name}`} title="Delete" onClick={() => onDelete(dept)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
               </div>
             )}
           </article>
@@ -135,8 +135,8 @@ export function CoursesView({ items, isAdmin, onEditCourse, onDeleteCourse }) {
                         <p className="dir-card-desc">{course.description || 'No description provided.'}</p>
                         {isSelected && (
                           <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
-                            <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditCourse(course)}><AppIcon name="edit" size={13} />Edit</button>
-                            <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteCourse(course)}><AppIcon name="trash" size={13} />Delete</button>
+                            <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${course.name}`} title="Edit" onClick={() => onEditCourse(course)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
+                            <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${course.name}`} title="Delete" onClick={() => onDeleteCourse(course)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
                           </div>
                         )}
                       </div>
@@ -343,8 +343,8 @@ export function CourseModulesView({ modules, packages, courses, isAdmin, onEditM
                             </div>
                             {isAdmin && (
                               <div className="d-flex gap-2 flex-wrap">
-                                <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditPackage(pkg)}><AppIcon name="edit" size={14} />Edit</button>
-                                <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeletePackage(pkg)}><AppIcon name="trash" size={14} />Delete</button>
+                                <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${pkg.name}`} title="Edit" onClick={() => onEditPackage(pkg)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
+                                <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${pkg.name}`} title="Delete" onClick={() => onDeletePackage(pkg)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
                               </div>
                             )}
                           </div>
@@ -399,12 +399,12 @@ function SessionRowCard({ ses, isSelected, onToggle, canManage, onSelect, onEdit
       {isSelected && (
         <div className="dir-card-actions stu-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
           <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelect?.(ses)}>
-            <AppIcon name="Sessions" size={13} />Details
+            <AppIcon name="eye" size={13} />Details
           </button>
           {canManage && (
             <>
-              <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEdit?.(ses)}><AppIcon name="edit" size={13} />Edit</button>
-              <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDelete?.(ses)}><AppIcon name="trash" size={13} />Delete</button>
+              <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit session ${ses.topic || ''}`} title="Edit" onClick={() => onEdit?.(ses)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
+              <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete session ${ses.topic || ''}`} title="Delete" onClick={() => onDelete?.(ses)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
             </>
           )}
         </div>
@@ -584,7 +584,7 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
           value={activeTab}
           onChange={setActiveTab}
           tabs={[
-            { value: 'all', label: 'All sessions', count: dateFilteredItems.length },
+            { value: 'all', label: 'All', count: dateFilteredItems.length },
             { value: 'completed', label: 'Completed', count: completedItems.length },
             { value: 'ongoing', label: 'Ongoing', count: ongoingItems.length },
             { value: 'planned', label: 'Planned', count: plannedItems.length },
@@ -822,7 +822,7 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
                         ? (firstDate === lastDate ? formatRecordValue('date', firstDate) : `${formatRecordValue('date', firstDate)} – ${formatRecordValue('date', lastDate)}`)
                         : 'Scheduled sessions';
                       return (
-                        <div className="w-100" key={bKey}>
+                        <div className={`batch-session-group w-100 ${!batchCollapsed ? 'is-expanded' : ''}`} key={bKey}>
                           <button
                             type="button"
                             className={`ses-item batch-clickable-row text-start w-100 ${!batchCollapsed ? 'is-selected' : ''}`}
@@ -847,12 +847,16 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
                           </button>
 
                           {!batchCollapsed && (
-                            <div className="enr-tree batch-inline-sessions mt-2 mb-2 p-2 border rounded bg-light">
-                              <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-                                <small className="fw-semibold d-inline-flex align-items-center gap-1"><AppIcon name="Sessions" size={13} />Sessions for {group.name}</small>
+                            <div className="batch-inline-sessions ui-reveal-down">
+                              <div className="batch-inline-sessions-head">
+                                <small className="batch-inline-sessions-label">
+                                  <AppIcon name="Sessions" size={13} />
+                                  <span>Sessions for</span>
+                                  <span className="batch-inline-owner-chip">{group.name}</span>
+                                </small>
                                 <span className="enr-count-chip">{group.sessions.length}</span>
                               </div>
-                              <div className="ses-items">
+                              <div className="ses-items batch-inline-sessions-list">
                                 {group.sessions.map(ses => (
                                   <SessionRowCard
                                     key={ses.id}
@@ -1127,7 +1131,7 @@ export function BatchesView({
                       const toggleBatchCard = () => setSelectedBatchId(curr => (curr === batch.id ? null : batch.id));
                       const bMeta = getBatchStatusMeta(batch.status);
                       return (
-                        <div key={batch.id} className="w-100">
+                        <div key={batch.id} className={`batch-session-group w-100 ${sessionsOpen ? 'is-expanded' : ''}`}>
                           <div
                             className={`ses-item batch-clickable-row text-start w-100 ${isBatchSelected ? 'is-selected' : ''}`}
                             {...cardActionProps(true, isBatchSelected, toggleBatchCard, 'Click for batch details, sessions, and actions')}
@@ -1153,7 +1157,7 @@ export function BatchesView({
                             {isBatchSelected && (
                               <div className="dir-card-actions stu-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
                                 <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectBatch(batch)}>
-                                  <AppIcon name="Batches" size={14} />Details
+                                  <AppIcon name="eye" size={14} />Details
                                 </button>
                                 <button
                                   type="button"
@@ -1163,24 +1167,23 @@ export function BatchesView({
                                 >
                                   <AppIcon name="Sessions" size={14} />Sessions ({sortedBatchSessions.length})
                                 </button>
-                                {canManageSessions && (
-                                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onAddSessionForBatch?.(batch.id)}>
-                                    <AppIcon name="plus" size={14} />Session
-                                  </button>
-                                )}
-                                {canEdit && <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditBatch(batch)}><AppIcon name="edit" size={14} />Edit</button>}
-                                {canDelete && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteBatch(batch)}><AppIcon name="trash" size={14} />Delete</button>}
+                                {canEdit && <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${batch.name}`} title="Edit" onClick={() => onEditBatch(batch)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>}
+                                {canDelete && <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${batch.name}`} title="Delete" onClick={() => onDeleteBatch(batch)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>}
                               </div>
                             )}
                           </div>
 
                           {sessionsOpen && (
-                            <div className="enr-tree batch-inline-sessions mt-2 mb-2 p-2 border rounded bg-light">
-                              <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-                                <small className="fw-semibold d-inline-flex align-items-center gap-1"><AppIcon name="Sessions" size={13} />Sessions for {batch.name}</small>
+                            <div className="batch-inline-sessions ui-reveal-down">
+                              <div className="batch-inline-sessions-head">
+                                <small className="batch-inline-sessions-label">
+                                  <AppIcon name="Sessions" size={13} />
+                                  <span>Sessions for</span>
+                                  <span className="batch-inline-owner-chip">{batch.name}</span>
+                                </small>
                                 {canManageSessions && (
                                   <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onAddSessionForBatch?.(batch.id)}>
-                                    <AppIcon name="plus" size={13} />Add session
+                                    <AppIcon name="calendarPlus" size={13} />Add session
                                   </button>
                                 )}
                               </div>
@@ -1189,7 +1192,7 @@ export function BatchesView({
                               ) : sortedBatchSessions.length === 0 ? (
                                 <small className="muted d-block py-2">No class sessions scheduled for this batch yet.</small>
                               ) : (
-                                <div className="ses-items">
+                                <div className="ses-items batch-inline-sessions-list">
                                   {sortedBatchSessions.map(ses => (
                                     <SessionRowCard
                                       key={ses.id}

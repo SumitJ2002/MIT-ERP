@@ -282,8 +282,8 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                 {isManager && (
                   <div className="dir-card-actions" onClick={e => e.stopPropagation()}>
                     <button type="button" className="btn btn-sm btn-outline-secondary" disabled={isRowBusy(`ann-pin-${item.id}`)} onClick={() => togglePin(item)}>{item.is_pinned ? 'Unpin' : 'Pin'}</button>
-                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => openForm(item)}><AppIcon name="edit" size={13} />Edit</button>
-                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" disabled={isRowBusy(`ann-del-${item.id}`)} onClick={() => deleteItem(item)}><AppIcon name="trash" size={13} />Delete</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${item.title}`} title="Edit" onClick={() => openForm(item)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
+                    <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${item.title}`} title="Delete" disabled={isRowBusy(`ann-del-${item.id}`)} onClick={() => deleteItem(item)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
                   </div>
                 )}
               </article>
@@ -305,7 +305,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
           <form key={editing?.id || 'new-ann'} className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} role="dialog" aria-modal="true" onSubmit={handleSave}>
             <div className="d-flex justify-content-between align-items-start">
               <div><p className="eyebrow">NOTICE BOARD</p><h2>{editing ? 'Edit notice / event' : 'Post notice / event'}</h2></div>
-              <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { revokeBannerPreviewUrl(); setShowModal(false); setEditing(null); }}><AppIcon name="close" size={15} />Close</button>
+              <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { revokeBannerPreviewUrl(); setShowModal(false); setEditing(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button>
             </div>
             <label className="form-label mt-3">Title</label>
             <input className="form-control" name="title" defaultValue={editing?.title || ''} required />
@@ -357,7 +357,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                     className="btn btn-sm btn-outline-primary button-icon"
                     onClick={() => setBannerCropState({ src: bannerPreview, originalFile: null })}
                   >
-                    <AppIcon name="edit" size={13} />Crop banner
+                    <AppIcon name="crop" size={13} />Crop banner
                   </button>
                   <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={handleRemoveBanner}>
                     <AppIcon name="trash" size={13} />Remove banner
@@ -521,11 +521,11 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
                 <div className="dir-card-actions">
                   {row.status !== 'CONVERTED' && (
                     <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => onConvertToStudent?.(row)}>
-                      <AppIcon name="plus" size={13} />Admit student
+                      <AppIcon name="userPlus" size={13} />Admit student
                     </button>
                   )}
-                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => openForm(row)}><AppIcon name="edit" size={13} />Edit</button>
-                  <button type="button" className="btn btn-sm btn-outline-danger button-icon" disabled={isRowBusy(`enq-del-${row.id}`)} onClick={() => deleteEnquiry(row)}><AppIcon name="trash" size={13} /></button>
+                  <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit enquiry ${row.name}`} title="Edit" onClick={() => openForm(row)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
+                  <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete enquiry ${row.name}`} title="Delete" disabled={isRowBusy(`enq-del-${row.id}`)} onClick={() => deleteEnquiry(row)}><AppIcon name="trash" size={14} /></button>
                 </div>
               </article>
             );
@@ -538,7 +538,7 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
           <form key={editing?.id || 'new-enq'} className="create-card" role="dialog" aria-modal="true" onSubmit={handleSave}>
             <div className="d-flex justify-content-between align-items-start">
               <div><p className="eyebrow">COUNSELING PIPELINE</p><h2>{editing ? 'Edit enquiry' : 'New student enquiry'}</h2></div>
-              <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setShowModal(false)}><AppIcon name="close" size={15} />Close</button>
+              <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => setShowModal(false)}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button>
             </div>
             <label className="form-label mt-3">Prospect name</label>
             <input className="form-control" name="name" defaultValue={editing?.name || ''} required />

@@ -5,10 +5,12 @@ vi.mock('virtual:pwa-register', () => ({
 }));
 
 import { urlBase64ToUint8Array } from '../pwa.js';
-import { api, createIdempotencyKey, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
+import { api, clearOfflineStorageCache, createIdempotencyKey, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
+import { disableAppLock, enablePinLock, isAppLockEnabled, verifyPinLock } from '../appLock.js';
 import { rafSchedule, throttle } from '../timing.js';
 import {
   buildAutoBatchName,
+  clampCropPosition,
   computeSelectionBaseFee,
   downloadCsv,
   escapeCsvCell,
@@ -19,6 +21,7 @@ import {
   matchesDateFilter,
   summarizeAttendanceStatuses,
   toIstDateIso,
+  zoomCropState,
 } from '../shared.jsx';
 
 describe('CSV export helpers', () => {
@@ -221,5 +224,92 @@ describe('Throttling, rAF coalescing & API optimization', () => {
     expect(k1.length).toBeGreaterThan(8);
     expect(k2.length).toBeGreaterThan(8);
     expect(k1).not.toBe(k2);
+  });
+});
+
+describe('image crop pinch and zoom geometry', () => {
+  const baseState = {
+    frameW: 268,
+    frameH: 268,
+    naturalWidth: 320,
+    naturalHeight: 200,
+    baseScale: 268 / 200,
+    zoom: 1,
+    x: (268 - 320 * (268 / 200)) / 2,
+    y: 0,
+  };
+
+  it('zooms around an off-center pinch pivot and clamps zoom bounds cleanly', () => {
+    const zoomedIn = zoomCropState(baseState, 2, 180, 90, 0, 0);
+    expect(zoomedIn.zoom).toBe(2);
+    expect(zoomedIn.x).toBeLessThanOrEqual(0);
+    expect(zoomedIn.y).toBeLessThanOrEqual(0);
+    expect(zoomedIn.x).toBeGreaterThanOrEqual(baseState.frameW - baseState.naturalWidth * baseState.baseScale * 2);
+    expect(zoomedIn.y).toBeGreaterThanOrEqual(baseState.frameH - baseState.naturalHeight * baseState.baseScale * 2);
+
+    const overMax = zoomCropState(zoomedIn, 5, 134, 134);
+    expect(overMax.zoom).toBe(3);
+
+    const underMin = zoomCropState(zoomedIn, 0.4, 134, 134);
+    expect(underMin.zoom).toBe(1);
+  });
+
+  it('clamps panned coordinates so image always covers the crop frame', () => {
+    expect(clampCropPosition(40, 25, baseState)).toEqual({ x: 0, y: 0 });
+    expect(clampCropPosition(-999, -999, baseState)).toEqual({
+      x: baseState.frameW - baseState.naturalWidth * baseState.baseScale,
+      y: 0,
+    });
+  });
+});
+
+function installMockLocalStorage() {
+  const store = new Map();
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, val) => store.set(key, String(val)),
+    removeItem: key => store.delete(key),
+    clear: () => store.clear(),
+  };
+  return () => {
+    globalThis.localStorage = prev;
+  };
+}
+
+describe('offline read-only storage cache & quick PIN app lock', () => {
+  it('persists safe GET snapshots across memory cache invalidation and skips sensitive endpoints', () => {
+    const restore = installMockLocalStorage();
+    try {
+      clearOfflineStorageCache();
+      writeApiCache('/students/?page_size=250', [{ id: 10, name: 'Asha' }]);
+      writeApiCache('/audit-logs/', [{ id: 1 }]);
+      invalidateApiCache();
+
+      expect(readApiCache('/students/?page_size=250')).toBeNull();
+      expect(readApiCache('/students/?page_size=250', { allowStale: true })).toEqual([{ id: 10, name: 'Asha' }]);
+      expect(readApiCache('/audit-logs/', { allowStale: true })).toBeNull();
+
+      clearOfflineStorageCache();
+      expect(readApiCache('/students/?page_size=250', { allowStale: true })).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('validates, hashes, verifies, and disables 4-digit quick PIN lock', async () => {
+    const restore = installMockLocalStorage();
+    try {
+      await expect(enablePinLock(42, '12')).rejects.toThrow(/4-digit/);
+      await enablePinLock(42, '2580');
+      expect(isAppLockEnabled(42)).toBe(true);
+      await expect(verifyPinLock(42, '2580')).resolves.toBe(true);
+      await expect(verifyPinLock(42, '0000')).resolves.toBe(false);
+
+      disableAppLock(42);
+      expect(isAppLockEnabled(42)).toBe(false);
+    } finally {
+      restore();
+    }
   });
 });

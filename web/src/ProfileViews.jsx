@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  clearBiometricUnlock,
+  disableAppLock,
+  enablePinLock,
+  isBiometricSupported,
+  readAppLockConfig,
+  registerBiometricUnlock,
+} from './appLock';
+import {
   AppIcon,
   ImageCropModal,
   RoleBadge,
@@ -150,8 +158,8 @@ function ProfilePageImpl({ user, onSave, saving, onLogout }) {
             <p className="eyebrow">PROFILE PICTURE</p>
             <h3 id="full-photo-title" className="m-0">{user?.display_name || user?.username || 'Profile photo'}</h3>
           </div>
-          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setShowFullPhoto(false)}>
-            <AppIcon name="close" size={15} />Close
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => setShowFullPhoto(false)}>
+            <AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span>
           </button>
         </div>
         <div className="profile-lightbox-frame mt-3">
@@ -188,11 +196,11 @@ function ProfilePageImpl({ user, onSave, saving, onLogout }) {
   </section>;
   return <form className="panel profile-panel" onSubmit={submit}>
     <div className="profile-heading">{renderAvatar(photoPreview, 'Profile preview')}<div className="profile-heading-copy"><div className="d-flex align-items-center gap-2 flex-wrap"><h3 className="m-0">Edit profile</h3>{user?.role && <RoleBadge role={user.role} size="lg" />}</div><p className="mt-1 mb-0">{roleSubtitle}</p></div></div>
-    <div className="profile-photo-control"><span className="form-label">Profile picture</span><input ref={galleryInput} className="visually-hidden" type="file" accept="image/*" onChange={choosePhoto} /><input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="user" onChange={choosePhoto} /><div className="profile-photo-actions"><button type="button" className="btn btn-outline-primary button-icon" onClick={openCamera}><AppIcon name="camera" size={16} />Use camera</button><button type="button" className="btn btn-outline-secondary button-icon" onClick={() => galleryInput.current?.click()}><AppIcon name="image" size={16} />Choose from gallery</button>{photoPreview && <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setShowFullPhoto(true)}><AppIcon name="image" size={15} />View full</button>}{photoPreview && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => { setPhotoPreview(''); setPhotoFile(null); setClearPicture(true); }}><AppIcon name="trash" size={15} />Remove picture</button>}</div><small>PNG, JPG, GIF, or WebP. Up to 5 MB.</small></div>
+    <div className="profile-photo-control"><span className="form-label">Profile picture</span><input ref={galleryInput} className="visually-hidden" type="file" accept="image/*" onChange={choosePhoto} /><input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="user" onChange={choosePhoto} /><div className="profile-photo-actions"><button type="button" className="btn btn-outline-primary button-icon" onClick={openCamera}><AppIcon name="camera" size={16} />Use camera</button><button type="button" className="btn btn-outline-secondary button-icon" onClick={() => galleryInput.current?.click()}><AppIcon name="image" size={16} />Choose from gallery</button>{photoPreview && <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setCropSource(photoPreview)}><AppIcon name="crop" size={15} />Crop</button>}{photoPreview && <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setShowFullPhoto(true)}><AppIcon name="expand" size={15} />View full</button>}{photoPreview && <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => { setPhotoPreview(''); setPhotoFile(null); setClearPicture(true); }}><AppIcon name="trash" size={15} />Remove picture</button>}</div><small>PNG, JPG, GIF, or WebP. Up to 5 MB.</small></div>
     {profileError && <div className="alert alert-danger mt-3 mb-0" role="alert">{profileError}</div>}
     <div className="profile-form-grid"><label className="profile-field"><span className="form-label">Full name</span><input className="form-control" value={name} onChange={event => setName(event.target.value)} autoComplete="name" maxLength={200} required /></label><label className="profile-field"><span className="form-label">Email</span><input className="form-control" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required /></label>{['STUDENT', 'FACULTY', 'STAFF'].includes(user?.role) && <label className="profile-field"><span className="form-label">Mobile</span><input className="form-control" type="tel" value={mobile} onChange={event => { setMobile(event.target.value); setProfileError(''); }} autoComplete="tel" maxLength={30} aria-invalid={Boolean(profileError)} /></label>}<label className="profile-field"><span className="form-label">Username</span><input className="form-control" value={user?.username || ''} readOnly aria-readonly="true" /></label></div>
     <div className="profile-save-row"><button type="button" className="btn btn-outline-secondary" onClick={cancelEdit} disabled={saving}>Cancel</button><button className="btn btn-primary button-icon" disabled={saving}><AppIcon name="save" size={16} />{saving ? 'Saving...' : 'Save profile'}</button></div>
-    {cameraOpen && <SwipeModalBackdrop className="camera-modal-backdrop" role="presentation" onClose={stopCamera}><section className="camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="crop-modal-heading"><div><h3 id="camera-title">Take profile photo</h3><p>Position yourself in the camera preview.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={stopCamera}><AppIcon name="close" size={15} />Close</button></div>{cameraError && <div className="alert alert-warning mt-3 mb-0" role="alert"><div>{cameraError}</div><div className="mt-2"><button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { stopCamera(); cameraInput.current?.click(); }}><AppIcon name="camera" size={15} />Take photo with device camera</button></div></div>}{cameraStream.current && <video ref={videoRef} className="camera-preview" autoPlay playsInline muted />}{cameraStream.current && <div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={stopCamera}>Cancel</button><button type="button" className="btn btn-primary" onClick={captureCameraPhoto}>Capture photo</button></div>}</section></SwipeModalBackdrop>}    {cropSource && <ImageCropModal imageUrl={cropSource} title="Crop profile picture" subtitle="Drag the image and adjust zoom to frame your photo." confirmLabel="Use cropped photo" fileNamePrefix="profile-picture" outputWidth={512} outputHeight={512} onCancel={() => setCropSource('')} onApply={(file, preview) => { setPhotoFile(file); setPhotoPreview(preview); setClearPicture(false); setCropSource(''); }} />}
+    {cameraOpen && <SwipeModalBackdrop className="camera-modal-backdrop" role="presentation" onClose={stopCamera}><section className="camera-modal" role="dialog" aria-modal="true" aria-labelledby="camera-title"><div className="crop-modal-heading"><div><h3 id="camera-title">Take profile photo</h3><p>Position yourself in the camera preview.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={stopCamera}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div>{cameraError && <div className="alert alert-warning mt-3 mb-0" role="alert"><div>{cameraError}</div><div className="mt-2"><button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { stopCamera(); cameraInput.current?.click(); }}><AppIcon name="camera" size={15} />Take photo with device camera</button></div></div>}{cameraStream.current && <video ref={videoRef} className="camera-preview" autoPlay playsInline muted />}{cameraStream.current && <div className="crop-actions"><button type="button" className="btn btn-outline-secondary" onClick={stopCamera}>Cancel</button><button type="button" className="btn btn-primary" onClick={captureCameraPhoto}>Capture photo</button></div>}</section></SwipeModalBackdrop>}    {cropSource && <ImageCropModal imageUrl={cropSource} title="Crop profile picture" subtitle="Drag the image and adjust zoom to frame your photo." confirmLabel="Use cropped photo" fileNamePrefix="profile-picture" outputWidth={512} outputHeight={512} onCancel={() => setCropSource('')} onApply={(file, preview) => { setPhotoFile(file); setPhotoPreview(preview); setClearPicture(false); setCropSource(''); }} />}
     {fullPhotoModal}
   </form>;
 }
@@ -307,3 +315,173 @@ function PushNotificationSettingsImpl({ pwa, user, notifyToast }) {
 }
 
 export const PushNotificationSettings = React.memo(PushNotificationSettingsImpl);
+
+function AppLockSettingsImpl({ user, notifyToast, onLockNow }) {
+  const [config, setConfig] = useState(() => readAppLockConfig(user?.id));
+  const [editing, setEditing] = useState(false);
+  const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [error, setError] = useState('');
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setConfig(readAppLockConfig(user?.id));
+  }, [user?.id]);
+
+  useEffect(() => {
+    let active = true;
+    isBiometricSupported().then(ok => {
+      if (active) setBiometricAvailable(Boolean(ok));
+    });
+    return () => { active = false; };
+  }, []);
+
+  const enabled = Boolean(config?.pinHash);
+  const biometricEnabled = Boolean(config?.biometricId);
+
+  async function savePin(event) {
+    event.preventDefault();
+    if (!/^\d{4}$/.test(pin)) {
+      setError('Enter a 4-digit numeric PIN.');
+      return;
+    }
+    if (pin !== confirmPin) {
+      setError('Both PIN entries must match.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const next = await enablePinLock(user?.id, pin);
+      setConfig(next);
+      setPin('');
+      setConfirmPin('');
+      setEditing(false);
+      notifyToast?.('Quick PIN saved', 'MIT-ERP will ask for your 4-digit PIN when reopening or resuming.');
+    } catch (err) {
+      setError(err?.message || 'Could not save quick PIN.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleBiometric() {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (biometricEnabled) {
+        const next = clearBiometricUnlock(user.id);
+        setConfig(next);
+        notifyToast?.('Biometric unlock removed', 'Quick unlock now uses your 4-digit PIN only.');
+      } else {
+        const next = await registerBiometricUnlock(user.id, user);
+        setConfig(next);
+        notifyToast?.('Biometric unlock enabled', 'You can now unlock MIT-ERP with Fingerprint or Face ID.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not update biometric unlock.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleDisable() {
+    disableAppLock(user?.id);
+    setConfig(null);
+    setEditing(false);
+    setPin('');
+    setConfirmPin('');
+    setError('');
+    notifyToast?.('App lock disabled', 'MIT-ERP will open directly while your session is active.');
+  }
+
+  return (
+    <section className="panel credential-settings">
+      <div className="security-heading">
+        <div>
+          <h3 className="icon-heading"><AppIcon name="lock" size={18} />Quick unlock (PIN &amp; Biometric)</h3>
+          <p>Lock returning sessions on this device with a 4-digit PIN and optional Fingerprint / Face ID.</p>
+        </div>
+        <div className="d-flex align-items-center gap-2 flex-wrap">
+          {enabled && onLockNow && (
+            <button type="button" className="btn btn-outline-secondary button-icon" onClick={onLockNow}>
+              <AppIcon name="lock" size={15} />Lock now
+            </button>
+          )}
+          <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { setEditing(e => !e); setError(''); }}>
+            <AppIcon name="lock" size={15} />{editing ? 'Cancel' : enabled ? 'Change PIN' : 'Enable Quick PIN'}
+          </button>
+          {enabled && !editing && (
+            <button type="button" className="btn btn-outline-danger button-icon" onClick={handleDisable}>
+              <AppIcon name="trash" size={15} />Turn off
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="d-flex align-items-center gap-2 flex-wrap mt-2">
+        <span className={`mod-assign-pill ${enabled ? 'is-completed' : 'is-unassigned'}`}>
+          {enabled ? 'Quick PIN active on this device' : 'Not configured on this device'}
+        </span>
+        {enabled && biometricAvailable && (
+          <button
+            type="button"
+            className={`btn btn-sm button-icon ${biometricEnabled ? 'btn-outline-secondary' : 'btn-outline-primary'}`}
+            disabled={busy}
+            onClick={toggleBiometric}
+          >
+            <AppIcon name="fingerprint" size={14} />
+            {biometricEnabled ? 'Remove Fingerprint / Face ID' : 'Add Fingerprint / Face ID'}
+          </button>
+        )}
+      </div>
+
+      {error && <div className="alert alert-danger mt-3 mb-0 py-2 px-3" role="alert" style={{ fontSize: 13 }}>{error}</div>}
+
+      {editing && (
+        <form onSubmit={savePin} className="credential-edit-form mt-3">
+          <div className="row g-2">
+            <div className="col-sm-6">
+              <label className="form-label">4-digit PIN</label>
+              <input
+                className="form-control"
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]{4}"
+                maxLength={4}
+                placeholder="••••"
+                value={pin}
+                onChange={event => { setPin(event.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+                required
+              />
+            </div>
+            <div className="col-sm-6">
+              <label className="form-label">Confirm 4-digit PIN</label>
+              <input
+                className="form-control"
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]{4}"
+                maxLength={4}
+                placeholder="••••"
+                value={confirmPin}
+                onChange={event => { setConfirmPin(event.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+                required
+              />
+            </div>
+          </div>
+          <div className="profile-save-row">
+            <button type="button" className="btn btn-outline-secondary" onClick={() => setEditing(false)} disabled={busy}>Cancel</button>
+            <button type="submit" className="btn btn-primary button-icon" disabled={busy}>
+              <AppIcon name="save" size={15} />{busy ? 'Saving...' : 'Save Quick PIN'}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+export const AppLockSettings = React.memo(AppLockSettingsImpl);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
-import { api } from './api';
+import { api, getLatestOfflineSnapshotTime } from './api';
 
 function detectStandalone() {
   if (typeof window === 'undefined') return false;
@@ -39,7 +39,8 @@ function isPushApiSupported() {
  */
 export function usePwa({ onReconnect, authenticated = false, userId = null } = {}) {
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
-  const [offlineDismissed, setOfflineDismissed] = useState(false);
+  const [offlineDismissed, setOfflineDismissed] = useState(() => Boolean(typeof navigator !== 'undefined' && !navigator.onLine && getLatestOfflineSnapshotTime()));
+  const [offlineSnapshotAt, setOfflineSnapshotAt] = useState(() => getLatestOfflineSnapshotTime());
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [isStandalone, setIsStandalone] = useState(detectStandalone);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -79,11 +80,18 @@ export function usePwa({ onReconnect, authenticated = false, userId = null } = {
     };
     const handleOffline = () => {
       setIsOffline(true);
-      setOfflineDismissed(false);
+      setOfflineSnapshotAt(prev => getLatestOfflineSnapshotTime() || prev);
+      if (!getLatestOfflineSnapshotTime()) {
+        setOfflineDismissed(false);
+      }
     };
     const handleNetworkOfflineEvent = () => {
       setIsOffline(true);
-      setOfflineDismissed(false);
+      setOfflineSnapshotAt(prev => getLatestOfflineSnapshotTime() || prev);
+    };
+    const handleOfflineCacheUsed = event => {
+      const ts = Number(event?.detail?.ts || 0) || getLatestOfflineSnapshotTime();
+      if (ts) setOfflineSnapshotAt(ts);
     };
     const handleBeforeInstallPrompt = event => {
       event.preventDefault();
@@ -101,6 +109,7 @@ export function usePwa({ onReconnect, authenticated = false, userId = null } = {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('mit:network-offline', handleNetworkOfflineEvent);
+    window.addEventListener('mit:offline-cache-used', handleOfflineCacheUsed);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
     mediaQuery?.addEventListener?.('change', handleDisplayModeChange);
@@ -109,6 +118,7 @@ export function usePwa({ onReconnect, authenticated = false, userId = null } = {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('mit:network-offline', handleNetworkOfflineEvent);
+      window.removeEventListener('mit:offline-cache-used', handleOfflineCacheUsed);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       mediaQuery?.removeEventListener?.('change', handleDisplayModeChange);
@@ -321,6 +331,7 @@ export function usePwa({ onReconnect, authenticated = false, userId = null } = {
     isOffline,
     offlineDismissed,
     setOfflineDismissed,
+    offlineSnapshotAt,
     checkingConnection,
     retryConnection,
     isStandalone,

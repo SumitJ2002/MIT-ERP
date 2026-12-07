@@ -1,3 +1,4 @@
+import os
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
@@ -107,6 +108,29 @@ else:
     ]
 
 
+def assetlinks_view(_request):
+    package_name = os.getenv("ANDROID_PWA_PACKAGE_NAME", "com.milestoneinstitute.miterp").strip()
+    raw_prints = os.getenv("ANDROID_PWA_SHA256_FINGERPRINTS", "")
+    fingerprints = [fp.strip().upper() for fp in raw_prints.split(",") if fp.strip()]
+    statements = (
+        [
+            {
+                "relation": ["delegate_permission/common.handle_all_urls"],
+                "target": {
+                    "namespace": "android_app",
+                    "package_name": package_name,
+                    "sha256_cert_fingerprints": fingerprints,
+                },
+            }
+        ]
+        if package_name and fingerprints
+        else []
+    )
+    response = JsonResponse(statements, safe=False)
+    response["Cache-Control"] = "public, max-age=300"
+    return response
+
+
 def spa_index_view(_request):
     index_path = settings.FRONTEND_DIST_DIR / "index.html"
     if index_path.is_file():
@@ -117,5 +141,6 @@ def spa_index_view(_request):
 
 
 urlpatterns += [
-    re_path(r"^(?!api/|admin/|static/|media/|assets/).*$", spa_index_view),
+    path(".well-known/assetlinks.json", assetlinks_view),
+    re_path(r"^(?!api/|admin/|static/|media/|assets/|\.well-known/).*$", spa_index_view),
 ]

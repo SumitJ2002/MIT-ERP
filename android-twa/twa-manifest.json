@@ -1,0 +1,61 @@
+{
+  "packageId": "com.milestoneinstitute.miterp",
+  "host": "your-domain.onrender.com",
+  "name": "MIT-ERP",
+  "launcherName": "MIT-ERP",
+  "display": "standalone",
+  "themeColor": "#1D1D1D",
+  "themeColorDark": "#171717",
+  "navigationColor": "#1D1D1D",
+  "navigationColorDark": "#171717",
+  "navigationDividerColor": "#E7E5E1",
+  "navigationDividerColorDark": "#1D1D1D",
+  "backgroundColor": "#F8F7F4",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://your-domain.onrender.com/pwa-512x512.png",
+  "maskableIconUrl": "https://your-domain.onrender.com/maskable-icon-512x512.png",
+  "monochromeIconUrl": "https://your-domain.onrender.com/notification-badge.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "mit-erp"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Attendance",
+      "shortName": "Attendance",
+      "url": "/?section=Attendance",
+      "chosenIconUrl": "https://your-domain.onrender.com/pwa-192x192.png"
+    },
+    {
+      "name": "Batches & Sessions",
+      "shortName": "Batches",
+      "url": "/?section=Batches+%26+Sessions",
+      "chosenIconUrl": "https://your-domain.onrender.com/pwa-192x192.png"
+    },
+    {
+      "name": "Students",
+      "shortName": "Students",
+      "url": "/?section=Students",
+      "chosenIconUrl": "https://your-domain.onrender.com/pwa-192x192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://your-domain.onrender.com/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {
+    "playBilling": {
+      "enabled": false
+    },
+    "locationDelegation": {
+      "enabled": false
+    }
+  },
+  "orientation": "portrait",
+  "isChromeOSOnly": false,
+  "enableSiteSettingsShortcut": "true",
+  "appVersion": "1"
+}

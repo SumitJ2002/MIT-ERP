@@ -319,12 +319,12 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
                 </div>
                 {isSelected && (
                   <div className="dir-card-actions stu-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
-                    <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectStudent(row)}><AppIcon name="Students" size={13} />Details</button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onSelectStudent(row)}><AppIcon name="eye" size={13} />Details</button>
                     {row.status === 'ARCHIVED' ? (
                       <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onRestoreStudent(row)}><AppIcon name="restore" size={13} />Return to main list</button>
                     ) : <>
                       <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
-                      <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditStudent(row)}><AppIcon name="edit" size={13} />Edit</button>
+                      <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${row.name}`} title="Edit" onClick={() => onEditStudent(row)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
                       <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteStudent(row)}><AppIcon name="archive" size={13} />Archive</button>
                     </>}
                   </div>
@@ -404,9 +404,9 @@ export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty,
                 {isSelected && (
                   <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
                     <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
-                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditFaculty(row)}><AppIcon name="edit" size={13} />Edit</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${row.name}`} title="Edit" onClick={() => onEditFaculty(row)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
                     <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(row)}><AppIcon name="power" size={13} />{row.is_active ? 'Deactivate' : 'Activate'}</button>
-                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteFaculty(row)}><AppIcon name="trash" size={13} />Delete</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${row.name}`} title="Delete" onClick={() => onDeleteFaculty(row)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
                   </div>
                 )}
               </article>
@@ -489,9 +489,9 @@ export function ManagingStaffView({ items, onIssueCredentials, onEditStaff, onTo
                 {isSelected && (
                   <div className="dir-card-actions ui-reveal-down" onClick={e => e.stopPropagation()}>
                     <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onIssueCredentials(row)}><AppIcon name="key" size={13} />Issue login</button>
-                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => onEditStaff(row)}><AppIcon name="edit" size={13} />Edit</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary button-icon btn-mobile-icon" aria-label={`Edit ${row.name}`} title="Edit" onClick={() => onEditStaff(row)}><AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span></button>
                     <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => onToggleActive(row)}><AppIcon name="power" size={13} />{row.is_active ? 'Deactivate' : 'Activate'}</button>
-                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onDeleteStaff(row)}><AppIcon name="trash" size={13} />Delete</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger button-icon btn-mobile-icon" aria-label={`Delete ${row.name}`} title="Delete" onClick={() => onDeleteStaff(row)}><AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span></button>
                   </div>
                 )}
               </article>

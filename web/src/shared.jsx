@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, readApiCache, writeApiCache } from './api';
+import { api, readApiCache, readApiCacheTimestamp, writeApiCache } from './api';
+import { readAppLockConfig, verifyBiometricUnlock, verifyPinLock } from './appLock';
 import { rafSchedule, useRafThrottle } from './timing';
 
 export function useWindowedItems(items = [], batchSize = 50) {
@@ -114,6 +115,14 @@ export const iconPaths = {
   receipt: ['M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3z', 'M8 9h8', 'M8 13h6'],
   layers: ['m12 2 9 5-9 5-9-5 9-5z', 'm3 12 9 5 9-5', 'm3 17 9 5 9-5'],
   restore: ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'],
+  reverse: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11'],
+  eye: ['M2 12 Q12 4 22 12 Q12 20 2 12 Z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
+  crop: ['M6 2v14a2 2 0 0 0 2 2h14', 'M18 22V8a2 2 0 0 0-2-2H2'],
+  expand: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
+  userPlus: ['M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2', 'M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M20 8v6', 'M23 11h-6'],
+  calendarPlus: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M12 13v6', 'M9 16h6'],
+  lock: ['M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z', 'M7 11V7a5 5 0 0 1 10 0v4'],
+  fingerprint: ['M2 12C2 6.5 6.5 2 12 2a10 10 0 0 1 8 4', 'M5 19.5C5.5 18 6 15 6 12c0-.7.12-1.37.34-2', 'M17.29 21.02c.12-.6.43-2.3.5-3.02', 'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4', 'M8.65 22c.21-.66.45-1.32.57-2', 'M14 13.12c0 2.38 0 6.38-1 8.88', 'M2 16h.01', 'M21.8 16c.2-2 .131-5.354 0-6', 'M9 6.8a6 6 0 0 1 9 5.2c0 .47 0 1.17-.02 2'],
   system: ['M4 17l6-6-6-6', 'M12 19h8'],
 };
 
@@ -288,15 +297,22 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
           ? prev
           : { left: nextLeft, top: nextTop, width: nextWidth, height: nextHeight, ready: true }
       ));
+      btn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
     syncIndicator();
     const rafSync = rafSchedule(syncIndicator);
     const frame = requestAnimationFrame(syncIndicator);
     window.addEventListener('resize', rafSync, { passive: true });
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined' && wrapRef.current) {
+      ro = new ResizeObserver(rafSync);
+      ro.observe(wrapRef.current);
+    }
     return () => {
       cancelAnimationFrame(frame);
       rafSync.cancel();
       window.removeEventListener('resize', rafSync);
+      ro?.disconnect();
     };
   }, [value, tabs.map(t => `${t.value}:${t.count ?? ''}`).join('|')]);
 
@@ -373,34 +389,49 @@ export async function fetchAllPages(path, { force = false, signal, ...options } 
     const pending = inFlightPageFetches.get(cacheKey);
     if (pending) return raceWithSignal(pending, signal);
   }
-  const loaderPromise = (async () => {
-    const all = [];
-    let nextPath = cacheKey;
-    let guard = 0;
-    while (nextPath && guard < 30) {
-      const data = await api(nextPath, options);
-      if (Array.isArray(data)) {
-        writeApiCache(cacheKey, data);
-        return data;
+    const loaderPromise = (async () => {
+    try {
+      const all = [];
+      let nextPath = cacheKey;
+      let guard = 0;
+      while (nextPath && guard < 30) {
+        const data = await api(nextPath, options);
+        if (Array.isArray(data)) {
+          writeApiCache(cacheKey, data);
+          return data;
+        }
+        if (Array.isArray(data?.results)) all.push(...data.results);
+        else {
+          writeApiCache(cacheKey, data);
+          return data;
+        }
+        if (!data.next) break;
+        try {
+          const parsed = new URL(data.next, window.location.origin);
+          const apiPrefix = '/api/v1';
+          const relPath = parsed.pathname.startsWith(apiPrefix) ? parsed.pathname.slice(apiPrefix.length) : parsed.pathname;
+          nextPath = `${relPath}${parsed.search}`;
+        } catch {
+          break;
+        }
+        guard += 1;
       }
-      if (Array.isArray(data?.results)) all.push(...data.results);
-      else {
-        writeApiCache(cacheKey, data);
-        return data;
+      writeApiCache(cacheKey, all);
+      return all;
+    } catch (error) {
+      if (error?.name !== 'AbortError' && (error?.isOffline || error?.isNetworkError)) {
+        const offlineCached = readApiCache(cacheKey, { allowStale: true });
+        if (offlineCached !== null) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('mit:offline-cache-used', {
+              detail: { path: cacheKey, ts: readApiCacheTimestamp(cacheKey) || Date.now() },
+            }));
+          }
+          return offlineCached;
+        }
       }
-      if (!data.next) break;
-      try {
-        const parsed = new URL(data.next, window.location.origin);
-        const apiPrefix = '/api/v1';
-        const relPath = parsed.pathname.startsWith(apiPrefix) ? parsed.pathname.slice(apiPrefix.length) : parsed.pathname;
-        nextPath = `${relPath}${parsed.search}`;
-      } catch {
-        break;
-      }
-      guard += 1;
+      throw error;
     }
-    writeApiCache(cacheKey, all);
-    return all;
   })().finally(() => {
     if (inFlightPageFetches.get(cacheKey) === loaderPromise) {
       inFlightPageFetches.delete(cacheKey);
@@ -1616,10 +1647,17 @@ export function ToastNotification({ toast, onDismiss }) {
 
 export function PwaBanners({ pwa }) {
   if (!pwa.isOffline && !pwa.needRefresh && !pwa.showIosGuide) return null;
+  const savedLabel = pwa.offlineSnapshotAt
+    ? new Date(pwa.offlineSnapshotAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    : '';
   return <div className="pwa-banner-stack">
     {pwa.isOffline && (
       <div className="pwa-banner pwa-banner-offline" role="status">
-        <span className="pwa-banner-copy"><AppIcon name="wifiOff" size={15} /><strong>No internet</strong><span>Turn on Wi-Fi or mobile data to sync MIT-ERP.</span></span>
+        <span className="pwa-banner-copy">
+          <AppIcon name="wifiOff" size={15} />
+          <strong>Offline (read-only)</strong>
+          <span>{savedLabel ? `Viewing saved data (${savedLabel}). Editing resumes online.` : 'Turn on Wi-Fi or mobile data to save or refresh.'}</span>
+        </span>
         <span className="pwa-banner-actions">
           <button type="button" className="btn btn-sm btn-primary" onClick={() => pwa.retryConnection()} disabled={pwa.checkingConnection}>
             {pwa.checkingConnection ? 'Checking...' : 'Retry'}
@@ -1896,6 +1934,10 @@ export function cardActionProps(enabled, isSelected, onToggle, collapsedTitle = 
 /** Mobile-app-style full-screen offline prompt when internet connectivity drops. */
 export function OfflineAppGate({ pwa, canContinueOffline = false }) {
   if (!pwa?.isOffline || pwa?.offlineDismissed) return null;
+  const allowReadOnly = canContinueOffline || Boolean(pwa?.offlineSnapshotAt);
+  const savedLabel = pwa?.offlineSnapshotAt
+    ? new Date(pwa.offlineSnapshotAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    : '';
   return (
     <div className="offline-gate" role="dialog" aria-modal="true" aria-labelledby="offline-gate-title">
       <section className="offline-gate-card">
@@ -1905,7 +1947,9 @@ export function OfflineAppGate({ pwa, canContinueOffline = false }) {
         <p className="eyebrow">MILESTONE INSTITUTE OF TECHNOLOGY</p>
         <h2 id="offline-gate-title">You’re offline</h2>
         <p className="offline-gate-copy">
-          Please connect to Wi-Fi or mobile data to use MIT-ERP, load student records, and save attendance or fee updates.
+          {allowReadOnly
+            ? `Saved workspace data${savedLabel ? ` (synced at ${savedLabel})` : ''} is available to browse read-only. Reconnect to mark attendance or record payments.`
+            : 'Please connect to Wi-Fi or mobile data to use MIT-ERP, load student records, and save attendance or fee updates.'}
         </p>
         <div className="offline-gate-status" role="status">
           <span className="online-dot is-offline" aria-hidden="true" />
@@ -1921,15 +1965,292 @@ export function OfflineAppGate({ pwa, canContinueOffline = false }) {
             <AppIcon name="refresh" size={16} />
             {pwa.checkingConnection ? 'Checking connection...' : 'Try again'}
           </button>
-          {canContinueOffline && (
+          {allowReadOnly && (
             <button
               type="button"
               className="btn btn-outline-secondary w-100"
               onClick={() => pwa.setOfflineDismissed(true)}
             >
-              View loaded screen (read-only)
+              Browse saved data (read-only)
             </button>
           )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** Subtle mobile pull-to-refresh gesture at top of page without blocking tables/calendars/modals. */
+export function usePullToRefresh({ enabled = true, onRefresh, threshold = 54 } = {}) {
+  const [pullDistance, setPullDistance] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const pullDistanceRef = useRef(0);
+  const startYRef = useRef(null);
+  const startXRef = useRef(null);
+  const armedRef = useRef(false);
+  const hapticDoneRef = useRef(false);
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') {
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      startYRef.current = null;
+      return undefined;
+    }
+    const isBlockedTarget = target => Boolean(
+      target?.closest?.(
+        '.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop, .floating-popover-portal, .app-lock-backdrop, .ses-tabs, .table-responsive, .att-calendar-shell, .att-calendar-grid, input, textarea, select'
+      )
+    );
+
+    const onTouchStart = event => {
+      if (refreshing || event.touches.length !== 1 || window.scrollY > 1) return;
+      if (isBlockedTarget(event.target)) return;
+      startYRef.current = event.touches[0].clientY;
+      startXRef.current = event.touches[0].clientX;
+      armedRef.current = false;
+      hapticDoneRef.current = false;
+    };
+
+    const onTouchMove = event => {
+      if (startYRef.current === null || event.touches.length !== 1) return;
+      if (window.scrollY > 2) {
+        startYRef.current = null;
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+        return;
+      }
+      const dy = event.touches[0].clientY - startYRef.current;
+      const dx = Math.abs(event.touches[0].clientX - (startXRef.current ?? event.touches[0].clientX));
+      if (!armedRef.current) {
+        if (dy < 10) return;
+        if (dx > dy * 0.85) {
+          startYRef.current = null;
+          return;
+        }
+        armedRef.current = true;
+      }
+      if (dy <= 0) {
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+        return;
+      }
+      const damped = Math.min(76, Math.round(dy * 0.42));
+      if (damped >= threshold && !hapticDoneRef.current) {
+        hapticDoneRef.current = true;
+        navigator.vibrate?.(10);
+      }
+      pullDistanceRef.current = damped;
+      setPullDistance(damped);
+    };
+
+    const onTouchEnd = async () => {
+      if (startYRef.current === null) return;
+      const reached = armedRef.current && pullDistanceRef.current >= threshold;
+      startYRef.current = null;
+      startXRef.current = null;
+      armedRef.current = false;
+      if (!reached || refreshing) {
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+        return;
+      }
+      setRefreshing(true);
+      pullDistanceRef.current = threshold;
+      setPullDistance(threshold);
+      try {
+        await onRefreshRef.current?.();
+      } finally {
+        setRefreshing(false);
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [enabled, refreshing, threshold]);
+
+  return { pullDistance, refreshing, readyToRelease: pullDistance >= threshold };
+}
+
+export function PullToRefreshIndicator({ pullDistance, refreshing, readyToRelease }) {
+  if (!refreshing && pullDistance < 12) return null;
+  const offset = refreshing ? 14 : Math.min(24, Math.max(-28, pullDistance - 36));
+  return (
+    <div
+      className={`ptr-pill ${readyToRelease ? 'is-ready' : ''} ${refreshing ? 'is-refreshing' : ''}`}
+      style={{ transform: `translate(-50%, ${offset}px)` }}
+      role="status"
+      aria-live="polite"
+    >
+      <AppIcon name="refresh" size={14} className={refreshing ? 'spin-subtle' : ''} />
+      <span>{refreshing ? 'Refreshing...' : readyToRelease ? 'Release to refresh' : 'Pull to refresh'}</span>
+    </div>
+  );
+}
+
+/** Optional 4-digit PIN & Biometric quick-unlock gate for returning PWA sessions. */
+export function AppLockOverlay({ user, open, onUnlocked, onLogout }) {
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const cfg = open && user?.id ? readAppLockConfig(user.id) : null;
+  const hasBiometric = Boolean(cfg?.biometricId);
+
+  useEffect(() => {
+    if (!open) {
+      setPin('');
+      setError('');
+      setBusy(false);
+    }
+  }, [open]);
+
+  const submitPin = useCallback(async candidate => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const ok = await verifyPinLock(user.id, candidate);
+      if (ok) {
+        setPin('');
+        onUnlocked?.();
+      } else {
+        setPin('');
+        setError('Incorrect 4-digit PIN. Try again.');
+        navigator.vibrate?.(40);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [user?.id, busy, onUnlocked]);
+
+  const appendDigit = useCallback(digit => {
+    if (busy) return;
+    setError('');
+    setPin(prev => {
+      if (prev.length >= 4) return prev;
+      const next = `${prev}${digit}`;
+      if (next.length === 4) {
+        setTimeout(() => submitPin(next), 40);
+      }
+      return next;
+    });
+  }, [busy, submitPin]);
+
+  const backspaceDigit = useCallback(() => {
+    if (busy) return;
+    setError('');
+    setPin(prev => prev.slice(0, -1));
+  }, [busy]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = event => {
+      if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        appendDigit(event.key);
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        backspaceDigit();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, appendDigit, backspaceDigit]);
+
+  const handleBiometric = async () => {
+    if (!user?.id || busy || !hasBiometric) return;
+    setBusy(true);
+    setError('');
+    try {
+      const ok = await verifyBiometricUnlock(user.id);
+      if (ok) {
+        onUnlocked?.();
+      } else {
+        setError('Biometric check did not complete. Enter your 4-digit PIN.');
+      }
+    } catch {
+      setError('Biometric unlock cancelled. Enter your 4-digit PIN.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open || !user?.id || !cfg?.pinHash) return null;
+  const initials = (user?.display_name || user?.username || 'U')[0]?.toUpperCase() || 'U';
+
+  return (
+    <div className="app-lock-backdrop" role="dialog" aria-modal="true" aria-labelledby="app-lock-title">
+      <section className="app-lock-card">
+        <div className="app-lock-head">
+          <span className={`avatar avatar-${(user?.role || '').toLowerCase()}`} style={{ width: 50, height: 50, fontSize: 18 }}>
+            {user?.profile_picture ? <img src={user.profile_picture} alt="" /> : initials}
+          </span>
+          <p className="eyebrow mt-2 mb-1">MIT-ERP QUICK UNLOCK</p>
+          <h2 id="app-lock-title">{user?.display_name || user?.username || 'Welcome back'}</h2>
+          <p className="muted mb-0">Enter your 4-digit PIN{hasBiometric ? ' or use biometric' : ''} to continue.</p>
+        </div>
+
+        <div className={`app-lock-dots ${error ? 'is-error' : ''}`} aria-label={`${pin.length} of 4 PIN digits entered`}>
+          {[0, 1, 2, 3].map(idx => (
+            <span key={idx} className={`app-lock-dot ${idx < pin.length ? 'is-filled' : ''}`} />
+          ))}
+        </div>
+
+        {error && <div className="alert alert-danger py-2 px-3 mb-0 w-100" style={{ fontSize: 12.5 }} role="alert">{error}</div>}
+
+        <div className="app-lock-keypad">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(digit => (
+            <button key={digit} type="button" className="app-lock-key" disabled={busy} onClick={() => appendDigit(digit)}>
+              {digit}
+            </button>
+          ))}
+          {hasBiometric ? (
+            <button
+              type="button"
+              className="app-lock-key is-biometric"
+              aria-label="Unlock with biometric"
+              title="Unlock with Fingerprint / Face ID"
+              disabled={busy}
+              onClick={handleBiometric}
+            >
+              <AppIcon name="fingerprint" size={22} />
+            </button>
+          ) : (
+            <span className="app-lock-spacer" aria-hidden="true" />
+          )}
+          <button type="button" className="app-lock-key" disabled={busy} onClick={() => appendDigit('0')}>0</button>
+          <button
+            type="button"
+            className="app-lock-key is-back"
+            aria-label="Delete digit"
+            disabled={busy || !pin.length}
+            onClick={backspaceDigit}
+          >
+            &larr;
+          </button>
+        </div>
+
+        <div className="app-lock-footer">
+          {hasBiometric && (
+            <button type="button" className="btn btn-outline-primary btn-sm button-icon" disabled={busy} onClick={handleBiometric}>
+              <AppIcon name="fingerprint" size={15} />Use Fingerprint / Face ID
+            </button>
+          )}
+          <button type="button" className="btn btn-link btn-sm text-decoration-none text-muted" disabled={busy} onClick={() => onLogout?.()}>
+            Sign out &amp; use password
+          </button>
         </div>
       </section>
     </div>
@@ -2081,10 +2402,33 @@ export const ANNOUNCEMENT_AUDIENCE_LABEL = {
   BATCH: 'Batch',
 };
 
+const MIN_CROP_ZOOM = 1;
+const MAX_CROP_ZOOM = 3;
+
+export function clampCropPosition(x, y, state) {
+  const scaled = state.baseScale * state.zoom;
+  return {
+    x: Math.min(0, Math.max(state.frameW - state.naturalWidth * scaled, x)),
+    y: Math.min(0, Math.max(state.frameH - state.naturalHeight * scaled, y)),
+  };
+}
+
+export function zoomCropState(state, nextZoom, pivotX = state.frameW / 2, pivotY = state.frameH / 2, panDx = 0, panDy = 0) {
+  const zoom = Math.min(MAX_CROP_ZOOM, Math.max(MIN_CROP_ZOOM, Number(nextZoom) || MIN_CROP_ZOOM));
+  const factor = zoom / state.zoom;
+  const x = pivotX + (state.x - pivotX) * factor + panDx;
+  const y = pivotY + (state.y - pivotY) * factor + panDy;
+  return {
+    ...state,
+    zoom,
+    ...clampCropPosition(x, y, { ...state, zoom }),
+  };
+}
+
 export function ImageCropModal({
   imageUrl,
   title = 'Crop image',
-  subtitle = 'Drag the image and adjust zoom to frame your image cleanly.',
+  subtitle = 'Drag, pinch to zoom, or use the slider to frame your image cleanly.',
   confirmLabel = 'Use cropped image',
   fileNamePrefix = 'cropped-image',
   outputWidth = 512,
@@ -2096,99 +2440,194 @@ export function ImageCropModal({
 }) {
   const imageRef = useRef(null);
   const frameRef = useRef(null);
-  const dragRef = useRef(null);
-  const pendingDeltaRef = useRef({ dx: 0, dy: 0 });
+  const pointersRef = useRef(new Map());
+  const pinchRef = useRef(null);
+  const pendingGestureRef = useRef({ dx: 0, dy: 0, scaleFactor: 1, clientPivotX: null, clientPivotY: null });
+  const cropKey = `${imageUrl}::${outputWidth}::${outputHeight}::${isWide ? 1 : 0}`;
   const [crop, setCrop] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const activeCrop = crop?.key === cropKey ? crop : null;
+
+  const measurePinch = () => {
+    const active = Array.from(pointersRef.current.values());
+    if (active.length < 2) return null;
+    const [a, b] = active;
+    return {
+      distance: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
+      midX: (a.clientX + b.clientX) / 2,
+      midY: (a.clientY + b.clientY) / 2,
+    };
+  };
+
+  const applyPendingGesture = useCallback(() => {
+    const pending = pendingGestureRef.current;
+    pendingGestureRef.current = { dx: 0, dy: 0, scaleFactor: 1, clientPivotX: null, clientPivotY: null };
+    const { dx, dy, scaleFactor, clientPivotX, clientPivotY } = pending;
+    if (!dx && !dy && scaleFactor === 1) return;
+    setCrop(current => {
+      if (!current || current.key !== cropKey) return current;
+      if (scaleFactor !== 1 && clientPivotX !== null && clientPivotY !== null) {
+        const frameEl = frameRef.current;
+        const rect = frameEl?.getBoundingClientRect();
+        const pivotX = rect ? clientPivotX - rect.left - (frameEl?.clientLeft || 0) : current.frameW / 2;
+        const pivotY = rect ? clientPivotY - rect.top - (frameEl?.clientTop || 0) : current.frameH / 2;
+        return zoomCropState(current, current.zoom * scaleFactor, pivotX, pivotY, dx, dy);
+      }
+      return { ...current, ...clampCropPosition(current.x + dx, current.y + dy, current) };
+    });
+  }, [cropKey]);
+
+  const [flushCropGesture, cancelCropGesture] = useRafThrottle(applyPendingGesture);
+
+  const resetGestureState = useCallback(() => {
+    pointersRef.current.clear();
+    pinchRef.current = null;
+    cancelCropGesture();
+    pendingGestureRef.current = { dx: 0, dy: 0, scaleFactor: 1, clientPivotX: null, clientPivotY: null };
+  }, [cancelCropGesture]);
+
+  const initializeFromImage = useCallback((image, key = cropKey) => {
+    if (!image || !image.naturalWidth || !image.naturalHeight) return;
+    const frameEl = frameRef.current;
+    const defaultW = isWide ? 480 : 280;
+    const frameW = frameEl?.clientWidth || defaultW;
+    const frameH = frameEl?.clientHeight || Math.round(frameW * (outputHeight / outputWidth));
+    const scale = Math.max(frameW / image.naturalWidth, frameH / image.naturalHeight);
+    setLoadError('');
+    setCrop(current => {
+      if (current?.key === key) return current;
+      return {
+        key,
+        frameW,
+        frameH,
+        naturalWidth: image.naturalWidth,
+        naturalHeight: image.naturalHeight,
+        baseScale: scale,
+        zoom: 1,
+        x: (frameW - image.naturalWidth * scale) / 2,
+        y: (frameH - image.naturalHeight * scale) / 2,
+      };
+    });
+  }, [cropKey, isWide, outputWidth, outputHeight]);
 
   useEffect(() => {
-    setCrop(null);
-  }, [imageUrl, outputWidth, outputHeight]);
+    resetGestureState();
+    setLoadError('');
+    const image = imageRef.current;
+    if (image && image.complete && image.naturalWidth > 0) {
+      initializeFromImage(image, cropKey);
+    }
+  }, [cropKey, initializeFromImage, resetGestureState]);
 
-  function initializeCrop(event) {
-    const image = event.currentTarget;
-    const rect = frameRef.current?.getBoundingClientRect();
-    const defaultW = isWide ? 480 : 280;
-    const frameW = rect?.width || defaultW;
-    const frameH = rect?.height || Math.round(frameW * (outputHeight / outputWidth));
-    const scale = Math.max(frameW / image.naturalWidth, frameH / image.naturalHeight);
-    setCrop({
-      frameW,
-      frameH,
-      naturalWidth: image.naturalWidth,
-      naturalHeight: image.naturalHeight,
-      baseScale: scale,
-      zoom: 1,
-      x: (frameW - image.naturalWidth * scale) / 2,
-      y: (frameH - image.naturalHeight * scale) / 2,
-    });
-  }
-
-  function clampPosition(x, y, state) {
-    const scaled = state.baseScale * state.zoom;
-    return {
-      x: Math.min(0, Math.max(state.frameW - state.naturalWidth * scaled, x)),
-      y: Math.min(0, Math.max(state.frameH - state.naturalHeight * scaled, y)),
+  useEffect(() => {
+    const frameEl = frameRef.current;
+    if (!frameEl) return undefined;
+    const onWheel = event => {
+      if (!event.deltaY) return;
+      event.preventDefault();
+      const rect = frameEl.getBoundingClientRect();
+      const pivotX = event.clientX - rect.left - (frameEl.clientLeft || 0);
+      const pivotY = event.clientY - rect.top - (frameEl.clientTop || 0);
+      const sensitivity = event.ctrlKey ? 0.008 : 0.0018;
+      const scaleFactor = Math.exp(-event.deltaY * sensitivity);
+      setCrop(current => {
+        if (!current || current.key !== cropKey) return current;
+        return zoomCropState(current, current.zoom * scaleFactor, pivotX, pivotY);
+      });
     };
-  }
+    frameEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => frameEl.removeEventListener('wheel', onWheel);
+  }, [cropKey]);
 
-  const [flushCropMove, cancelCropMove] = useRafThrottle(() => {
-    const { dx, dy } = pendingDeltaRef.current;
-    pendingDeltaRef.current = { dx: 0, dy: 0 };
-    if (!dx && !dy) return;
-    setCrop(current => {
-      if (!current) return current;
-      return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
-    });
-  });
+  function startCropPointer(event) {
+    if (!activeCrop) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {}
+    cancelCropGesture();
+    applyPendingGesture();
+    pointersRef.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+    pinchRef.current = measurePinch();
+  }
 
   function moveCrop(event) {
-    if (!dragRef.current) return;
-    pendingDeltaRef.current.dx += event.clientX - dragRef.current.clientX;
-    pendingDeltaRef.current.dy += event.clientY - dragRef.current.clientY;
-    dragRef.current = { clientX: event.clientX, clientY: event.clientY };
-    flushCropMove();
+    const prev = pointersRef.current.get(event.pointerId);
+    if (!prev) return;
+    pointersRef.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+
+    if (pointersRef.current.size >= 2) {
+      const nextPinch = measurePinch();
+      if (pinchRef.current && nextPinch && pinchRef.current.distance > 0 && nextPinch.distance > 0) {
+        const pending = pendingGestureRef.current;
+        if (pending.clientPivotX === null) pending.clientPivotX = pinchRef.current.midX;
+        if (pending.clientPivotY === null) pending.clientPivotY = pinchRef.current.midY;
+        pending.scaleFactor *= nextPinch.distance / pinchRef.current.distance;
+        pending.dx += nextPinch.midX - pinchRef.current.midX;
+        pending.dy += nextPinch.midY - pinchRef.current.midY;
+        pinchRef.current = nextPinch;
+        flushCropGesture();
+      } else {
+        pinchRef.current = nextPinch;
+      }
+      return;
+    }
+
+    pinchRef.current = null;
+    pendingGestureRef.current.dx += event.clientX - prev.clientX;
+    pendingGestureRef.current.dy += event.clientY - prev.clientY;
+    flushCropGesture();
   }
 
-  function endCropDrag() {
-    dragRef.current = null;
-    cancelCropMove();
-    const { dx, dy } = pendingDeltaRef.current;
-    pendingDeltaRef.current = { dx: 0, dy: 0 };
-    if (dx || dy) {
-      setCrop(current => {
-        if (!current) return current;
-        return { ...current, ...clampPosition(current.x + dx, current.y + dy, current) };
-      });
+  function endCropDrag(event) {
+    if (!event) {
+      resetGestureState();
+      return;
     }
+    if (!pointersRef.current.has(event.pointerId)) return;
+    try {
+      if (event.currentTarget?.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {}
+    cancelCropGesture();
+    applyPendingGesture();
+    pointersRef.current.delete(event.pointerId);
+    pinchRef.current = measurePinch();
   }
 
   function changeZoom(value) {
     setCrop(current => {
-      if (!current) return current;
-      const zoom = Number(value);
-      const factor = zoom / current.zoom;
-      const x = current.frameW / 2 + (current.x - current.frameW / 2) * factor;
-      const y = current.frameH / 2 + (current.y - current.frameH / 2) * factor;
-      return { ...current, zoom, ...clampPosition(x, y, { ...current, zoom }) };
+      if (!current || current.key !== cropKey) return current;
+      return zoomCropState(current, value);
     });
   }
 
   function applyCrop() {
     const image = imageRef.current;
-    if (!crop || !image) return;
-    const scale = crop.baseScale * crop.zoom;
-    const sourceX = -crop.x / scale;
-    const sourceY = -crop.y / scale;
-    const sourceW = crop.frameW / scale;
-    const sourceH = crop.frameH / scale;
+    if (!activeCrop || !image) return;
+    const scale = activeCrop.baseScale * activeCrop.zoom;
+    const sourceX = -activeCrop.x / scale;
+    const sourceY = -activeCrop.y / scale;
+    const sourceW = activeCrop.frameW / scale;
+    const sourceH = activeCrop.frameH / scale;
     const canvas = document.createElement('canvas');
     canvas.width = outputWidth;
     canvas.height = outputHeight;
-    canvas.getContext('2d')?.drawImage(image, sourceX, sourceY, sourceW, sourceH, 0, 0, outputWidth, outputHeight);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(image, sourceX, sourceY, sourceW, sourceH, 0, 0, outputWidth, outputHeight);
     const finish = (blob, mime, ext) => {
       if (!blob) return;
       const file = new File([blob], `${fileNamePrefix}.${ext}`, { type: mime });
-      onApply(file, canvas.toDataURL(mime, mime === 'image/webp' ? 0.86 : 0.9));
+      let preview = '';
+      try {
+        preview = canvas.toDataURL(mime, mime === 'image/webp' ? 0.86 : 0.9);
+      } catch {
+        preview = URL.createObjectURL(blob);
+      }
+      onApply(file, preview);
     };
     canvas.toBlob(blob => {
       if (blob && blob.type === 'image/webp') {
@@ -2207,18 +2646,23 @@ export function ImageCropModal({
             <h3 id="crop-title">{title}</h3>
             <p>{subtitle}</p>
           </div>
-          <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={onCancel}>
-            <AppIcon name="close" size={15} />Close
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={onCancel}>
+            <AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span>
           </button>
         </div>
+        {loadError && (
+          <div className="alert alert-warning mt-3 mb-0" role="alert">
+            {loadError}
+          </div>
+        )}
         <div
           className={`crop-frame ${isWide ? 'is-wide' : ''}`}
           ref={frameRef}
-          onPointerDown={event => {
-            if (!crop) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            dragRef.current = { clientX: event.clientX, clientY: event.clientY };
+          onDragStart={event => event.preventDefault()}
+          onMouseDown={event => {
+            if (activeCrop) event.preventDefault();
           }}
+          onPointerDown={startCropPointer}
           onPointerMove={moveCrop}
           onPointerUp={endCropDrag}
           onPointerCancel={endCropDrag}
@@ -2227,21 +2671,25 @@ export function ImageCropModal({
             ref={imageRef}
             src={imageUrl}
             alt="Crop preview"
-            onLoad={initializeCrop}
+            onLoad={event => initializeFromImage(event.currentTarget, cropKey)}
+            onError={() => {
+              setCrop(null);
+              setLoadError('Could not load this image for cropping. Try a PNG, JPG, GIF, or WebP file.');
+            }}
             draggable="false"
-            style={crop ? { left: crop.x, top: crop.y, width: crop.naturalWidth * crop.baseScale * crop.zoom, height: crop.naturalHeight * crop.baseScale * crop.zoom } : undefined}
+            style={activeCrop ? { left: activeCrop.x, top: activeCrop.y, width: activeCrop.naturalWidth * activeCrop.baseScale * activeCrop.zoom, height: activeCrop.naturalHeight * activeCrop.baseScale * activeCrop.zoom } : undefined}
           />
         </div>
         <label className="crop-zoom-label">
           Zoom
-          <input type="range" min="1" max="3" step="0.01" value={crop?.zoom || 1} disabled={!crop} onChange={event => changeZoom(event.target.value)} />
+          <input type="range" min={MIN_CROP_ZOOM} max={MAX_CROP_ZOOM} step="0.01" value={activeCrop?.zoom || MIN_CROP_ZOOM} disabled={!activeCrop} onChange={event => changeZoom(event.target.value)} />
         </label>
         <div className="crop-actions">
           <button type="button" className="btn btn-outline-secondary" onClick={onCancel}>Cancel</button>
           {onSkip && (
             <button type="button" className="btn btn-outline-primary" onClick={onSkip}>Use original</button>
           )}
-          <button type="button" className="btn btn-primary" disabled={!crop} onClick={applyCrop}>{confirmLabel}</button>
+          <button type="button" className="btn btn-primary" disabled={!activeCrop} onClick={applyCrop}>{confirmLabel}</button>
         </div>
       </section>
     </SwipeModalBackdrop>
@@ -2281,8 +2729,8 @@ export function AnnouncementDetailModal({
             </div>
             <h2 id="ann-detail-title" className="m-0">{announcement.title}</h2>
           </div>
-          <button type="button" className="btn btn-sm btn-outline-secondary button-icon flex-shrink-0" onClick={onClose}>
-            <AppIcon name="close" size={15} />Close
+          <button type="button" className="btn btn-sm btn-outline-secondary button-icon flex-shrink-0 btn-mobile-icon" aria-label="Close" title="Close" onClick={onClose}>
+            <AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span>
           </button>
         </div>
 
@@ -2332,25 +2780,29 @@ export function AnnouncementDetailModal({
           {isManager && onEdit && (
             <button
               type="button"
-              className="btn btn-outline-primary button-icon"
+              className="btn btn-outline-primary button-icon btn-mobile-icon"
+              aria-label="Edit announcement"
+              title="Edit"
               onClick={() => {
                 onClose?.();
                 onEdit(announcement);
               }}
             >
-              <AppIcon name="edit" size={14} />Edit
+              <AppIcon name="edit" size={14} /><span className="mobile-btn-label">Edit</span>
             </button>
           )}
           {isManager && onDelete && (
             <button
               type="button"
-              className="btn btn-outline-danger button-icon"
+              className="btn btn-outline-danger button-icon btn-mobile-icon"
+              aria-label="Delete announcement"
+              title="Delete"
               onClick={() => {
                 onClose?.();
                 onDelete(announcement);
               }}
             >
-              <AppIcon name="trash" size={14} />Delete
+              <AppIcon name="trash" size={14} /><span className="mobile-btn-label">Delete</span>
             </button>
           )}
           <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
