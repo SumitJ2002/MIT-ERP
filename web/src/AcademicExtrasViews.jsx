@@ -1,17 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { api } from './api';
+import React, { useMemo, useRef, useState } from 'react';
+import { api, createIdempotencyKey } from './api';
 import {
   AppIcon,
   SwipeModalBackdrop,
   ThemedSelect,
   formatRecordValue,
+  useRowActionLock,
+  useSubmitLock,
 } from './shared';
 
 export function CourseSyllabusView({ courses = [], topics = [], progress = [], batches = [], canEditProgress, isManager, onRefresh, notifyToast }) {
   const [selectedCourse, setSelectedCourse] = useState('ALL');
   const [selectedBatch, setSelectedBatch] = useState('');
   const [showAddTopic, setShowAddTopic] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, runLocked] = useSubmitLock();
+  const [isRowBusy, runRowAction] = useRowActionLock();
+  const idemKeyRef = useRef('');
 
   const visibleTopics = useMemo(
     () => (topics || []).filter(t => selectedCourse === 'ALL' || String(t.course) === String(selectedCourse)),
@@ -55,60 +59,65 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
   const createTopic = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setSaving(true);
-    try {
-      await api('/syllabus-topics/', {
-        method: 'POST',
-        body: JSON.stringify({
-          course: Number(form.get('course')),
-          title: String(form.get('title') || '').trim(),
-          position: Number(form.get('position') || 0),
-          planned_date: form.get('planned_date') || null,
-        }),
-      });
-      notifyToast?.('Topic added', 'Syllabus topic saved.');
-      setShowAddTopic(false);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error adding topic', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggleTopicCompletion = async topic => {
-    if (!activeBatch || !canEditProgress) return;
-    const existing = progressMap.get(String(topic.id));
-    try {
-      if (existing) {
-        await api(`/syllabus-progress/${existing.id}/`, {
-          method: 'PATCH',
-          body: JSON.stringify({ completed: !existing.completed }),
-        });
-      } else {
-        await api('/syllabus-progress/', {
+    await runLocked(async () => {
+      try {
+        await api('/syllabus-topics/', {
           method: 'POST',
+          headers: idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
           body: JSON.stringify({
-            topic: topic.id,
-            batch: activeBatch.id,
-            completed: true,
+            course: Number(form.get('course')),
+            title: String(form.get('title') || '').trim(),
+            position: Number(form.get('position') || 0),
+            planned_date: form.get('planned_date') || null,
           }),
         });
+        idemKeyRef.current = '';
+        notifyToast?.('Topic added', 'Syllabus topic saved.');
+        setShowAddTopic(false);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error adding topic', e.message, 'error');
       }
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error updating progress', e.message, 'error');
-    }
+    });
   };
 
-  const deleteTopic = async topic => {
-    if (!window.confirm(`Delete syllabus topic "${topic.title}"?`)) return;
-    try {
-      await api(`/syllabus-topics/${topic.id}/`, { method: 'DELETE' });
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Cannot delete topic', e.message, 'error');
-    }
+  const toggleTopicCompletion = topic => {
+    if (!activeBatch || !canEditProgress) return undefined;
+    return runRowAction(`topic-${topic.id}`, async () => {
+      const existing = progressMap.get(String(topic.id));
+      try {
+        if (existing) {
+          await api(`/syllabus-progress/${existing.id}/`, {
+            method: 'PATCH',
+            body: JSON.stringify({ completed: !existing.completed }),
+          });
+        } else {
+          await api('/syllabus-progress/', {
+            method: 'POST',
+            body: JSON.stringify({
+              topic: topic.id,
+              batch: activeBatch.id,
+              completed: true,
+            }),
+          });
+        }
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error updating progress', e.message, 'error');
+      }
+    });
+  };
+
+  const deleteTopic = topic => {
+    if (!window.confirm(`Delete syllabus topic "${topic.title}"?`)) return undefined;
+    return runRowAction(`topic-del-${topic.id}`, async () => {
+      try {
+        await api(`/syllabus-topics/${topic.id}/`, { method: 'DELETE' });
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Cannot delete topic', e.message, 'error');
+      }
+    });
   };
 
   return (
@@ -130,7 +139,7 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
           )}
         </div>
         {isManager && (
-          <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => setShowAddTopic(true)}>
+          <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { idemKeyRef.current = createIdempotencyKey(); setShowAddTopic(true); }}>
             <AppIcon name="plus" size={13} />Add syllabus topic
           </button>
         )}
@@ -172,7 +181,7 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
                     <button
                       type="button"
                       className={`btn btn-sm ${done ? 'btn-primary' : 'btn-outline-secondary'}`}
-                      disabled={!canEditProgress}
+                      disabled={!canEditProgress || isRowBusy(`topic-${topic.id}`)}
                       onClick={() => toggleTopicCompletion(topic)}
                     >
                       {done ? '✓ Covered' : 'Mark covered'}
@@ -223,7 +232,8 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
   const [selectedAssessment, setSelectedAssessment] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [courseFilter, setCourseFilter] = useState('ALL');
-  const [saving, setSaving] = useState(false);
+  const [saving, runLocked] = useSubmitLock();
+  const idemKeyRef = useRef('');
 
   const filtered = useMemo(
     () => (assessments || []).filter(a => courseFilter === 'ALL' || String(a.course) === String(courseFilter)),
@@ -238,56 +248,57 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
   const createAssessment = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setSaving(true);
-    try {
-      await api('/assessments/', {
-        method: 'POST',
-        body: JSON.stringify({
-          course: Number(form.get('course')),
-          module: form.get('module') ? Number(form.get('module')) : null,
-          batch: form.get('batch') ? Number(form.get('batch')) : null,
-          title: String(form.get('title') || '').trim(),
-          kind: form.get('kind') || 'TEST',
-          max_marks: Number(form.get('max_marks') || 100),
-          passing_marks: Number(form.get('passing_marks') || 40),
-          held_on: form.get('held_on'),
-        }),
-      });
-      notifyToast?.('Assessment created', 'Test/exam is ready for grading.');
-      setShowCreateModal(false);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await runLocked(async () => {
+      try {
+        await api('/assessments/', {
+          method: 'POST',
+          headers: idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
+          body: JSON.stringify({
+            course: Number(form.get('course')),
+            module: form.get('module') ? Number(form.get('module')) : null,
+            batch: form.get('batch') ? Number(form.get('batch')) : null,
+            title: String(form.get('title') || '').trim(),
+            kind: form.get('kind') || 'TEST',
+            max_marks: Number(form.get('max_marks') || 100),
+            passing_marks: Number(form.get('passing_marks') || 40),
+            held_on: form.get('held_on'),
+          }),
+        });
+        idemKeyRef.current = '';
+        notifyToast?.('Assessment created', 'Test/exam is ready for grading.');
+        setShowCreateModal(false);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error', e.message, 'error');
+      }
+    });
   };
 
   const saveScore = async event => {
     event.preventDefault();
     if (!selectedAssessment) return;
-    const form = new FormData(event.currentTarget);
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
     const stuId = Number(form.get('student'));
     const existing = assessmentScores.find(s => Number(s.student) === stuId);
-    setSaving(true);
-    try {
-      await api(existing ? `/assessment-scores/${existing.id}/` : '/assessment-scores/', {
-        method: existing ? 'PATCH' : 'POST',
-        body: JSON.stringify({
-          assessment: selectedAssessment.id,
-          student: stuId,
-          marks_obtained: Number(form.get('marks_obtained')),
-          remarks: String(form.get('remarks') || '').trim(),
-        }),
-      });
-      notifyToast?.('Marks saved', 'Student score updated.');
-      event.currentTarget.reset();
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error saving marks', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await runLocked(async () => {
+      try {
+        await api(existing ? `/assessment-scores/${existing.id}/` : '/assessment-scores/', {
+          method: existing ? 'PATCH' : 'POST',
+          body: JSON.stringify({
+            assessment: selectedAssessment.id,
+            student: stuId,
+            marks_obtained: Number(form.get('marks_obtained')),
+            remarks: String(form.get('remarks') || '').trim(),
+          }),
+        });
+        notifyToast?.('Marks saved', 'Student score updated.');
+        formEl.reset();
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error saving marks', e.message, 'error');
+      }
+    });
   };
 
   return (
@@ -300,7 +311,7 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
           </ThemedSelect>
         </div>
         {canManage && (
-          <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => setShowCreateModal(true)}>
+          <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { idemKeyRef.current = createIdempotencyKey(); setShowCreateModal(true); }}>
             <AppIcon name="plus" size={13} />Create exam / test
           </button>
         )}

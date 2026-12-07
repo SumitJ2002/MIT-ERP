@@ -6,6 +6,7 @@ import {
   AppIcon,
   AttendanceFilterControl,
   AttendanceStatusControl,
+  FloatingPopover,
   RecordsSkeleton,
   SwipeModalBackdrop,
   ThemedSelect,
@@ -21,7 +22,6 @@ import {
   getBatchStatusMeta,
   getSessionStatusMeta,
   summarizeAttendanceStatuses,
-  useDismissOnOutsideClick,
   useTodayIso,
   useWindowedItems,
 } from './shared';
@@ -681,8 +681,6 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
   const debouncedSearch = useDebouncedValue(search, 220);
   const q = debouncedSearch.trim().toLowerCase();
 
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-
   const batchGroupMap = new Map();
 
   for (const batch of batches || []) {
@@ -872,8 +870,13 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
           <AppIcon name="filter" size={14} />
           Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
         </button>
-        {filterOpen && (
-          <div className="ses-filter-popover" role="region" aria-label="Attendance table filters">
+        <FloatingPopover
+          open={filterOpen}
+          anchorRef={filterWrapRef}
+          onClose={() => setFilterOpen(false)}
+          ariaLabel="Attendance table filters"
+          width={290}
+        >
             <div className="d-flex align-items-center justify-content-between mb-2">
               <strong style={{ fontSize: 13 }}>Filter &amp; sort attendance</strong>
               {activeFilterCount > 0 && (
@@ -938,8 +941,7 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
                 <button type="button" className={`btn btn-sm flex-fill ${sortOrder === 'asc' ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setSortOrder('asc')}>Oldest first ↑</button>
               </div>
             </div>
-          </div>
-        )}
+        </FloatingPopover>
       </div>
       </div>
     </div>

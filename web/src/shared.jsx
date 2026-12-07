@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, readApiCache, writeApiCache } from './api';
 import { rafSchedule, useRafThrottle } from './timing';
@@ -266,7 +266,7 @@ export const ATTENDANCE_META = {
 export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, value, onChange }) {
   const wrapRef = useRef(null);
   const btnRefs = useRef({});
-  const [indicator, setIndicator] = useState({ left: 0, width: 0, ready: false });
+  const [indicator, setIndicator] = useState({ left: 0, top: 0, width: 0, height: 0, ready: false });
 
   useEffect(() => {
     function syncIndicator() {
@@ -276,11 +276,17 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
         return;
       }
       const nextLeft = btn.offsetLeft;
+      const nextTop = btn.offsetTop;
       const nextWidth = btn.offsetWidth;
+      const nextHeight = btn.offsetHeight;
       setIndicator(prev => (
-        prev.ready && prev.left === nextLeft && prev.width === nextWidth
+        prev.ready
+        && prev.left === nextLeft
+        && prev.top === nextTop
+        && prev.width === nextWidth
+        && prev.height === nextHeight
           ? prev
-          : { left: nextLeft, width: nextWidth, ready: true }
+          : { left: nextLeft, top: nextTop, width: nextWidth, height: nextHeight, ready: true }
       ));
     }
     syncIndicator();
@@ -300,7 +306,11 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
         <span
           className="ses-tab-indicator"
           aria-hidden="true"
-          style={{ transform: `translateX(${indicator.left}px)`, width: `${indicator.width}px` }}
+          style={{
+            transform: `translate(${indicator.left}px, ${indicator.top}px)`,
+            width: `${indicator.width}px`,
+            height: `${indicator.height}px`,
+          }}
         />
       )}
       {tabs.map(tab => {
@@ -844,14 +854,48 @@ export function buildFeeFilterContext({
   };
 }
 
-export function useDismissOnOutsideClick(ref, open, onClose) {
+export function useSubmitLock() {
+  const lockRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const runLocked = useCallback(async fn => {
+    if (lockRef.current) return undefined;
+    lockRef.current = true;
+    setSaving(true);
+    try {
+      return await fn();
+    } finally {
+      lockRef.current = false;
+      setSaving(false);
+    }
+  }, []);
+  return [saving, runLocked];
+}
+
+export function useRowActionLock() {
+  const pendingRef = useRef(new Set());
+  const [pendingKeys, setPendingKeys] = useState([]);
+  const runKeyed = useCallback(async (key, fn) => {
+    const normalized = String(key);
+    if (pendingRef.current.has(normalized)) return undefined;
+    pendingRef.current.add(normalized);
+    setPendingKeys(Array.from(pendingRef.current));
+    try {
+      return await fn();
+    } finally {
+      pendingRef.current.delete(normalized);
+      setPendingKeys(Array.from(pendingRef.current));
+    }
+  }, []);
+  return [key => pendingKeys.includes(String(key)), runKeyed];
+}
+
+export function useDismissOnOutsideClick(ref, open, onClose, extraRef = null) {
   useEffect(() => {
     if (!open) return undefined;
     const handlePointerDown = event => {
       if (event.target?.closest?.('[data-portal-dropdown="true"]')) return;
-      if (ref.current && !ref.current.contains(event.target)) {
-        onClose();
-      }
+      if (ref.current?.contains(event.target) || extraRef?.current?.contains(event.target)) return;
+      onClose();
     };
     const handleKeyDown = event => {
       if (event.key === 'Escape') onClose();
@@ -862,7 +906,130 @@ export function useDismissOnOutsideClick(ref, open, onClose) {
       document.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, ref, onClose]);
+  }, [open, ref, extraRef, onClose]);
+}
+
+function getFloatingViewportBounds(trigger) {
+  const rect = trigger.getBoundingClientRect();
+  const inModal = Boolean(trigger.closest('.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop'));
+  const viewportH = window.innerHeight;
+  const viewportW = document.documentElement?.clientWidth || window.innerWidth;
+  const topbarRect = inModal ? null : document.querySelector('.topbar')?.getBoundingClientRect();
+  const topFloor = topbarRect ? Math.max(12, Math.round(topbarRect.bottom) + 6) : 12;
+  const bottomNavRect = inModal ? null : document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
+  const bottomInset = bottomNavRect && bottomNavRect.height > 0
+    ? Math.max(12, Math.round(viewportH - bottomNavRect.top) + 10)
+    : 12;
+  const bottomCeiling = viewportH - bottomInset;
+  return { rect, inModal, viewportH, viewportW, topFloor, bottomInset, bottomCeiling };
+}
+
+function useFloatingPosition(open, getTrigger, floatingRef, computeStyle) {
+  const [style, setStyle] = useState(null);
+
+  useLayoutEffect(() => {
+    if (!open || typeof window === 'undefined') {
+      setStyle(null);
+      return undefined;
+    }
+
+    const updatePosition = () => {
+      const trigger = getTrigger();
+      if (!trigger) return;
+      const bounds = getFloatingViewportBounds(trigger);
+      const nextStyle = computeStyle(bounds, trigger, floatingRef.current);
+      setStyle(prev => (
+        prev
+        && prev.top === nextStyle.top
+        && prev.bottom === nextStyle.bottom
+        && prev.left === nextStyle.left
+        && prev.width === nextStyle.width
+        && prev.maxHeight === nextStyle.maxHeight
+        && prev.zIndex === nextStyle.zIndex
+        && prev.transformOrigin === nextStyle.transformOrigin
+          ? prev
+          : nextStyle
+      ));
+    };
+
+    updatePosition();
+    const rafId = requestAnimationFrame(updatePosition);
+    const schedulePosition = rafSchedule(updatePosition);
+    const handleScroll = event => {
+      if (floatingRef.current && floatingRef.current.contains(event.target)) return;
+      schedulePosition();
+    };
+    window.addEventListener('resize', schedulePosition, { passive: true });
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      schedulePosition.cancel();
+      window.removeEventListener('resize', schedulePosition);
+      window.removeEventListener('scroll', handleScroll, { capture: true });
+    };
+  }, [open]);
+
+  return style;
+}
+
+export function FloatingPopover({
+  open,
+  anchorRef,
+  onClose,
+  className = '',
+  ariaLabel,
+  width = 300,
+  children,
+}) {
+  const popoverRef = useRef(null);
+  useDismissOnOutsideClick(anchorRef, open, onClose, popoverRef);
+
+  const popoverStyle = useFloatingPosition(
+    open,
+    () => anchorRef.current?.querySelector('button, [aria-expanded]') || anchorRef.current,
+    popoverRef,
+    (bounds, _trigger, popNode) => {
+      const popWidth = Math.min(width, Math.max(220, bounds.viewportW - 24));
+      const left = Math.max(12, Math.min(Math.round(bounds.rect.right - popWidth), bounds.viewportW - popWidth - 12));
+      const spaceBelow = bounds.bottomCeiling - bounds.rect.bottom - 8;
+      const spaceAbove = bounds.rect.top - bounds.topFloor - 8;
+      const measuredHeight = popNode?.scrollHeight || 0;
+      const neededHeight = measuredHeight > 0 ? Math.min(measuredHeight + 6, 320) : 240;
+      const placeAbove = spaceBelow < neededHeight && spaceAbove > spaceBelow;
+      const availableHeight = placeAbove ? spaceAbove : spaceBelow;
+      const maxHeight = Math.max(140, Math.min(620, Math.floor(availableHeight)));
+      const anchorOnLeft = left >= bounds.rect.left - 2;
+      return {
+        position: 'fixed',
+        boxSizing: 'border-box',
+        top: placeAbove ? 'auto' : Math.max(bounds.topFloor, Math.round(bounds.rect.bottom + 8)),
+        bottom: placeAbove ? Math.max(bounds.bottomInset, Math.round(bounds.viewportH - bounds.rect.top + 8)) : 'auto',
+        left,
+        right: 'auto',
+        width: popWidth,
+        maxWidth: bounds.viewportW - 24,
+        maxHeight,
+        zIndex: bounds.inModal ? 1250 : 1055,
+        margin: 0,
+        transformOrigin: `${placeAbove ? 'bottom' : 'top'} ${anchorOnLeft ? 'left' : 'right'}`,
+      };
+    },
+  );
+
+  if (!open) return null;
+  const node = (
+    <div
+      ref={popoverRef}
+      data-floating-popover="true"
+      className={`ses-filter-popover is-portal ${className}`.trim()}
+      style={popoverStyle || { visibility: 'hidden' }}
+      role="region"
+      aria-label={ariaLabel}
+    >
+      {children}
+    </div>
+  );
+  return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 }
 
 export function AttendanceFilterControl({
@@ -888,8 +1055,6 @@ export function AttendanceFilterControl({
   const [filterOpen, setFilterOpen] = useState(false);
   const filterWrapRef = useRef(null);
 
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-
   return (
     <div className="ses-filter-wrap" ref={filterWrapRef}>
       <button
@@ -901,8 +1066,13 @@ export function AttendanceFilterControl({
         <AppIcon name="filter" size={14} />
         Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </button>
-      {filterOpen && (
-        <div className="ses-filter-popover" role="region" aria-label={ariaLabel}>
+      <FloatingPopover
+        open={filterOpen}
+        anchorRef={filterWrapRef}
+        onClose={() => setFilterOpen(false)}
+        ariaLabel={ariaLabel}
+        width={300}
+      >
           <div className="d-flex align-items-center justify-content-between mb-2">
             <strong style={{ fontSize: 13 }}>{title}</strong>
             {activeFilterCount > 0 && (
@@ -966,8 +1136,7 @@ export function AttendanceFilterControl({
               </ThemedSelect>
             </div>
           )}
-        </div>
-      )}
+      </FloatingPopover>
     </div>
   );
 }
@@ -1015,8 +1184,6 @@ export function CalendarDateFilter({ value, onChange, dates = [], ariaLabel = 'F
   const [panelView, setPanelView] = useState(() => (filter.mode === 'ALL' ? 'DAY' : filter.mode));
   const [cursor, setCursor] = useState(() => ({ year: filter.year || todayYear, month: filter.month || todayMonth }));
   const wrapRef = useRef(null);
-
-  useDismissOnOutsideClick(wrapRef, open, () => setOpen(false));
 
   const dayCounts = {};
   const monthCounts = {};
@@ -1083,8 +1250,14 @@ export function CalendarDateFilter({ value, onChange, dates = [], ariaLabel = 'F
         <AppIcon name="calendar" size={14} />
         {buttonLabel}
       </button>
-      {open && (
-        <div className="ses-filter-popover ses-cal-popover" role="region" aria-label={ariaLabel}>
+      <FloatingPopover
+        open={open}
+        anchorRef={wrapRef}
+        onClose={() => setOpen(false)}
+        className="ses-cal-popover"
+        ariaLabel={ariaLabel}
+        width={308}
+      >
           <div className="d-flex align-items-center justify-content-between mb-2">
             <strong style={{ fontSize: 13 }}>Date filter</strong>
             {filter.mode !== 'ALL' && (
@@ -1243,8 +1416,7 @@ export function CalendarDateFilter({ value, onChange, dates = [], ariaLabel = 'F
               </div>
             </>
           )}
-        </div>
-      )}
+      </FloatingPopover>
     </div>
   );
 }
@@ -1474,80 +1646,33 @@ export function PwaBanners({ pwa }) {
 }
 
 export function useFloatingMenuStyle(open, triggerRef, menuRef) {
-  const [menuStyle, setMenuStyle] = useState(null);
-
-  useLayoutEffect(() => {
-    if (!open || typeof window === 'undefined') {
-      setMenuStyle(null);
-      return undefined;
-    }
-
-    const updatePosition = () => {
-      const trigger = triggerRef.current;
-      if (!trigger) return;
-      const rect = trigger.getBoundingClientRect();
-      const inModal = Boolean(trigger.closest('.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop'));
-      const topbarRect = inModal ? null : document.querySelector('.topbar')?.getBoundingClientRect();
-      const topFloor = topbarRect ? Math.max(12, Math.round(topbarRect.bottom) + 6) : 12;
-      const viewportH = window.innerHeight;
-      const viewportW = document.documentElement?.clientWidth || window.innerWidth;
-      const spaceBelow = viewportH - rect.bottom - 12;
-      const spaceAbove = rect.top - topFloor - 6;
-      const measuredMenuHeight = menuRef.current?.scrollHeight || 0;
-      const neededHeight = measuredMenuHeight > 0 ? Math.min(measuredMenuHeight + 6, 180) : 110;
-      const placeAbove = spaceBelow < neededHeight && spaceAbove > spaceBelow;
-      const availableHeight = placeAbove ? spaceAbove : spaceBelow;
-      const maxHeight = Math.max(96, Math.min(340, Math.floor(availableHeight)));
-      const menuWidth = Math.min(Math.max(rect.width, 190), viewportW - 24);
-      const left = Math.max(12, Math.min(rect.left, viewportW - menuWidth - 12));
-      const baseTop = Math.round(rect.bottom + 6);
-
-      const nextStyle = {
-        position: 'fixed',
-        boxSizing: 'border-box',
-        top: placeAbove ? 'auto' : Math.max(inModal ? 12 : Math.max(12, Math.round(topbarRect?.bottom || 0)), baseTop),
-        bottom: placeAbove ? Math.max(12, Math.round(viewportH - rect.top + 6)) : 'auto',
-        left,
-        right: 'auto',
-        width: menuWidth,
-        minWidth: menuWidth,
-        maxWidth: viewportW - 24,
-        maxHeight,
-        zIndex: inModal ? 1090 : 80,
-        margin: 0,
-        transformOrigin: placeAbove ? 'bottom left' : 'top left',
-      };
-      setMenuStyle(prev => (
-        prev
-        && prev.top === nextStyle.top
-        && prev.bottom === nextStyle.bottom
-        && prev.left === nextStyle.left
-        && prev.width === nextStyle.width
-        && prev.maxHeight === nextStyle.maxHeight
-        && prev.transformOrigin === nextStyle.transformOrigin
-          ? prev
-          : nextStyle
-      ));
+  return useFloatingPosition(open, () => triggerRef.current, menuRef, (bounds, trigger, menuNode) => {
+    const spaceBelow = bounds.bottomCeiling - bounds.rect.bottom - 6;
+    const spaceAbove = bounds.rect.top - bounds.topFloor - 6;
+    const measuredMenuHeight = menuNode?.scrollHeight || 0;
+    const neededHeight = measuredMenuHeight > 0 ? Math.min(measuredMenuHeight + 6, 180) : 110;
+    const placeAbove = spaceBelow < neededHeight && spaceAbove > spaceBelow;
+    const availableHeight = placeAbove ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(88, Math.min(340, Math.floor(availableHeight)));
+    const menuWidth = Math.min(Math.max(bounds.rect.width, 190), bounds.viewportW - 24);
+    const left = Math.max(12, Math.min(Math.round(bounds.rect.left), bounds.viewportW - menuWidth - 12));
+    const inPopover = Boolean(trigger.closest('[data-floating-popover="true"]'));
+    return {
+      position: 'fixed',
+      boxSizing: 'border-box',
+      top: placeAbove ? 'auto' : Math.max(bounds.topFloor, Math.round(bounds.rect.bottom + 6)),
+      bottom: placeAbove ? Math.max(bounds.bottomInset, Math.round(bounds.viewportH - bounds.rect.top + 6)) : 'auto',
+      left,
+      right: 'auto',
+      width: menuWidth,
+      minWidth: menuWidth,
+      maxWidth: bounds.viewportW - 24,
+      maxHeight,
+      zIndex: bounds.inModal ? 1290 : inPopover ? 1075 : 1050,
+      margin: 0,
+      transformOrigin: placeAbove ? 'bottom left' : 'top left',
     };
-
-    updatePosition();
-    const rafId = requestAnimationFrame(updatePosition);
-    const schedulePosition = rafSchedule(updatePosition);
-    const handleScroll = event => {
-      if (menuRef.current && menuRef.current.contains(event.target)) return;
-      schedulePosition();
-    };
-    window.addEventListener('resize', schedulePosition, { passive: true });
-    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
-    return () => {
-      cancelAnimationFrame(rafId);
-      schedulePosition.cancel();
-      window.removeEventListener('resize', schedulePosition);
-      window.removeEventListener('scroll', handleScroll, { capture: true });
-    };
-  }, [open, triggerRef, menuRef]);
-
-  return menuStyle;
+  });
 }
 
 export function ThemedSelect({ name, value, defaultValue, onChange, required = false, multiple = false, disabled = false, children }) {

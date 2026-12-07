@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { api, fetchPaginatedPage, invalidateApiCache } from './api';
+import { api, createIdempotencyKey, fetchPaginatedPage, invalidateApiCache } from './api';
 import { usePwa } from './pwa';
 import { throttle, useDebouncedCallback, useRafThrottle } from './timing';
 import {
@@ -177,6 +177,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const actionLockRef = useRef(false);
+  const createIdempotencyKeyRef = useRef('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [credentialSaving, setCredentialSaving] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -1202,6 +1203,7 @@ export default function App() {
   async function openStudentForm(student = null, options = {}) {
     const { enrollNew = false, targetEnrollmentId = '', enquiry = null } = options || {};
     const enrollMode = !student || Boolean(enrollNew);
+    createIdempotencyKeyRef.current = !student ? createIdempotencyKey() : '';
     setConvertingEnquiry(!student && enquiry ? enquiry : null);
     setEditingStudent(student);
     setEditingStudentEnrollments([]);
@@ -1317,7 +1319,12 @@ export default function App() {
         data.account_password = credentials.password;
       }
       try {
-        const savedStudent = await api(editingStudent ? `/students/${editingStudent.id}/` : '/students/', { method: editingStudent ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+        const savedStudent = await api(editingStudent ? `/students/${editingStudent.id}/` : '/students/', {
+          method: editingStudent ? 'PATCH' : 'POST',
+          headers: !editingStudent && createIdempotencyKeyRef.current ? { 'X-Idempotency-Key': createIdempotencyKeyRef.current } : undefined,
+          body: JSON.stringify(data),
+        });
+        createIdempotencyKeyRef.current = '';
         if (!editingStudent && convertingEnquiry?.id && savedStudent?.id) {
           try {
             await api(`/enquiries/${convertingEnquiry.id}/convert/`, { method: 'POST', body: JSON.stringify({ student_id: savedStudent.id }) });
@@ -1353,6 +1360,7 @@ export default function App() {
   }
 
   function openFacultyForm(faculty = null) {
+    createIdempotencyKeyRef.current = faculty ? '' : createIdempotencyKey();
     setEditingFaculty(faculty);
     setError('');
     setShowFacultyForm(true);
@@ -1374,7 +1382,12 @@ export default function App() {
         data.account_password = credentials.password;
       }
       try {
-        await api(path, { method: editingFaculty ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+        await api(path, {
+          method: editingFaculty ? 'PATCH' : 'POST',
+          headers: !editingFaculty && createIdempotencyKeyRef.current ? { 'X-Idempotency-Key': createIdempotencyKeyRef.current } : undefined,
+          body: JSON.stringify(data),
+        });
+        createIdempotencyKeyRef.current = '';
         if (credentials) rememberCredentials({ ...credentials, person: data.name, type: 'Faculty' });
         notifyToast(editingFaculty ? 'Faculty updated' : 'Faculty added', `${data.name} ${editingFaculty ? 'has been updated' : 'was added to the faculty list'}.`);
         setShowFacultyForm(false); setEditingFaculty(null);
@@ -1396,6 +1409,7 @@ export default function App() {
 
   function openStaffForm(staffMember = null) {
     const parsed = staffMember ? String(staffMember.designation || '').split(',').map(s => s.trim()).filter(Boolean) : [];
+    createIdempotencyKeyRef.current = staffMember ? '' : createIdempotencyKey();
     setEditingStaff(staffMember);
     setStaffDesignations(parsed.length ? parsed : ['Admissions Manager']);
     setError('');
@@ -1420,7 +1434,12 @@ export default function App() {
         data.account_password = credentials.password;
       }
       try {
-        const saved = await api(path, { method: editingStaff ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+        const saved = await api(path, {
+          method: editingStaff ? 'PATCH' : 'POST',
+          headers: !editingStaff && createIdempotencyKeyRef.current ? { 'X-Idempotency-Key': createIdempotencyKeyRef.current } : undefined,
+          body: JSON.stringify(data),
+        });
+        createIdempotencyKeyRef.current = '';
         if (credentials) rememberCredentials({ ...credentials, username: saved.username || credentials.username, person: data.name, type: 'Managing Staff' });
         notifyToast(editingStaff ? 'Staff profile updated' : 'Managing staff added', `${data.name} ${editingStaff ? 'has been updated' : 'was added with operational access'}.`);
         setShowStaffForm(false); setEditingStaff(null);
@@ -1564,6 +1583,7 @@ export default function App() {
       ? (targetKind === 'session' ? 'Sessions' : 'Batches')
       : (targetKind === 'payment' ? 'Payments' : section);
     setRecordFormKind(targetKind);
+    createIdempotencyKeyRef.current = createIdempotencyKey();
     setEditingPayment(null);
     setError('');
     setEditingDepartment(null);
@@ -1895,7 +1915,12 @@ export default function App() {
         if (packageFormIsDefault) delete data.fee;
         else data.fee = data.fee !== undefined && data.fee !== '' ? Number(data.fee) : 0;
         try {
-          await api(editingPackage ? `/module-packages/${editingPackage.id}/` : '/module-packages/', { method: editingPackage ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+          await api(editingPackage ? `/module-packages/${editingPackage.id}/` : '/module-packages/', {
+            method: editingPackage ? 'PATCH' : 'POST',
+            headers: !editingPackage && createIdempotencyKeyRef.current ? { 'X-Idempotency-Key': createIdempotencyKeyRef.current } : undefined,
+            body: JSON.stringify(data),
+          });
+          createIdempotencyKeyRef.current = '';
           setShowRecordForm(false);
           setEditingPackage(null);
           const pkgRes = await fetchAllPages('/module-packages/', { force: true });
@@ -1939,7 +1964,9 @@ export default function App() {
           const newNames = [...new Set(names)].filter(name => !existingNames.has(name.toLowerCase()));
           if (!newNames.length) { setError('These modules already exist in this course.'); return; }
           const start = modules.length + 1;
-          await Promise.all(newNames.map((name, index) => api('/modules/', { method: 'POST', body: JSON.stringify({ course: data.course, name, position: start + index }) })));
+          const batchKey = createIdempotencyKeyRef.current || createIdempotencyKey();
+          await Promise.all(newNames.map((name, index) => api('/modules/', { method: 'POST', headers: { 'X-Idempotency-Key': `${batchKey}-${index}` }, body: JSON.stringify({ course: data.course, name, position: start + index }) })));
+          createIdempotencyKeyRef.current = '';
           setShowRecordForm(false);
           const result = await fetchAllPages('/modules/'); setItems(result);
           notifyToast('Modules created', `${newNames.length} module${newNames.length === 1 ? '' : 's'} added to the course.`);
@@ -1953,8 +1980,10 @@ export default function App() {
         const editingSessionRecord = formSection === 'Sessions' && editingSession;
         const editingFee = formSection === 'Fees' && editingFeeRecord;
         const editingPay = formSection === 'Payments' && editingPayment;
+        const isUpdateRecord = Boolean(editing || editingCourseRecord || editingBatchRecord || editingSessionRecord || editingFee || editingPay);
         const resource = formSection === 'Sessions' ? 'sessions' : formSection === 'Batches' ? 'batches' : formSection === 'Payments' ? 'payments' : apiResources[section];
-        await api(editing ? `/departments/${editingDepartment.id}/` : editingCourseRecord ? `/courses/${editingCourse.id}/` : editingBatchRecord ? `/batches/${editingBatch.id}/` : editingSessionRecord ? `/sessions/${editingSession.id}/` : editingFee ? `/fee-records/${editingFeeRecord.id}/` : editingPay ? `/payments/${editingPayment.id}/` : `/${resource}/`, { method: editing || editingCourseRecord || editingBatchRecord || editingSessionRecord || editingFee || editingPay ? 'PATCH' : 'POST', body: JSON.stringify(data) });
+        await api(editing ? `/departments/${editingDepartment.id}/` : editingCourseRecord ? `/courses/${editingCourse.id}/` : editingBatchRecord ? `/batches/${editingBatch.id}/` : editingSessionRecord ? `/sessions/${editingSession.id}/` : editingFee ? `/fee-records/${editingFeeRecord.id}/` : editingPay ? `/payments/${editingPayment.id}/` : `/${resource}/`, { method: isUpdateRecord ? 'PATCH' : 'POST', headers: !isUpdateRecord && createIdempotencyKeyRef.current ? { 'X-Idempotency-Key': createIdempotencyKeyRef.current } : undefined, body: JSON.stringify(data) });
+        if (!isUpdateRecord) createIdempotencyKeyRef.current = '';
         setShowRecordForm(false);
         setRecordFormKind(null);
         setEditingPayment(null);

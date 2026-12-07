@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.conf import settings
 from django.conf.urls.static import static
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.urls import include, path, re_path
 from django.views.static import serve as django_static_serve
 from rest_framework.routers import DefaultRouter
@@ -105,3 +105,17 @@ else:
     urlpatterns += [
         re_path(r"^media/(?P<path>.*)$", django_static_serve, {"document_root": settings.MEDIA_ROOT}),
     ]
+
+
+def spa_index_view(_request):
+    index_path = settings.FRONTEND_DIST_DIR / "index.html"
+    if index_path.is_file():
+        response = HttpResponse(index_path.read_text(encoding="utf-8"), content_type="text/html; charset=utf-8")
+        response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
+    return JsonResponse({"detail": "Frontend build not found. Run npm --prefix web run build or use the Vite dev server."}, status=404)
+
+
+urlpatterns += [
+    re_path(r"^(?!api/|admin/|static/|media/|assets/).*$", spa_index_view),
+]

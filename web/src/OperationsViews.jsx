@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api';
+import { api, createIdempotencyKey } from './api';
 import { useDebouncedValue } from './timing';
 import {
   ANNOUNCEMENT_KIND_META,
@@ -13,6 +13,8 @@ import {
   cardActionProps,
   formatRecordValue,
   isAnnouncementVisibleToRole,
+  useRowActionLock,
+  useSubmitLock,
 } from './shared';
 
 const ENQ_STATUS_META = {
@@ -41,7 +43,9 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
   const [bannerPreview, setBannerPreview] = useState('');
   const [clearBanner, setClearBanner] = useState(false);
   const [bannerCropState, setBannerCropState] = useState(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, runLocked] = useSubmitLock();
+  const [isRowBusy, runRowAction] = useRowActionLock();
+  const idemKeyRef = useRef('');
   const bannerObjectUrlRef = useRef('');
   const bannerCropObjectUrlRef = useRef('');
   const bannerInputRef = useRef(null);
@@ -81,6 +85,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
   const openForm = (record = null) => {
     revokeBannerPreviewUrl();
     revokeBannerCropUrl();
+    idemKeyRef.current = record ? '' : createIdempotencyKey();
     setEditing(record);
     setAudience(record?.audience || 'ALL');
     setBannerFile(null);
@@ -175,45 +180,48 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
       });
     }
 
-    setSaving(true);
-    try {
-      await api(editing ? `/announcements/${editing.id}/` : '/announcements/', {
-        method: editing ? 'PATCH' : 'POST',
-        body,
-      });
-      notifyToast?.(editing ? 'Notice updated' : 'Notice published', `${title} is now live.`);
-      revokeBannerPreviewUrl();
-      setShowModal(false);
-      setEditing(null);
-      setBannerFile(null);
-      setClearBanner(false);
-      setBannerPreview('');
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Could not save notice', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await runLocked(async () => {
+      try {
+        await api(editing ? `/announcements/${editing.id}/` : '/announcements/', {
+          method: editing ? 'PATCH' : 'POST',
+          body,
+          headers: !editing && idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
+        });
+        idemKeyRef.current = '';
+        notifyToast?.(editing ? 'Notice updated' : 'Notice published', `${title} is now live.`);
+        revokeBannerPreviewUrl();
+        setShowModal(false);
+        setEditing(null);
+        setBannerFile(null);
+        setClearBanner(false);
+        setBannerPreview('');
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Could not save notice', e.message, 'error');
+      }
+    });
   };
 
-  const togglePin = async item => {
+  const togglePin = item => runRowAction(`ann-pin-${item.id}`, async () => {
     try {
       await api(`/announcements/${item.id}/`, { method: 'PATCH', body: JSON.stringify({ is_pinned: !item.is_pinned }) });
       await onRefresh?.();
     } catch (e) {
       notifyToast?.('Error', e.message, 'error');
     }
-  };
+  });
 
-  const deleteItem = async item => {
-    if (!window.confirm(`Delete notice "${item.title}"?`)) return;
-    try {
-      await api(`/announcements/${item.id}/`, { method: 'DELETE' });
-      notifyToast?.('Notice deleted', `${item.title} was removed.`);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error', e.message, 'error');
-    }
+  const deleteItem = item => {
+    if (!window.confirm(`Delete notice "${item.title}"?`)) return undefined;
+    return runRowAction(`ann-del-${item.id}`, async () => {
+      try {
+        await api(`/announcements/${item.id}/`, { method: 'DELETE' });
+        notifyToast?.('Notice deleted', `${item.title} was removed.`);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error', e.message, 'error');
+      }
+    });
   };
 
   return (
@@ -273,9 +281,9 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                 </div>
                 {isManager && (
                   <div className="dir-card-actions" onClick={e => e.stopPropagation()}>
-                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => togglePin(item)}>{item.is_pinned ? 'Unpin' : 'Pin'}</button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" disabled={isRowBusy(`ann-pin-${item.id}`)} onClick={() => togglePin(item)}>{item.is_pinned ? 'Unpin' : 'Pin'}</button>
                     <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => openForm(item)}><AppIcon name="edit" size={13} />Edit</button>
-                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteItem(item)}><AppIcon name="trash" size={13} />Delete</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger button-icon" disabled={isRowBusy(`ann-del-${item.id}`)} onClick={() => deleteItem(item)}><AppIcon name="trash" size={13} />Delete</button>
                   </div>
                 )}
               </article>
@@ -404,7 +412,9 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
   const [selectedDept, setSelectedDept] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [saving, runLocked] = useSubmitLock();
+  const [isRowBusy, runRowAction] = useRowActionLock();
+  const idemKeyRef = useRef('');
   const debouncedSearch = useDebouncedValue(search, 180);
   const q = debouncedSearch.trim().toLowerCase();
 
@@ -417,6 +427,7 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
   const deptCourses = useMemo(() => (selectedDept ? courses.filter(c => String(c.department) === String(selectedDept)) : courses), [courses, selectedDept]);
 
   const openForm = (record = null) => {
+    idemKeyRef.current = record ? '' : createIdempotencyKey();
     setEditing(record);
     setSelectedDept(record?.department ? String(record.department) : '');
     setShowModal(true);
@@ -436,32 +447,35 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
       follow_up_date: form.get('follow_up_date') || null,
       notes: String(form.get('notes') || '').trim(),
     };
-    setSaving(true);
-    try {
-      await api(editing ? `/enquiries/${editing.id}/` : '/enquiries/', {
-        method: editing ? 'PATCH' : 'POST',
-        body: JSON.stringify(payload),
-      });
-      notifyToast?.(editing ? 'Enquiry updated' : 'Enquiry recorded', `${payload.name} saved.`);
-      setShowModal(false);
-      setEditing(null);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error saving enquiry', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await runLocked(async () => {
+      try {
+        await api(editing ? `/enquiries/${editing.id}/` : '/enquiries/', {
+          method: editing ? 'PATCH' : 'POST',
+          body: JSON.stringify(payload),
+          headers: !editing && idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
+        });
+        idemKeyRef.current = '';
+        notifyToast?.(editing ? 'Enquiry updated' : 'Enquiry recorded', `${payload.name} saved.`);
+        setShowModal(false);
+        setEditing(null);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error saving enquiry', e.message, 'error');
+      }
+    });
   };
 
-  const deleteEnquiry = async row => {
-    if (!window.confirm(`Delete enquiry for "${row.name}"?`)) return;
-    try {
-      await api(`/enquiries/${row.id}/`, { method: 'DELETE' });
-      notifyToast?.('Enquiry deleted', `${row.name} was removed.`);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error', e.message, 'error');
-    }
+  const deleteEnquiry = row => {
+    if (!window.confirm(`Delete enquiry for "${row.name}"?`)) return undefined;
+    return runRowAction(`enq-del-${row.id}`, async () => {
+      try {
+        await api(`/enquiries/${row.id}/`, { method: 'DELETE' });
+        notifyToast?.('Enquiry deleted', `${row.name} was removed.`);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error', e.message, 'error');
+      }
+    });
   };
 
   return (
@@ -511,7 +525,7 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
                     </button>
                   )}
                   <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => openForm(row)}><AppIcon name="edit" size={13} />Edit</button>
-                  <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteEnquiry(row)}><AppIcon name="trash" size={13} /></button>
+                  <button type="button" className="btn btn-sm btn-outline-danger button-icon" disabled={isRowBusy(`enq-del-${row.id}`)} onClick={() => deleteEnquiry(row)}><AppIcon name="trash" size={13} /></button>
                 </div>
               </article>
             );
@@ -590,77 +604,81 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [reviewingReport, setReviewingReport] = useState(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, runLocked] = useSubmitLock();
+  const [isRowBusy, runRowAction] = useRowActionLock();
+  const idemKeyRef = useRef('');
 
   const createTask = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setSaving(true);
-    try {
-      await api('/faculty-tasks/', {
-        method: 'POST',
-        body: JSON.stringify({
-          faculty: Number(form.get('faculty')),
-          batch: form.get('batch') ? Number(form.get('batch')) : null,
-          title: String(form.get('title') || '').trim(),
-          details: String(form.get('details') || '').trim(),
-          due_date: form.get('due_date') || null,
-        }),
-      });
-      notifyToast?.('Task assigned', 'Faculty task saved.');
-      setShowTaskModal(false);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await runLocked(async () => {
+      try {
+        await api('/faculty-tasks/', {
+          method: 'POST',
+          headers: idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
+          body: JSON.stringify({
+            faculty: Number(form.get('faculty')),
+            batch: form.get('batch') ? Number(form.get('batch')) : null,
+            title: String(form.get('title') || '').trim(),
+            details: String(form.get('details') || '').trim(),
+            due_date: form.get('due_date') || null,
+          }),
+        });
+        idemKeyRef.current = '';
+        notifyToast?.('Task assigned', 'Faculty task saved.');
+        setShowTaskModal(false);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error', e.message, 'error');
+      }
+    });
   };
 
-  const updateTaskStatus = async (task, nextStatus) => {
+  const updateTaskStatus = (task, nextStatus) => runRowAction(`task-${task.id}`, async () => {
     try {
       await api(`/faculty-tasks/${task.id}/`, { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) });
       await onRefresh?.();
     } catch (e) {
       notifyToast?.('Error', e.message, 'error');
     }
-  };
+  });
 
   const saveReport = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setSaving(true);
-    try {
-      if (reviewingReport) {
-        await api(`/faculty-reports/${reviewingReport.id}/`, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            status: 'REVIEWED',
-            admin_remarks: String(form.get('admin_remarks') || '').trim(),
-          }),
-        });
-        notifyToast?.('Report reviewed', 'Review remarks saved.');
-      } else {
-        await api('/faculty-reports/', {
-          method: 'POST',
-          body: JSON.stringify({
-            batch: form.get('batch') ? Number(form.get('batch')) : null,
-            period_start: form.get('period_start'),
-            period_end: form.get('period_end'),
-            details: String(form.get('details') || '').trim(),
-            status: form.get('status') || 'SUBMITTED',
-          }),
-        });
-        notifyToast?.('Report submitted', 'Faculty report recorded.');
+    await runLocked(async () => {
+      try {
+        if (reviewingReport) {
+          await api(`/faculty-reports/${reviewingReport.id}/`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              status: 'REVIEWED',
+              admin_remarks: String(form.get('admin_remarks') || '').trim(),
+            }),
+          });
+          notifyToast?.('Report reviewed', 'Review remarks saved.');
+        } else {
+          await api('/faculty-reports/', {
+            method: 'POST',
+            headers: idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
+            body: JSON.stringify({
+              batch: form.get('batch') ? Number(form.get('batch')) : null,
+              period_start: form.get('period_start'),
+              period_end: form.get('period_end'),
+              details: String(form.get('details') || '').trim(),
+              status: form.get('status') || 'SUBMITTED',
+            }),
+          });
+          idemKeyRef.current = '';
+          notifyToast?.('Report submitted', 'Faculty report recorded.');
+        }
+        setShowReportModal(false);
+        setReviewingReport(null);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error', e.message, 'error');
       }
-      setShowReportModal(false);
-      setReviewingReport(null);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (
@@ -677,12 +695,12 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
         />
         <div className="d-flex gap-2">
           {subTab === 'tasks' && isManager && (
-            <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => setShowTaskModal(true)}>
+            <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { idemKeyRef.current = createIdempotencyKey(); setShowTaskModal(true); }}>
               <AppIcon name="plus" size={13} />Assign task
             </button>
           )}
           {subTab === 'reports' && userRole === 'FACULTY' && (
-            <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { setReviewingReport(null); setShowReportModal(true); }}>
+            <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { idemKeyRef.current = createIdempotencyKey(); setReviewingReport(null); setShowReportModal(true); }}>
               <AppIcon name="plus" size={13} />Submit report
             </button>
           )}
@@ -706,8 +724,8 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
                 {t.details && <p className="dir-card-desc mb-0">{t.details}</p>}
                 {t.due_date && <small className="muted">Due {formatRecordValue('date', t.due_date)}</small>}
                 <div className="dir-card-actions">
-                  {t.status !== 'IN_PROGRESS' && <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => updateTaskStatus(t, 'IN_PROGRESS')}>In progress</button>}
-                  {t.status !== 'DONE' && <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => updateTaskStatus(t, 'DONE')}>Mark done</button>}
+                  {t.status !== 'IN_PROGRESS' && <button type="button" className="btn btn-sm btn-outline-primary" disabled={isRowBusy(`task-${t.id}`)} onClick={() => updateTaskStatus(t, 'IN_PROGRESS')}>In progress</button>}
+                  {t.status !== 'DONE' && <button type="button" className="btn btn-sm btn-outline-primary" disabled={isRowBusy(`task-${t.id}`)} onClick={() => updateTaskStatus(t, 'DONE')}>Mark done</button>}
                 </div>
               </article>
             ))}
@@ -814,7 +832,9 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
 export function LeaveRequestsView({ items = [], batches = [], userRole, onRefresh, notifyToast }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, runLocked] = useSubmitLock();
+  const [isRowBusy, runRowAction] = useRowActionLock();
+  const idemKeyRef = useRef('');
   const canApply = ['STUDENT', 'FACULTY'].includes(userRole);
   const canReview = ['ADMIN', 'STAFF', 'FACULTY'].includes(userRole);
 
@@ -823,40 +843,43 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
   const submitLeave = async event => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setSaving(true);
-    try {
-      await api('/leave-requests/', {
-        method: 'POST',
-        body: JSON.stringify({
-          batch: form.get('batch') ? Number(form.get('batch')) : null,
-          start_date: form.get('start_date'),
-          end_date: form.get('end_date'),
-          reason: String(form.get('reason') || '').trim(),
-        }),
-      });
-      notifyToast?.('Leave request submitted', 'Pending review by management.');
-      setShowModal(false);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Error', e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+    await runLocked(async () => {
+      try {
+        await api('/leave-requests/', {
+          method: 'POST',
+          headers: idemKeyRef.current ? { 'X-Idempotency-Key': idemKeyRef.current } : undefined,
+          body: JSON.stringify({
+            batch: form.get('batch') ? Number(form.get('batch')) : null,
+            start_date: form.get('start_date'),
+            end_date: form.get('end_date'),
+            reason: String(form.get('reason') || '').trim(),
+          }),
+        });
+        idemKeyRef.current = '';
+        notifyToast?.('Leave request submitted', 'Pending review by management.');
+        setShowModal(false);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Error', e.message, 'error');
+      }
+    });
   };
 
-  const handleReview = async (row, decision) => {
+  const handleReview = (row, decision) => {
     const notes = window.prompt(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} leave for ${row.requester_name}? Optional note:`, '') ?? null;
-    if (notes === null) return;
-    try {
-      await api(`/leave-requests/${row.id}/review/`, {
-        method: 'POST',
-        body: JSON.stringify({ status: decision, review_notes: notes }),
-      });
-      notifyToast?.(`Leave ${decision.toLowerCase()}`, `Updated leave request #${row.id}.`);
-      await onRefresh?.();
-    } catch (e) {
-      notifyToast?.('Could not review', e.message, 'error');
-    }
+    if (notes === null) return undefined;
+    return runRowAction(`leave-${row.id}`, async () => {
+      try {
+        await api(`/leave-requests/${row.id}/review/`, {
+          method: 'POST',
+          body: JSON.stringify({ status: decision, review_notes: notes }),
+        });
+        notifyToast?.(`Leave ${decision.toLowerCase()}`, `Updated leave request #${row.id}.`);
+        await onRefresh?.();
+      } catch (e) {
+        notifyToast?.('Could not review', e.message, 'error');
+      }
+    });
   };
 
   return (
@@ -870,7 +893,7 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
           ))}
         </div>
         {canApply && (
-          <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => setShowModal(true)}>
+          <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { idemKeyRef.current = createIdempotencyKey(); setShowModal(true); }}>
             <AppIcon name="plus" size={13} />Request leave
           </button>
         )}
@@ -899,8 +922,8 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
                 {row.review_notes && <small className="muted">Review note: {row.review_notes} ({row.reviewed_by_name})</small>}
                 {canDecide && (
                   <div className="dir-card-actions">
-                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => handleReview(row, 'APPROVED')}>Approve</button>
-                    <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => handleReview(row, 'REJECTED')}>Reject</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary" disabled={isRowBusy(`leave-${row.id}`)} onClick={() => handleReview(row, 'APPROVED')}>Approve</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger" disabled={isRowBusy(`leave-${row.id}`)} onClick={() => handleReview(row, 'REJECTED')}>Reject</button>
                   </div>
                 )}
               </article>

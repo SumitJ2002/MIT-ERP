@@ -4,13 +4,13 @@ import {
   AnimatedTabs,
   AppIcon,
   CalendarDateFilter,
+  FloatingPopover,
   RoleBadge,
   ThemedSelect,
   WindowSentinel,
   cardActionProps,
   matchesDateFilter,
   toIstDateIso,
-  useDismissOnOutsideClick,
   useWindowedItems,
 } from './shared';
 
@@ -86,8 +86,6 @@ export default function AuditLogsView({ items = [], onRefresh, serverPagination 
   const filterWrapRef = useRef(null);
   const debouncedSearch = useDebouncedValue(search, 180);
   const q = debouncedSearch.trim().toLowerCase();
-
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
 
   const { myLogs, otherLogs } = useMemo(() => {
     const mine = [];
@@ -245,8 +243,13 @@ export default function AuditLogsView({ items = [], onRefresh, serverPagination 
               <AppIcon name="filter" size={14} />
               Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </button>
-            {filterOpen && (
-              <div className="ses-filter-popover" role="region" aria-label="Audit log filters">
+            <FloatingPopover
+              open={filterOpen}
+              anchorRef={filterWrapRef}
+              onClose={() => setFilterOpen(false)}
+              ariaLabel="Audit log filters"
+              width={290}
+            >
                 <div className="d-flex align-items-center justify-content-between mb-2">
                   <strong style={{ fontSize: 13 }}>Filter audit logs</strong>
                   {activeFilterCount > 0 && (
@@ -293,8 +296,7 @@ export default function AuditLogsView({ items = [], onRefresh, serverPagination 
                     <button type="button" className={`btn btn-sm flex-fill ${sortOrder === 'asc' ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setSortOrder('asc')}>Oldest first ↑</button>
                   </div>
                 </div>
-              </div>
-            )}
+            </FloatingPopover>
           </div>
           {onRefresh && (
             <button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={handleRefresh} disabled={refreshing}>

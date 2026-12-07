@@ -3,6 +3,7 @@ import { useDebouncedValue } from './timing';
 import {
   AnimatedTabs,
   AppIcon,
+  FloatingPopover,
   ThemedSelect,
   cardActionProps,
   formatINR,
@@ -10,7 +11,6 @@ import {
   formatShortSessionDate,
   getBatchStatusMeta,
   getSessionStatusMeta,
-  useDismissOnOutsideClick,
   useTodayIso,
 } from './shared';
 
@@ -162,8 +162,6 @@ export function CourseModulesView({ modules, packages, courses, isAdmin, onEditM
   const debouncedSearch = useDebouncedValue(search, 220);
   const q = debouncedSearch.trim().toLowerCase();
 
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-
   const allGroups = useMemo(() => {
     const courseMap = new Map();
     for (const c of courses || []) {
@@ -226,8 +224,13 @@ export function CourseModulesView({ modules, packages, courses, isAdmin, onEditM
             <AppIcon name="filter" size={14} />
             Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </button>
-          {filterOpen && (
-            <div className="ses-filter-popover" role="region" aria-label="Modules and packages filters">
+          <FloatingPopover
+            open={filterOpen}
+            anchorRef={filterWrapRef}
+            onClose={() => setFilterOpen(false)}
+            ariaLabel="Modules and packages filters"
+            width={290}
+          >
               <div className="d-flex align-items-center justify-content-between mb-2">
                 <strong style={{ fontSize: 13 }}>Filter modules</strong>
                 {activeFilterCount > 0 && (
@@ -268,8 +271,7 @@ export function CourseModulesView({ modules, packages, courses, isAdmin, onEditM
                   {deptGroups.map(g => <option key={g.id} value={g.id}>{deptFilter === 'ALL' ? `${g.department} | ${g.name}` : g.name}</option>)}
                 </ThemedSelect>
               </div>
-            </div>
-          )}
+          </FloatingPopover>
         </div>
       </div>
       {visibleGroups.length === 0 ? (
@@ -426,9 +428,6 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
   const [dateFilterMode, setDateFilterMode] = useState('ALL');
   const [selectedDate, setSelectedDate] = useState('');
   const [calendarCursor, setCalendarCursor] = useState(() => ({ year: todayYear, month: todayMonth }));
-
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-  useDismissOnOutsideClick(calWrapRef, calendarOpen, () => setCalendarOpen(false));
 
   const getSessionFaculty = s => ((s.faculty_names && s.faculty_names.length) ? s.faculty_names : ['Unassigned faculty']);
   const deptNames = useMemo(() => {
@@ -602,8 +601,14 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
               <AppIcon name="calendar" size={14} />
               {calendarButtonLabel}
             </button>
-            {calendarOpen && (
-              <div className="ses-filter-popover ses-cal-popover" role="region" aria-label="Calendar session filter">
+            <FloatingPopover
+              open={calendarOpen}
+              anchorRef={calWrapRef}
+              onClose={() => setCalendarOpen(false)}
+              className="ses-cal-popover"
+              ariaLabel="Calendar session filter"
+              width={308}
+            >
                 <div className="d-flex align-items-center justify-content-between mb-2">
                   <strong style={{ fontSize: 13 }}>Calendar filter</strong>
                   {dateFilterMode !== 'ALL' && (
@@ -679,8 +684,7 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
                     );
                   })}
                 </div>
-              </div>
-            )}
+            </FloatingPopover>
           </div>
           <div className="ses-filter-wrap" ref={filterWrapRef}>
             <button
@@ -692,8 +696,13 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
               <AppIcon name="filter" size={14} />
               Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </button>
-            {filterOpen && (
-              <div className="ses-filter-popover" role="region" aria-label="Session filters">
+            <FloatingPopover
+              open={filterOpen}
+              anchorRef={filterWrapRef}
+              onClose={() => setFilterOpen(false)}
+              ariaLabel="Session filters"
+              width={290}
+            >
                 <div className="d-flex align-items-center justify-content-between mb-2">
                   <strong style={{ fontSize: 13 }}>Filter &amp; sort sessions</strong>
                   {activeFilterCount > 0 && (
@@ -740,8 +749,7 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
                     <button type="button" className={`btn btn-sm flex-fill ${sortOrder === 'asc' ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setSortOrder('asc')}>Oldest first ↑</button>
                   </div>
                 </div>
-              </div>
-            )}
+            </FloatingPopover>
           </div>
         </div>
       </div>
@@ -904,8 +912,6 @@ export function BatchesView({
   const [selectedInlineSessionId, setSelectedInlineSessionId] = useState(null);
   const filterWrapRef = useRef(null);
 
-  useDismissOnOutsideClick(filterWrapRef, filterOpen, () => setFilterOpen(false));
-
   const getBatchFaculty = batch => ((batch.faculty_names && batch.faculty_names.length) ? batch.faculty_names : ['Unassigned faculty']);
   const allBatches = items || [];
   const allDepts = useMemo(() => Array.from(new Set(allBatches.map(batch => batch.department_name || 'Unassigned'))).sort(), [allBatches]);
@@ -1010,8 +1016,13 @@ export function BatchesView({
             <AppIcon name="filter" size={14} />
             Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </button>
-          {filterOpen && (
-            <div className="ses-filter-popover" role="region" aria-label="Batch filters">
+          <FloatingPopover
+            open={filterOpen}
+            anchorRef={filterWrapRef}
+            onClose={() => setFilterOpen(false)}
+            ariaLabel="Batch filters"
+            width={290}
+          >
               <div className="d-flex align-items-center justify-content-between mb-2">
                 <strong style={{ fontSize: 13 }}>Filter &amp; sort batches</strong>
                 {activeFilterCount > 0 && (
@@ -1067,8 +1078,7 @@ export function BatchesView({
                   <button type="button" className={`btn btn-sm flex-fill ${sortOrder === 'asc' ? 'btn-primary' : 'btn-outline-secondary'}`} onClick={() => setSortOrder('asc')}>Oldest first ↑</button>
                 </div>
               </div>
-            </div>
-          )}
+          </FloatingPopover>
         </div>
       </div>
       {visibleDepts.length === 0 ? (

@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.text import slugify
+import hashlib
 import secrets
 import re
 import uuid
@@ -119,6 +120,37 @@ def _detect_uploaded_image_extension(file_obj):
     if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
         return ".webp", ""
     return None, "Upload a PNG, JPG, GIF, or WebP image."
+
+
+class IdempotencyMixin:
+    """Deduplicate retried POST create requests carrying an X-Idempotency-Key header."""
+
+    def create(self, request, *args, **kwargs):
+        raw_key = str(request.headers.get("X-Idempotency-Key", "") or "").strip()
+        if not raw_key or not getattr(request.user, "is_authenticated", False):
+            return super().create(request, *args, **kwargs)
+        digest = hashlib.sha256(f"{request.user.pk}:{request.path}:{raw_key[:128]}".encode("utf-8")).hexdigest()
+        cache_key = f"idem:{digest}"
+        if not cache.add(cache_key, {"state": "pending"}, timeout=120):
+            entry = cache.get(cache_key)
+            if isinstance(entry, dict):
+                if entry.get("state") == "pending":
+                    return Response(
+                        {"detail": "This request is already being processed. Please wait a moment."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                if entry.get("state") == "done":
+                    return Response(entry["data"], status=entry["status"])
+        try:
+            response = super().create(request, *args, **kwargs)
+        except Exception:
+            cache.delete(cache_key)
+            raise
+        if 200 <= response.status_code < 300:
+            cache.set(cache_key, {"state": "done", "status": response.status_code, "data": response.data}, timeout=600)
+        else:
+            cache.delete(cache_key)
+        return response
 
 
 class CachedCatalogMixin:
@@ -545,7 +577,7 @@ class SessionLogoutView(APIView):
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-class StudentViewSet(SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class StudentViewSet(IdempotencyMixin, SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=StudentSerializer
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     search_fields=["admission_number","name","mobile","email","department__name"]
@@ -704,7 +736,7 @@ class StudentViewSet(SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSe
         student = self.get_object()
         return reset_profile_credentials(student, "STUDENT", student.admission_number, actor=request.user, request=request)
 
-class FacultyViewSet(SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class FacultyViewSet(IdempotencyMixin, SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=FacultySerializer
     permission_classes=[permissions.IsAuthenticated,AdminOrReadOnly]
     search_fields=["name","email","department"]
@@ -728,7 +760,7 @@ class FacultyViewSet(SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSe
         return reset_profile_credentials(faculty, "FACULTY", f"{base}-faculty", actor=request.user, request=request)
 
 
-class ManagingStaffViewSet(SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class ManagingStaffViewSet(IdempotencyMixin, SafeProfileDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     """Admin-only CRUD & login management for Managing Staff accounts."""
 
     serializer_class = ManagingStaffSerializer
@@ -754,7 +786,7 @@ class ManagingStaffViewSet(SafeProfileDeleteMixin, AuditLogMixin, viewsets.Model
         base = slugify(staff.email.split("@")[0] if staff.email else staff.name) or "staff"
         return reset_profile_credentials(staff, "STAFF", f"{base}-staff", actor=request.user, request=request)
 
-class DepartmentViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class DepartmentViewSet(IdempotencyMixin, CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     cache_namespace="departments"
     cascade_cache_namespaces=("courses", "modules", "module_packages")
     protected_record_label="This department"
@@ -813,7 +845,7 @@ class AttendancePermission(permissions.BasePermission):
                 return own_user_id == request.user.id
         return False
 
-class ClassSessionViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class ClassSessionViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=ClassSessionSerializer
     permission_classes=[AssignedTeachingPermission]
     filterset_fields=["batch","date"]
@@ -1151,7 +1183,7 @@ class AttendanceViewSet(AuditLogMixin, viewsets.ModelViewSet):
         )
         return Response(report)
 
-class FeeRecordViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class FeeRecordViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=FeeRecordSerializer
     permission_classes=[permissions.IsAuthenticated,FeeAccessPermission]
     filterset_fields=["status","enrollment"]
@@ -1161,12 +1193,12 @@ class FeeRecordViewSet(AuditLogMixin, viewsets.ModelViewSet):
         if self.request.user.role=="STUDENT": return qs.filter(enrollment__student__user=self.request.user)
         return qs.none()
 
-class PaymentViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class PaymentViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=PaymentSerializer
     permission_classes=[permissions.IsAuthenticated,FeeAccessPermission]
     filterset_fields=["fee_record","method"]
     def get_queryset(self):
-        qs=Payment.objects.select_related("fee_record","fee_record__enrollment","fee_record__enrollment__student","fee_record__enrollment__course","reversed_by").order_by("-paid_at","-id")
+        qs=Payment.objects.select_related("fee_record","fee_record__enrollment","fee_record__enrollment__student","fee_record__enrollment__course","reversed_by").prefetch_related("fee_record__payments").order_by("-paid_at","-id")
         if self.request.user.role in MANAGER_ROLES: return qs
         if self.request.user.role=="STUDENT": return qs.filter(fee_record__enrollment__student__user=self.request.user)
         return qs.none()
@@ -1208,7 +1240,7 @@ class PaymentViewSet(AuditLogMixin, viewsets.ModelViewSet):
         )
         return Response(self.get_serializer(payment).data, status=status.HTTP_200_OK)
 
-class CourseViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class CourseViewSet(IdempotencyMixin, CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     cache_namespace="courses"
     cascade_cache_namespaces=("modules", "module_packages")
     protected_record_label="This course"
@@ -1218,7 +1250,7 @@ class CourseViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, 
     search_fields=["name"]
     filterset_fields=["department","is_active"]
 
-class CourseModuleViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class CourseModuleViewSet(IdempotencyMixin, CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     cache_namespace="modules"
     cascade_cache_namespaces=("module_packages",)
     protected_record_label="This module"
@@ -1233,7 +1265,7 @@ class CourseModuleViewSet(CachedCatalogMixin, SafeAcademicDeleteMixin, AuditLogM
             return Response({"detail":"Remove this module from its fixed packages before deleting it."},status=status.HTTP_409_CONFLICT)
         return super().destroy(request,*args,**kwargs)
 
-class CourseModulePackageViewSet(CachedCatalogMixin, AuditLogMixin, viewsets.ModelViewSet):
+class CourseModulePackageViewSet(IdempotencyMixin, CachedCatalogMixin, AuditLogMixin, viewsets.ModelViewSet):
     cache_namespace="module_packages"
     queryset=CourseModulePackage.objects.prefetch_related("modules","courses").select_related("course","course__department").all().order_by("course_id","name","id")
     serializer_class=CourseModulePackageSerializer
@@ -1250,7 +1282,7 @@ class BatchPermission(permissions.BasePermission):
             return obj.faculty.filter(user=request.user).exists()
         return False
 
-class BatchViewSet(SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
+class BatchViewSet(IdempotencyMixin, SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=BatchSerializer
     permission_classes=[BatchPermission]
     search_fields=["name","course__name"]
@@ -1281,7 +1313,7 @@ class BatchViewSet(SafeAcademicDeleteMixin, AuditLogMixin, viewsets.ModelViewSet
         sync_due_batches(actor=self.request.user, batch_id=batch.id, force=True)
         self._audit_update(before, batch)
 
-class EnrollmentViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class EnrollmentViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class=EnrollmentSerializer
     permission_classes=[permissions.IsAuthenticated]
     filterset_fields=["student","course","status"]
@@ -1461,7 +1493,7 @@ class PasswordResetConfirmView(APIView):
         return Response({"detail": "Password reset successfully. You can now sign in with your new password."})
 
 
-class SyllabusTopicViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class SyllabusTopicViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     queryset = SyllabusTopic.objects.select_related("course").order_by("course_id", "position", "id")
     serializer_class = SyllabusTopicSerializer
     permission_classes = [permissions.IsAuthenticated, AdminOrReadOnly]
@@ -1469,7 +1501,7 @@ class SyllabusTopicViewSet(AuditLogMixin, viewsets.ModelViewSet):
     search_fields = ["title", "course__name"]
 
 
-class SyllabusProgressViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class SyllabusProgressViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = SyllabusProgressSerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["batch", "topic", "completed"]
@@ -1511,7 +1543,7 @@ class SyllabusProgressViewSet(AuditLogMixin, viewsets.ModelViewSet):
         self._audit_update(before, instance)
 
 
-class FacultyTaskViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class FacultyTaskViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = FacultyTaskSerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["faculty", "batch", "status"]
@@ -1549,7 +1581,7 @@ class FacultyTaskViewSet(AuditLogMixin, viewsets.ModelViewSet):
         self._audit_update(before, task)
 
 
-class FacultyReportViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class FacultyReportViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = FacultyReportSerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["faculty", "batch", "status"]
@@ -1619,7 +1651,7 @@ class StatusHistoryViewSet(viewsets.ReadOnlyModelViewSet):
         return qs.none()
 
 
-class AnnouncementViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class AnnouncementViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = AnnouncementSerializer
     permission_classes = [permissions.IsAuthenticated, AdminOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -1683,7 +1715,7 @@ class AnnouncementViewSet(AuditLogMixin, viewsets.ModelViewSet):
             old_storage.delete(old_name)
 
 
-class EnquiryViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class EnquiryViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = EnquirySerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["status", "department", "course"]
@@ -1726,7 +1758,7 @@ class EnquiryViewSet(AuditLogMixin, viewsets.ModelViewSet):
         return Response(self.get_serializer(enq).data)
 
 
-class AssessmentViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class AssessmentViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = AssessmentSerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["course", "module", "batch", "kind"]
@@ -1759,7 +1791,7 @@ class AssessmentViewSet(AuditLogMixin, viewsets.ModelViewSet):
         self._audit_create(item)
 
 
-class AssessmentScoreViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class AssessmentScoreViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = AssessmentScoreSerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["assessment", "student"]
@@ -1790,7 +1822,7 @@ class AssessmentScoreViewSet(AuditLogMixin, viewsets.ModelViewSet):
         self._audit_update(before, item)
 
 
-class LeaveRequestViewSet(AuditLogMixin, viewsets.ModelViewSet):
+class LeaveRequestViewSet(IdempotencyMixin, AuditLogMixin, viewsets.ModelViewSet):
     serializer_class = LeaveRequestSerializer
     permission_classes = [permissions.IsAuthenticated]
     filterset_fields = ["status", "student", "faculty", "batch"]

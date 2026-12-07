@@ -28,10 +28,29 @@ ASGI_APPLICATION = "config.asgi.application"
 DATABASES = {"default": dj_database_url.config(default=os.getenv("DATABASE_URL", "mysql://mit_erp:change-me@127.0.0.1:3306/mit_student_erp?charset=utf8mb4"), conn_max_age=600, conn_health_checks=True)}
 _db_ssl_ca = os.getenv("DATABASE_SSL_CA", "").strip()
 _db_host = str(DATABASES["default"].get("HOST", "") or "")
-if not _db_ssl_ca and "tidbcloud.com" in _db_host and Path("/etc/ssl/certs/ca-certificates.crt").exists():
-    _db_ssl_ca = "/etc/ssl/certs/ca-certificates.crt"
+if not _db_ssl_ca and "tidbcloud.com" in _db_host:
+    if Path("/etc/ssl/certs/ca-certificates.crt").exists():
+        _db_ssl_ca = "/etc/ssl/certs/ca-certificates.crt"
+    else:
+        try:
+            import certifi
+
+            _db_ssl_ca = certifi.where()
+        except ImportError:
+            pass
 if _db_ssl_ca and "mysql" in str(DATABASES["default"].get("ENGINE", "")):
     DATABASES["default"].setdefault("OPTIONS", {})["ssl"] = {"ca": _db_ssl_ca}
+if ("tidbcloud.com" in _db_host or os.getenv("DB_USE_TIDB", "").strip().lower() in {"1", "true", "yes"}) and "mysql" in str(DATABASES["default"].get("ENGINE", "")):
+    DATABASES["default"]["ENGINE"] = "config.tidb_mysql"
+if (os.name == "nt" and "tidbcloud.com" in _db_host) or os.getenv("DB_USE_PYMYSQL", "").strip().lower() in {"1", "true", "yes"}:
+    try:
+        import pymysql
+
+        # Windows MariaDB Connector/C (SChannel) fails TLS 1.3 to TiDB Cloud with SEC_E_DECRYPT_FAILURE; PyMySQL uses OpenSSL.
+        pymysql.version_info = (2, 2, 7, "final", 0)
+        pymysql.install_as_MySQLdb()
+    except ImportError:
+        pass
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 if REDIS_URL:
     CACHES = {"default": {"BACKEND": "django_redis.cache.RedisCache", "LOCATION": REDIS_URL, "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient", "IGNORE_EXCEPTIONS": True}}}
@@ -46,6 +65,24 @@ USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+FRONTEND_DIST_DIR = BASE_DIR.parent / "web" / "dist"
+if FRONTEND_DIST_DIR.exists():
+    WHITENOISE_ROOT = str(FRONTEND_DIST_DIR)
+
+
+def _whitenoise_headers(headers, path, url):
+    if url in {"/", "/index.html", "/sw.js", "/manifest.webmanifest"}:
+        headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    elif url.startswith("/assets/"):
+        headers["Cache-Control"] = "public, max-age=31536000, immutable"
+
+
+WHITENOISE_ADD_HEADERS_FUNCTION = _whitenoise_headers
+WHITENOISE_MIMETYPES = {".webmanifest": "application/manifest+json"}
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

@@ -1,5 +1,12 @@
 const base = import.meta.env.VITE_API_URL || '/api/v1';
 
+export function createIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `mit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 const fieldLabels = {
   account_password: 'Account password',
   account_username: 'Account username',

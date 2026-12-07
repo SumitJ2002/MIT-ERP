@@ -1,9 +1,9 @@
 services:
   - type: web
-    name: mit-erp-api
+    name: mit-erp
     runtime: python
     plan: free
-    buildCommand: pip install -r backend/requirements.txt && python backend/manage.py collectstatic --noinput
+    buildCommand: pip install -r backend/requirements.txt && npm --prefix web ci && npm --prefix web run build && python backend/manage.py collectstatic --noinput
     startCommand: python backend/manage.py migrate --noinput && gunicorn config.wsgi:application --chdir backend --bind 0.0.0.0:$PORT --workers 2
     healthCheckPath: /api/v1/health/
     envVars:
@@ -16,12 +16,12 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: DJANGO_ALLOWED_HOSTS
-        sync: false
+        value: localhost,127.0.0.1
       - key: WEB_ORIGIN
-        sync: false
+        value: ""
       - key: VAPID_PUBLIC_KEY
-        sync: false
+        value: ""
       - key: VAPID_PRIVATE_KEY
-        sync: false
+        value: ""
       - key: VAPID_ADMIN_EMAIL
         value: mailto:no-reply@milestone.ac.in

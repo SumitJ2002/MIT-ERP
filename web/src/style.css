@@ -649,7 +649,7 @@ body.sidebar-resizing,body.sidebar-resizing *{cursor:col-resize!important;user-s
 .ses-week-group{display:grid;gap:4px}
 .ses-week-btn{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;border-radius:7px;font-size:12px;color:var(--mit-charcoal-soft)}
 .ses-tabs{position:relative;display:inline-flex;align-items:center;gap:4px;padding:4px;border-radius:10px;background:#f3f2ef;border:1px solid var(--mit-line)}
-.ses-tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:7px;background:var(--mit-surface);box-shadow:0 1px 4px rgba(0,0,0,.09);transition:transform .2s cubic-bezier(.22,1,.36,1),width .2s cubic-bezier(.22,1,.36,1);pointer-events:none;z-index:0;will-change:transform,width}
+.ses-tab-indicator{position:absolute;top:0;left:0;border-radius:7px;background:var(--mit-surface);box-shadow:0 1px 4px rgba(0,0,0,.09);transition:transform .2s cubic-bezier(.22,1,.36,1),width .2s cubic-bezier(.22,1,.36,1),height .2s cubic-bezier(.22,1,.36,1);pointer-events:none;z-index:0;will-change:transform,width,height}
 .ses-tab{position:relative;z-index:1;border:0;background:transparent;color:var(--mit-charcoal-soft);font-size:12px;font-weight:700;padding:5px 11px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;transition:color .18s ease,transform .12s ease}
 .ses-tab:hover{color:var(--mit-ink)}
 .ses-tab:active{transform:scale(.97)}
@@ -659,7 +659,8 @@ body.sidebar-resizing,body.sidebar-resizing *{cursor:col-resize!important;user-s
 .ses-toolbar-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ses-filter-wrap{position:relative;z-index:50}
 .ses-filter-wrap:has(.ses-filter-popover){z-index:60}
-.ses-filter-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:min(290px,85vw);max-height:min(78dvh,620px);overflow-y:auto;padding:13px 14px;background:var(--mit-surface);color:var(--mit-ink);border:1px solid var(--mit-line);border-radius:12px;box-shadow:var(--mit-shadow-raised)}
+.ses-filter-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:min(290px,85vw);max-height:min(78dvh,620px);overflow-y:auto;overscroll-behavior:contain;padding:13px 14px;background:var(--mit-surface);color:var(--mit-ink);border:1px solid var(--mit-line);border-radius:12px;box-shadow:var(--mit-shadow-raised)}
+.ses-filter-popover.is-portal{right:auto;margin:0;box-sizing:border-box}
 .ses-cal-popover{width:min(308px,88vw)}
 .ses-cal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .ses-cal-head strong{font:700 13px 'Manrope',sans-serif;color:var(--mit-ink)}
@@ -716,9 +717,8 @@ body.sidebar-resizing,body.sidebar-resizing *{cursor:col-resize!important;user-s
   .dir-grid{grid-template-columns:minmax(0,1fr)}
   .enr-top-bar{flex-direction:column;align-items:stretch}
   .enr-top-bar .form-control,.enr-top-bar .form-select{max-width:none!important;width:100%}
-  .ses-tabs{width:100%;max-width:100%;overflow-x:auto;scrollbar-width:none}
-  .ses-tabs::-webkit-scrollbar{display:none}
-  .ses-tab{white-space:nowrap;flex:0 0 auto;justify-content:center}
+  .ses-tabs{width:100%;max-width:100%;flex-wrap:wrap;overflow:visible}
+  .ses-tab{white-space:nowrap;flex:1 1 auto;justify-content:center}
   .ses-toolbar-actions{position:relative;align-self:flex-end;justify-content:flex-end}
   .ses-toolbar-actions .ses-filter-wrap{position:static}
   .ses-filter-wrap{align-self:flex-end}
@@ -1174,6 +1174,7 @@ button,a,.nav-item,.ses-tab,.batch-clickable-row,.att-day,.mobile-bottom-nav-ite
   .crumb{font-size:clamp(13px,3.4vw,14px);flex-wrap:nowrap;min-width:0;flex:1 1 auto;overflow:visible}
   .crumb-link,.crumb>span[aria-hidden="true"]{display:none}
   .workspace-switcher{min-width:0;max-width:100%;flex:0 1 auto}
+  .workspace-dropdown{max-width:min(300px,calc(100vw - 72px))}
   .crumb-select{display:block;max-width:min(44vw,210px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 22px 5px 6px;font-size:clamp(13.5px,3.6vw,15px)}
   .user-menu{width:auto;flex:0 0 auto;border-top:0;padding-top:0;gap:7px;margin-left:auto}
   .header-cred-btn,.header-install-btn{min-width:36px;height:36px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center}
@@ -1233,9 +1234,8 @@ button,a,.nav-item,.ses-tab,.batch-clickable-row,.att-day,.mobile-bottom-nav-ite
   .att-table-search{max-width:none}
   .att-sticky-col{min-width:108px;max-width:132px;font-size:11px;white-space:normal}
   .att-report-controls{padding:10px 11px}
-  .att-period-group{width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;padding-bottom:2px}
-  .att-period-group::-webkit-scrollbar{display:none}
-  .att-period-group .att-today-btn{flex:0 0 auto;white-space:nowrap}
+  .att-period-group{width:100%;flex-wrap:wrap;overflow:visible;padding-bottom:0;gap:5px}
+  .att-period-group .att-today-btn{flex:1 1 auto;justify-content:center;white-space:nowrap}
   .att-report-actions{width:100%;justify-content:space-between}
   .att-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
   .att-kpi-card{min-width:0;overflow:hidden;padding:11px}

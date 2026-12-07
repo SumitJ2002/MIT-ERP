@@ -5,7 +5,7 @@ vi.mock('virtual:pwa-register', () => ({
 }));
 
 import { urlBase64ToUint8Array } from '../pwa.js';
-import { api, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
+import { api, createIdempotencyKey, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
 import { rafSchedule, throttle } from '../timing.js';
 import {
   buildAutoBatchName,
@@ -213,5 +213,13 @@ describe('Throttling, rAF coalescing & API optimization', () => {
     expect(readApiCache('/students/?page_size=250')).toEqual([{ id: 1 }]);
     invalidateApiCache('/students/');
     expect(readApiCache('/students/?page_size=250')).toBeNull();
+  });
+
+  it('generates distinct non-empty idempotency keys per attempt', () => {
+    const k1 = createIdempotencyKey();
+    const k2 = createIdempotencyKey();
+    expect(k1.length).toBeGreaterThan(8);
+    expect(k2.length).toBeGreaterThan(8);
+    expect(k1).not.toBe(k2);
   });
 });

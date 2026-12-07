@@ -3,7 +3,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.utils import timezone
 from .batch_sync import ensure_session_attendance_defaults, ensure_sessions_attendance_defaults_bulk, get_available_alternate_faculty, get_session_faculty_conflicts, student_edit_window_state
 from .models import (
@@ -245,6 +245,8 @@ class StudentSerializer(AccountProvisioningSerializer):
             due_date=fee_due_date,
         )
         if payment_amount is not None:
+            if payment_amount > net_total:
+                raise serializers.ValidationError({"payment_amount": f"Initial payment cannot exceed net fee (₹{net_total:.2f})."})
             req = self.context.get("request")
             Payment.objects.create(
                 fee_record=fee,
@@ -886,7 +888,10 @@ class AttendanceSerializer(serializers.ModelSerializer):
         return attrs
 
 def sync_fee_record_status(fee):
-    if not fee or fee.status == "WAIVED":
+    if not fee:
+        return fee
+    getattr(fee, "_prefetched_objects_cache", {}).pop("payments", None)
+    if fee.status == "WAIVED":
         return fee
     next_status = "PAID" if fee.total_paid >= fee.total_fee else "OPEN"
     if fee.status != next_status:
@@ -997,15 +1002,42 @@ class PaymentSerializer(serializers.ModelSerializer):
             return None
         full = f"{obj.reversed_by.first_name} {obj.reversed_by.last_name}".strip()
         return full or obj.reversed_by.username
+    def _validate_and_lock_fee_balance(self, fee_id, amount, exclude_payment_id=None, is_reversed=False):
+        fee = FeeRecord.objects.select_for_update().get(pk=fee_id)
+        if not is_reversed and fee.status == "WAIVED":
+            raise serializers.ValidationError({"fee_record": "Cannot record a payment on a waived fee record."})
+        if not is_reversed and amount is not None:
+            paid_qs = fee.payments.filter(reversed_at__isnull=True)
+            if exclude_payment_id is not None:
+                paid_qs = paid_qs.exclude(pk=exclude_payment_id)
+            already_paid = paid_qs.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+            remaining = max(fee.total_fee - already_paid, Decimal("0.00"))
+            if amount > remaining:
+                raise serializers.ValidationError({"amount": f"Payment amount exceeds remaining fee balance (₹{remaining:.2f})."})
+        return fee
+
     @transaction.atomic
     def create(self, validated_data):
+        fee_record = validated_data["fee_record"]
+        fee = self._validate_and_lock_fee_balance(fee_record.pk, validated_data.get("amount"))
+        validated_data["fee_record"] = fee
         payment = super().create(validated_data)
-        sync_fee_record_status(payment.fee_record)
+        sync_fee_record_status(fee)
         return payment
+
     @transaction.atomic
     def update(self, instance, validated_data):
+        fee_record = validated_data.get("fee_record", instance.fee_record)
+        next_amount = validated_data.get("amount", instance.amount)
+        fee = self._validate_and_lock_fee_balance(
+            fee_record.pk,
+            next_amount,
+            exclude_payment_id=instance.pk,
+            is_reversed=instance.reversed_at is not None,
+        )
+        validated_data["fee_record"] = fee
         payment = super().update(instance, validated_data)
-        sync_fee_record_status(payment.fee_record)
+        sync_fee_record_status(fee)
         return payment
 
 

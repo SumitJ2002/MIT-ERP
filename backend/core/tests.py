@@ -1758,6 +1758,109 @@ class WebPushNotificationTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json(), {"status": "ok"})
 
+    def test_payment_validation_and_idempotency_prevent_duplicates_and_overpayment(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        enr = Enrollment.objects.create(
+            student=self.student2,
+            course=self.course,
+            agreed_fee=Decimal("5000.00"),
+            status=Enrollment.Status.ACTIVE,
+        )
+        fee = FeeRecord.objects.create(enrollment=enr, total_fee=Decimal("5000.00"))
+
+        # Validation errors should clear idempotency key so a corrected retry works
+        bad_pay = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": fee.id, "amount": "6000.00", "method": "CASH"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="pay-attempt-1",
+        )
+        self.assertEqual(bad_pay.status_code, 400)
+
+        first_ok = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": fee.id, "amount": "3000.00", "method": "CASH", "reference": "RCPT-IDEM-1"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="pay-attempt-1",
+        )
+        self.assertEqual(first_ok.status_code, 201)
+
+        # Exact retry after network drop with the same idempotency key returns the first created record without duplicating
+        retry_ok = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": fee.id, "amount": "3000.00", "method": "CASH", "reference": "RCPT-IDEM-1"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="pay-attempt-1",
+        )
+        self.assertEqual(retry_ok.status_code, 201)
+        self.assertEqual(retry_ok.data["id"], first_ok.data["id"])
+        self.assertEqual(fee.payments.count(), 1)
+        fee.refresh_from_db()
+        self.assertEqual(fee.balance, Decimal("2000.00"))
+
+        # Further payment exceeding remaining balance is rejected
+        over_pay = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": fee.id, "amount": "2500.00", "method": "BANK"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="pay-attempt-2",
+        )
+        self.assertEqual(over_pay.status_code, 400)
+
+        # Waived fees cannot accept new payments
+        fee.status = "WAIVED"
+        fee.save(update_fields=["status"])
+        waived_pay = adm.post(
+            "/api/v1/payments/",
+            {"fee_record": fee.id, "amount": "1000.00", "method": "CASH"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="pay-attempt-3",
+        )
+        self.assertEqual(waived_pay.status_code, 400)
+
+        # Announcement POST retries with the same key also deduplicate cleanly
+        ann_1 = adm.post(
+            "/api/v1/announcements/",
+            {"title": "Holiday Notice", "message": "Closed Friday", "kind": "NOTICE", "audience": "ALL"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="ann-attempt-1",
+        )
+        ann_2 = adm.post(
+            "/api/v1/announcements/",
+            {"title": "Holiday Notice", "message": "Closed Friday", "kind": "NOTICE", "audience": "ALL"},
+            format="json",
+            HTTP_X_IDEMPOTENCY_KEY="ann-attempt-1",
+        )
+        self.assertEqual(ann_1.status_code, 201)
+        self.assertEqual(ann_2.status_code, 201)
+        self.assertEqual(ann_1.data["id"], ann_2.data["id"])
+        self.assertEqual(Announcement.objects.filter(title="Holiday Notice").count(), 1)
+
+    def test_payments_list_prefetches_fee_payments_without_n_plus_one(self):
+        adm = APIClient()
+        adm.force_authenticate(self.admin)
+        enr = Enrollment.objects.create(
+            student=self.student2,
+            course=self.course,
+            agreed_fee=Decimal("10000.00"),
+            status=Enrollment.Status.ACTIVE,
+        )
+        fee = FeeRecord.objects.create(enrollment=enr, total_fee=Decimal("10000.00"))
+        for idx in range(5):
+            Payment.objects.create(
+                fee_record=fee,
+                amount=Decimal("500.00"),
+                method="CASH",
+                reference=f"P-{idx}",
+                recorded_by=self.admin,
+            )
+        # Queries stay constant (count + page + prefetch fee_record__payments) regardless of payment count
+        with self.assertNumQueries(3):
+            res = adm.get("/api/v1/payments/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.data["results"]), 5)
+
 
 
 
