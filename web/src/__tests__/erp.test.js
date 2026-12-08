@@ -8,7 +8,13 @@ import { urlBase64ToUint8Array } from '../pwa.js';
 import { api, clearOfflineStorageCache, createIdempotencyKey, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
 import { disableAppLock, enablePinLock, isAppLockEnabled, verifyPinLock } from '../appLock.js';
 import { rafSchedule, throttle } from '../timing.js';
-import { buildScopeFilterChips, filterCommandItems } from '../UiPatterns.jsx';
+import {
+  buildScopeFilterChips,
+  evaluatePasswordStrength,
+  filterCommandItems,
+  sortFeeStudentGroups,
+  sortStudentsList,
+} from '../UiPatterns.jsx';
 import {
   THEME_OPTIONS,
   buildAutoBatchName,
@@ -366,5 +372,24 @@ describe('UI pattern helpers (Command Palette & Filter Chips)', () => {
     chips[1].onRemove();
     expect(search).toBe('');
     expect(dept).toBe('ALL');
+  });
+
+  it('sorts student and fee lists deterministically and evaluates password strength', () => {
+    const sortedStu = sortStudentsList([
+      { id: 1, name: 'Zara', admission_number: 'MIT-10', admission_date: '2026-01-01', fee_summary: { balance: 2000 } },
+      { id: 2, name: 'Asha', admission_number: 'MIT-2', admission_date: '2026-03-01', fee_summary: { balance: 5000 } },
+    ], 'balance');
+    expect(sortedStu.map(s => s.name)).toEqual(['Asha', 'Zara']);
+
+    const sortedFee = sortFeeStudentGroups([
+      { name: 'Riya', balance: 500, totalPaid: 10000 },
+      { name: 'Kabir', balance: 4000, totalPaid: 6000 },
+    ], 'paid');
+    expect(sortedFee.map(s => s.name)).toEqual(['Riya', 'Kabir']);
+
+    expect(evaluatePasswordStrength('12345678', '12345678').notNumeric).toBe(false);
+    const strong = evaluatePasswordStrength('Campus2026', 'Campus2026');
+    expect(strong.level).toBe('strong');
+    expect(strong.matches).toBe(true);
   });
 });

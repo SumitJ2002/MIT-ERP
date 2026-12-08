@@ -149,6 +149,8 @@ export const iconPaths = {
   moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'],
   monitor: ['M2 3h20v14H2z', 'M8 21h8', 'M12 17v4'],
   check: ['m20 6-11 11-5-5'],
+  copy: ['M8 8H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2', 'M10 4h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'],
+  arrowUp: ['M12 19V5', 'm5 12 7-7 7 7'],
 };
 
 export const AppIcon = React.memo(function AppIcon({ name, size = 18, className = '' }) {
@@ -989,17 +991,20 @@ export function useDismissOnOutsideClick(ref, open, onClose, extraRef = null) {
 function getFloatingViewportBounds(trigger) {
   const rect = trigger.getBoundingClientRect();
   const inModal = Boolean(trigger.closest('.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop'));
-  const visualH = window.visualViewport?.height || window.innerHeight;
+  const visualViewport = typeof window !== 'undefined' ? window.visualViewport : null;
+  const visualH = visualViewport?.height || window.innerHeight;
   const viewportH = Math.min(window.innerHeight, visualH);
   const viewportW = document.documentElement?.clientWidth || window.innerWidth;
+  const sideMargin = viewportW < 380 ? 10 : 12;
   const topbarRect = inModal ? null : document.querySelector('.topbar')?.getBoundingClientRect();
   const topFloor = topbarRect ? Math.max(12, Math.round(topbarRect.bottom) + 6) : 12;
   const bottomNavRect = inModal ? null : document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
-  const bottomInset = bottomNavRect && bottomNavRect.height > 0
+  const bottomNavVisible = Boolean(bottomNavRect && bottomNavRect.height > 0 && bottomNavRect.top < viewportH);
+  const bottomInset = bottomNavVisible
     ? Math.max(12, Math.round(window.innerHeight - bottomNavRect.top) + 12)
     : 12;
-  const bottomCeiling = viewportH - bottomInset;
-  return { rect, inModal, viewportH, viewportW, topFloor, bottomInset, bottomCeiling };
+  const bottomCeiling = Math.max(topFloor + 96, viewportH - bottomInset);
+  return { rect, inModal, viewportH, viewportW, sideMargin, topFloor, bottomInset, bottomCeiling };
 }
 
 function useFloatingPosition(open, getTrigger, floatingRef, computeStyle) {
@@ -1039,11 +1044,15 @@ function useFloatingPosition(open, getTrigger, floatingRef, computeStyle) {
     };
     window.addEventListener('resize', schedulePosition, { passive: true });
     window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
+    window.visualViewport?.addEventListener('resize', schedulePosition, { passive: true });
+    window.visualViewport?.addEventListener('scroll', schedulePosition, { passive: true });
     return () => {
       cancelAnimationFrame(rafId);
       schedulePosition.cancel();
       window.removeEventListener('resize', schedulePosition);
       window.removeEventListener('scroll', handleScroll, { capture: true });
+      window.visualViewport?.removeEventListener('resize', schedulePosition);
+      window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
   }, [open]);
 
@@ -1067,15 +1076,17 @@ export function FloatingPopover({
     () => anchorRef.current?.querySelector('button, [aria-expanded]') || anchorRef.current,
     popoverRef,
     (bounds, _trigger, popNode) => {
-      const popWidth = Math.min(width, Math.max(220, bounds.viewportW - 24));
-      const left = Math.max(12, Math.min(Math.round(bounds.rect.right - popWidth), bounds.viewportW - popWidth - 12));
+      const sideMargin = bounds.sideMargin ?? 12;
+      const maxAllowedW = Math.max(200, bounds.viewportW - sideMargin * 2);
+      const popWidth = Math.min(width, maxAllowedW);
+      const left = Math.max(sideMargin, Math.min(Math.round(bounds.rect.right - popWidth), bounds.viewportW - popWidth - sideMargin));
       const spaceBelow = bounds.bottomCeiling - bounds.rect.bottom - 8;
       const spaceAbove = bounds.rect.top - bounds.topFloor - 8;
       const measuredHeight = popNode?.scrollHeight || 0;
       const neededHeight = measuredHeight > 0 ? Math.min(measuredHeight + 6, 320) : 240;
       const placeAbove = spaceBelow < neededHeight && spaceAbove > spaceBelow;
       const availableHeight = placeAbove ? spaceAbove : spaceBelow;
-      const maxHeight = Math.max(140, Math.min(620, Math.floor(availableHeight)));
+      const maxHeight = Math.min(620, Math.max(110, Math.floor(availableHeight)));
       const anchorOnLeft = left >= bounds.rect.left - 2;
       return {
         position: 'fixed',
@@ -1085,7 +1096,7 @@ export function FloatingPopover({
         left,
         right: 'auto',
         width: popWidth,
-        maxWidth: bounds.viewportW - 24,
+        maxWidth: maxAllowedW,
         maxHeight,
         zIndex: bounds.inModal ? 1250 : 1065,
         margin: 0,
@@ -1819,15 +1830,17 @@ export function PwaBanners({ pwa }) {
 
 export function useFloatingMenuStyle(open, triggerRef, menuRef) {
   return useFloatingPosition(open, () => triggerRef.current, menuRef, (bounds, trigger, menuNode) => {
+    const sideMargin = bounds.sideMargin ?? 12;
+    const maxAllowedW = Math.max(180, bounds.viewportW - sideMargin * 2);
     const spaceBelow = bounds.bottomCeiling - bounds.rect.bottom - 6;
     const spaceAbove = bounds.rect.top - bounds.topFloor - 6;
     const measuredMenuHeight = menuNode?.scrollHeight || 0;
     const neededHeight = measuredMenuHeight > 0 ? Math.min(measuredMenuHeight + 6, 180) : 110;
     const placeAbove = spaceBelow < neededHeight && spaceAbove > spaceBelow;
     const availableHeight = placeAbove ? spaceAbove : spaceBelow;
-    const maxHeight = Math.max(88, Math.min(340, Math.floor(availableHeight)));
-    const menuWidth = Math.min(Math.max(bounds.rect.width, 190), bounds.viewportW - 24);
-    const left = Math.max(12, Math.min(Math.round(bounds.rect.left), bounds.viewportW - menuWidth - 12));
+    const maxHeight = Math.min(340, Math.max(72, Math.floor(availableHeight)));
+    const menuWidth = Math.min(Math.max(bounds.rect.width, 180), maxAllowedW);
+    const left = Math.max(sideMargin, Math.min(Math.round(bounds.rect.left), bounds.viewportW - menuWidth - sideMargin));
     const inPopover = Boolean(trigger.closest('[data-floating-popover="true"]'));
     return {
       position: 'fixed',
@@ -1838,7 +1851,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
       right: 'auto',
       width: menuWidth,
       minWidth: menuWidth,
-      maxWidth: bounds.viewportW - 24,
+      maxWidth: maxAllowedW,
       maxHeight,
       zIndex: bounds.inModal ? 1290 : inPopover ? 1075 : 1068,
       margin: 0,
@@ -1847,7 +1860,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
   });
 }
 
-export function ThemedSelect({ id, name, value, defaultValue, onChange, required = false, multiple = false, disabled = false, children }) {
+export function ThemedSelect({ id, name, className = '', 'aria-label': ariaLabel, value, defaultValue, onChange, required = false, multiple = false, disabled = false, children }) {
   const [open, setOpen] = useState(false);
   const [localValue, setLocalValue] = useState(() => multiple ? (Array.isArray(defaultValue) ? defaultValue.map(String) : []) : String(defaultValue ?? ''));
   const wrapperRef = useRef(null);
@@ -1866,6 +1879,8 @@ export function ThemedSelect({ id, name, value, defaultValue, onChange, required
   const triggerText = multiple
     ? (labels.length ? labels.length > 2 ? `${labels.slice(0, 2).join(', ')} +${labels.length - 2}` : labels.join(', ') : 'Choose one or more')
     : (labels[0] ?? placeholderOption?.props.children ?? 'Select an option');
+  const isCompact = /\bform-select-sm\b/.test(className);
+  const accessibleLabel = ariaLabel || placeholderOption?.props.children || name || 'Select an option';
 
   useEffect(() => {
     if (!open) return undefined;
@@ -1919,10 +1934,10 @@ export function ThemedSelect({ id, name, value, defaultValue, onChange, required
     <div
       ref={menuRef}
       data-portal-dropdown="true"
-      className="workspace-dropdown department-dropdown form-dropdown-menu is-portal"
+      className="department-dropdown form-dropdown-menu is-portal"
       style={menuStyle || { visibility: 'hidden' }}
       role="listbox"
-      aria-label={placeholderOption?.props.children || name || 'Options'}
+      aria-label={accessibleLabel}
       aria-multiselectable={multiple || undefined}
     >
       {options.map((option, index) => {
@@ -1947,7 +1962,7 @@ export function ThemedSelect({ id, name, value, defaultValue, onChange, required
     data-form-dropdown="true"
     data-required={required ? 'true' : 'false'}
     data-selected={hasSelection ? 'true' : 'false'}
-    data-field-label={placeholderOption?.props.children || name || 'option'}
+    data-field-label={accessibleLabel}
     onBlur={event => {
       if (wrapperRef.current?.contains(event.relatedTarget) || menuRef.current?.contains(event.relatedTarget)) return;
       setOpen(false);
@@ -1958,8 +1973,8 @@ export function ThemedSelect({ id, name, value, defaultValue, onChange, required
       ref={triggerRef}
       id={id}
       type="button"
-      className={`form-select form-dropdown-trigger ${hasSelection ? '' : 'placeholder'}`}
-      aria-label={placeholderOption?.props.children || name || 'Select an option'}
+      className={`form-select ${isCompact ? 'form-select-sm' : ''} form-dropdown-trigger ${hasSelection ? '' : 'placeholder'}`.trim()}
+      aria-label={accessibleLabel}
       aria-haspopup="listbox"
       aria-expanded={open}
       aria-required={required}
@@ -2018,7 +2033,7 @@ export function DepartmentSelect({ id, value, options }) {
     <div
       ref={menuRef}
       data-portal-dropdown="true"
-      className="workspace-dropdown department-dropdown form-dropdown-menu is-portal"
+      className="department-dropdown form-dropdown-menu is-portal"
       style={menuStyle || { visibility: 'hidden' }}
       role="listbox"
       aria-label="Departments"

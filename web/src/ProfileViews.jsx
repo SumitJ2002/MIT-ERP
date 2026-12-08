@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PasswordStrengthChecklist } from './UiPatterns';
 import {
   clearBiometricUnlock,
   disableAppLock,
@@ -250,7 +251,7 @@ function CredentialsSettingsImpl({ user, onSave, saving }) {
     {editing && <form onSubmit={submit} className="credential-edit-form">
       {canEditUsername && <label className="profile-field"><span className="form-label">New username</span><input className="form-control" autoComplete="username" value={newUsername} onChange={event => { setNewUsername(event.target.value); setError(''); }} maxLength={150} required /></label>}
       <label className="profile-field"><span className="form-label">Current password</span><input className="form-control" type="password" autoComplete="current-password" value={currentPassword} onChange={event => { setCurrentPassword(event.target.value); setError(''); }} required /></label>
-      <label className="profile-field"><span className="form-label">New password</span><input className="form-control" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={event => { setNewPassword(event.target.value); setError(''); }} required /><small>Use at least 8 characters. Numeric-only and commonly used passwords are rejected.</small></label>
+      <label className="profile-field"><span className="form-label">New password</span><input className="form-control" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={event => { setNewPassword(event.target.value); setError(''); }} required /><PasswordStrengthChecklist password={newPassword} confirmPassword={confirmPassword} /></label>
       <label className="profile-field"><span className="form-label">Confirm new password</span><input className="form-control" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={event => { setConfirmPassword(event.target.value); setError(''); }} required /></label>
       {error && <div className="alert alert-danger mb-0" role="alert">{error}</div>}
       <div className="profile-save-row"><button type="button" className="btn btn-outline-secondary" onClick={cancel} disabled={saving}>Cancel</button><button className="btn btn-primary button-icon" disabled={saving}><AppIcon name="save" size={16} />{saving ? 'Saving...' : 'Save security changes'}</button></div>

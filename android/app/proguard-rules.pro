@@ -1,0 +1,4 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes *Annotation*
+-keepclassmembers class * extends kotlinx.serialization.KSerializer { *; }
+-keepclassmembers class com.milestoneinstitute.miterp.core.network.dto.** { *; }

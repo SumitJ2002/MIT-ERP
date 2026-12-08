@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, createIdempotencyKey } from './api';
 import { useDebouncedValue } from './timing';
+import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   ANNOUNCEMENT_KIND_META,
   AnimatedTabs,
@@ -231,7 +232,7 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
   };
 
   return (
-    <div className="ses-wrap">
+    <div className="ses-wrap" style={{ overflowX: 'clip' }}>
       <div className="enr-top-bar">
         <div className="search-input-wrap" style={{ maxWidth: 280 }}>
           <AppIcon name="search" size={14} className="search-input-icon" />
@@ -251,9 +252,36 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
         </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Notices & Events" size={22} /></span><strong>No notices or events yet</strong><small>{isManager ? 'Post announcements, workshop dates, or holidays for staff, faculty, and students.' : 'Institute announcements and upcoming event dates will appear here.'}</small></div>
-      ) : (
+      {(() => {
+        const annChips = buildScopeFilterChips({
+          search,
+          setSearch,
+          extraChips: kindFilter !== 'ALL'
+            ? [{ key: 'kind', label: `Type: ${ANNOUNCEMENT_KIND_META[kindFilter]?.label || kindFilter}`, onRemove: () => setKindFilter('ALL') }]
+            : [],
+        });
+        return (
+          <>
+            <FilterChipsBar chips={annChips} onClearAll={() => { setSearch(''); setKindFilter('ALL'); }} />
+            {filtered.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon"><AppIcon name="Notices & Events" size={22} /></span>
+                <strong>{annChips.length > 0 ? 'No notices match this filter' : 'No notices or events yet'}</strong>
+                <small>{annChips.length > 0 ? 'Try clearing search or category filters.' : (isManager ? 'Post announcements, workshop dates, or holidays for staff, faculty, and students.' : 'Institute announcements and upcoming event dates will appear here.')}</small>
+                <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
+                  {annChips.length > 0 && (
+                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setKindFilter('ALL'); }}>
+                      Clear filters
+                    </button>
+                  )}
+                  {annChips.length === 0 && isManager && (
+                    <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => openForm()}>
+                      <AppIcon name="plus" size={13} />Post notice / event
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
         <div className="dir-grid">
           {filtered.map(item => {
             const kMeta = ANNOUNCEMENT_KIND_META[item.kind] || ANNOUNCEMENT_KIND_META.NOTICE;
@@ -297,6 +325,9 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
           })}
         </div>
       )}
+          </>
+        );
+      })()}
 
       <AnnouncementDetailModal
         announcement={selectedItem}
@@ -491,7 +522,7 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
   };
 
   return (
-    <div className="ses-wrap">
+    <div className="ses-wrap" style={{ overflowX: 'clip' }}>
       <div className="enr-top-bar">
         <div className="search-input-wrap" style={{ maxWidth: 280 }}>
           <AppIcon name="search" size={14} className="search-input-icon" />
@@ -509,9 +540,35 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
         </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Students" size={22} /></span><strong>No enquiries matching filter</strong><small>Track walk-in, phone, or online leads and convert interested prospects directly into student admissions.</small></div>
-      ) : (
+      {(() => {
+        const enqChips = buildScopeFilterChips({
+          search,
+          setSearch,
+          statusFilter,
+          setStatusFilter,
+          statusLabels: Object.fromEntries(Object.entries(ENQ_STATUS_META).map(([k, v]) => [k, v.label])),
+        });
+        return (
+          <>
+            <FilterChipsBar chips={enqChips} onClearAll={() => { setSearch(''); setStatusFilter('ALL'); }} />
+            {filtered.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon"><AppIcon name="Students" size={22} /></span>
+                <strong>{enqChips.length > 0 ? 'No enquiries matching filter' : 'No enquiries logged yet'}</strong>
+                <small>{enqChips.length > 0 ? 'Try clearing search or status filters.' : 'Track walk-in, phone, or online leads and convert interested prospects directly into student admissions.'}</small>
+                <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
+                  {enqChips.length > 0 ? (
+                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setStatusFilter('ALL'); }}>
+                      Clear filters
+                    </button>
+                  ) : (
+                    <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => openForm()}>
+                      <AppIcon name="plus" size={13} />Add enquiry
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
         <div className="dir-grid">
           {filtered.map(row => {
             const stMeta = ENQ_STATUS_META[row.status] || ENQ_STATUS_META.NEW;
@@ -544,6 +601,9 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
           })}
         </div>
       )}
+          </>
+        );
+      })()}
 
       {showModal && (
         <SwipeModalBackdrop onClose={() => { setShowModal(false); setEditing(null); }}>
@@ -694,7 +754,7 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
   };
 
   return (
-    <div className="ses-wrap">
+    <div className="ses-wrap" style={{ overflowX: 'clip' }}>
       <div className="enr-top-bar">
         <AnimatedTabs
           ariaLabel="Faculty tasks and reports"
@@ -900,7 +960,7 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
   };
 
   return (
-    <div className="ses-wrap">
+    <div className="ses-wrap" style={{ overflowX: 'clip' }}>
       <div className="enr-top-bar">
         <div className="d-flex gap-1 flex-wrap">
           {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map(st => (
@@ -916,9 +976,34 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
         )}
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="empty-state"><strong>No leave requests</strong><small>{canApply ? 'Submit a leave request with dates and reason for approval.' : 'Student and faculty leave applications appear here.'}</small></div>
-      ) : (
+      {(() => {
+        const leaveChips = buildScopeFilterChips({
+          statusFilter,
+          setStatusFilter,
+          statusLabels: Object.fromEntries(Object.entries(LEAVE_STATUS_META).map(([k, v]) => [k, v.label])),
+        });
+        return (
+          <>
+            <FilterChipsBar chips={leaveChips} onClearAll={() => setStatusFilter('ALL')} />
+            {filtered.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon"><AppIcon name="mail" size={22} /></span>
+                <strong>No leave requests</strong>
+                <small>{leaveChips.length > 0 ? 'Switch to All to see other leave requests.' : (canApply ? 'Submit a leave request with dates and reason for approval.' : 'Student and faculty leave applications appear here.')}</small>
+                <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
+                  {leaveChips.length > 0 && (
+                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => setStatusFilter('ALL')}>
+                      Show all requests
+                    </button>
+                  )}
+                  {leaveChips.length === 0 && canApply && (
+                    <button type="button" className="btn btn-sm btn-primary button-icon" onClick={() => { idemKeyRef.current = createIdempotencyKey(); setShowModal(true); }}>
+                      <AppIcon name="plus" size={13} />Request leave
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
         <div className="dir-grid">
           {filtered.map(row => {
             const stMeta = LEAVE_STATUS_META[row.status] || LEAVE_STATUS_META.PENDING;
@@ -948,6 +1033,9 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
           })}
         </div>
       )}
+          </>
+        );
+      })()}
 
       {showModal && (
         <SwipeModalBackdrop onClose={() => setShowModal(false)}>

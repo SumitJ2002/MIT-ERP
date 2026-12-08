@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from './timing';
+import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   AnimatedTabs,
   AppIcon,
@@ -358,38 +359,72 @@ export default function AuditLogsView({ items = [], onRefresh, serverPagination 
         </div>
       )}
 
-      <div className="fees-summary-strip">
-        <div className="fees-summary-pill">
-          <small>{scope === 'mine' ? 'Your activity' : scope === 'others' ? 'Other users activity' : 'Total logs'}</small>
-          <strong>{summaryStats.total}</strong>
-        </div>
-        <div className="fees-summary-pill is-paid">
-          <small>Data changes</small>
-          <strong>{summaryStats.dataCount}</strong>
-        </div>
-        <div className="fees-summary-pill">
-          <small>Access &amp; logins</small>
-          <strong>{summaryStats.accessCount}</strong>
-        </div>
-        {summaryStats.alertCount > 0 && (
-          <div className="fees-summary-pill is-balance">
-            <small>Deletes / denied / fails</small>
-            <strong>{summaryStats.alertCount}</strong>
-          </div>
-        )}
-      </div>
+      {(() => {
+        const auditChips = buildScopeFilterChips({
+          search,
+          setSearch,
+          extraChips: [
+            categoryFilter !== 'ALL' ? { key: 'category', label: `Category: ${categoryFilter === 'DATA' ? 'Data changes' : 'Access'}`, onRemove: () => setCategoryFilter('ALL') } : null,
+            roleFilter !== 'ALL' ? { key: 'role', label: `Role: ${ROLE_LABELS[roleFilter] || roleFilter}`, onRemove: () => setRoleFilter('ALL') } : null,
+            actionFilter !== 'ALL' ? { key: 'action', label: `Action: ${ACTION_META[actionFilter]?.label || actionFilter}`, onRemove: () => setActionFilter('ALL') } : null,
+            objectFilter !== 'ALL' ? { key: 'object', label: `Type: ${objectFilter}`, onRemove: () => setObjectFilter('ALL') } : null,
+            actorFilter !== 'ALL' ? { key: 'actor', label: `User: ${actorOptions.find(([k]) => k === actorFilter)?.[1] || actorFilter}`, onRemove: () => setActorFilter('ALL') } : null,
+            dateFilter && dateFilter.mode !== 'ALL' ? { key: 'date', label: `Date: ${dateFilter.date || dateFilter.mode}`, onRemove: () => setDateFilter({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' }) } : null,
+            sortOrder !== 'desc' ? { key: 'sort', label: 'Sort: Oldest first', onRemove: () => setSortOrder('desc') } : null,
+          ].filter(Boolean),
+        });
+        const resetAuditFilters = () => {
+          setSearch('');
+          setCategoryFilter('ALL');
+          setRoleFilter('ALL');
+          setActionFilter('ALL');
+          setObjectFilter('ALL');
+          setActorFilter('ALL');
+          setDateFilter({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' });
+          setSortOrder('desc');
+        };
+        return (
+          <>
+            <FilterChipsBar chips={auditChips} onClearAll={resetAuditFilters} />
+            <div className="fees-summary-strip">
+              <div className="fees-summary-pill">
+                <small>{scope === 'mine' ? 'Your activity' : scope === 'others' ? 'Other users activity' : 'Total logs'}</small>
+                <strong>{summaryStats.total}</strong>
+              </div>
+              <div className="fees-summary-pill is-paid">
+                <small>Data changes</small>
+                <strong>{summaryStats.dataCount}</strong>
+              </div>
+              <div className="fees-summary-pill">
+                <small>Access &amp; logins</small>
+                <strong>{summaryStats.accessCount}</strong>
+              </div>
+              {summaryStats.alertCount > 0 && (
+                <div className="fees-summary-pill is-balance">
+                  <small>Deletes / denied / fails</small>
+                  <strong>{summaryStats.alertCount}</strong>
+                </div>
+              )}
+            </div>
 
-      {filtered.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-state-icon"><AppIcon name="Audit Logs" size={22} /></span>
-          <strong>No matching log entries</strong>
-          <small>
-            {scope === 'mine'
-              ? 'Your admin actions and login events will appear here automatically.'
-              : 'Actions and access events by faculty, students, or other accounts will appear here when they occur.'}
-          </small>
-        </div>
-      ) : (
+            {filtered.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon"><AppIcon name="Audit Logs" size={22} /></span>
+                <strong>No matching log entries</strong>
+                <small>
+                  {auditChips.length > 0
+                    ? 'Adjust or clear active filters to view matching audit entries.'
+                    : scope === 'mine'
+                      ? 'Your admin actions and login events will appear here automatically.'
+                      : 'Actions and access events by faculty, students, or other accounts will appear here when they occur.'}
+                </small>
+                {auditChips.length > 0 && (
+                  <button type="button" className="btn btn-sm btn-outline-primary mt-2" onClick={resetAuditFilters}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            ) : (
         <div className="audit-log-list">
           {logWindow.visibleItems.map(row => {
             const isSelected = selectedId === row.id;
@@ -480,6 +515,9 @@ export default function AuditLogsView({ items = [], onRefresh, serverPagination 
           />
         </div>
       )}
+          </>
+        );
+      })()}
       {serverPagination && Number(serverPagination.count || 0) > Number(serverPagination.pageSize || 50) && (
         <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 pt-2 border-top">
           <small className="muted">

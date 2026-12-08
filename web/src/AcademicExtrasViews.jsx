@@ -129,15 +129,15 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
   return (
     <div className="ses-wrap">
       <div className="enr-top-bar">
-        <div className="d-flex gap-2 flex-wrap align-items-center">
-          <div style={{ minWidth: 220 }}>
+        <div className="toolbar-controls-group">
+          <div className="toolbar-select-slot">
             <ThemedSelect value={selectedCourse} onChange={e => setSelectedCourse(e.target.value)} aria-label="Filter syllabus by course">
               <option value="ALL">All courses ({courses.length})</option>
               {courses.map(c => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
             </ThemedSelect>
           </div>
           {batches.length > 0 && (
-            <div style={{ minWidth: 230 }}>
+            <div className="toolbar-select-slot">
               <ThemedSelect value={String(activeBatch?.id || '')} onChange={e => setSelectedBatch(e.target.value)} aria-label="Track batch progress">
                 {batches.map(b => <option key={b.id} value={String(b.id)}>Batch: {b.name} ({b.course_name})</option>)}
               </ThemedSelect>
@@ -310,7 +310,7 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
   return (
     <div className="ses-wrap">
       <div className="enr-top-bar">
-        <div style={{ minWidth: 230 }}>
+        <div className="toolbar-select-slot">
           <ThemedSelect value={courseFilter} onChange={e => setCourseFilter(e.target.value)} aria-label="Filter assessments by course">
             <option value="ALL">All courses ({courses.length})</option>
             {courses.map(c => <option key={c.id} value={String(c.id)}>{c.name}</option>)}

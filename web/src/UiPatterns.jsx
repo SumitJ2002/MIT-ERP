@@ -159,8 +159,8 @@ export function CommandPaletteModal({ open, onClose, commands = [], activeSectio
               }
             }}
           />
-          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={onClose} aria-label="Close command palette">
-            Esc
+          <button type="button" className="btn btn-sm btn-outline-secondary cmd-palette-close-btn" onClick={onClose} aria-label="Close command palette">
+            <AppIcon name="close" size={14} />
           </button>
         </div>
 
@@ -273,5 +273,169 @@ export function BulkActionBar({ count = 0, itemLabel = 'selected', onClear, acti
         )}
       </div>
     </div>
+  );
+}
+
+/** Copy plain text to the system clipboard cleanly on secure or localhost HTTP origins. */
+export async function copyTextSafely(text) {
+  const raw = String(text ?? '');
+  if (!raw) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(raw);
+      return true;
+    }
+  } catch {
+    // Fallback below handles restricted clipboard permissions.
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const area = document.createElement('textarea');
+    area.value = raw;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Button that copies text and displays temporary inline confirmation state. */
+export function CopyButton({ text, label = 'Copy', copiedLabel = 'Copied', className = 'btn btn-sm btn-outline-secondary button-icon', ariaLabel, stopPropagation = false }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  const handleCopy = async event => {
+    if (stopPropagation) event.stopPropagation();
+    const ok = await copyTextSafely(text);
+    if (!ok) return;
+    setCopied(true);
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <button
+      type="button"
+      className={`${className} ${copied ? 'is-copied' : ''}`.trim()}
+      aria-label={ariaLabel || label}
+      onClick={handleCopy}
+    >
+      <AppIcon name={copied ? 'check' : 'copy'} size={13} />
+      <span>{copied ? copiedLabel : label}</span>
+    </button>
+  );
+}
+
+/** Sort directory student cards by name, latest admission, pending fee balance, or admission number. */
+export function sortStudentsList(rows = [], sortBy = 'name') {
+  const list = [...rows];
+  if (sortBy === 'balance') {
+    return list.sort((a, b) => (Number(b.fee_summary?.balance || 0) - Number(a.fee_summary?.balance || 0)) || String(a.name || '').localeCompare(String(b.name || '')));
+  }
+  if (sortBy === 'recent') {
+    return list.sort((a, b) => String(b.admission_date || '').localeCompare(String(a.admission_date || '')) || (Number(b.id || 0) - Number(a.id || 0)));
+  }
+  if (sortBy === 'admission') {
+    return list.sort((a, b) => String(a.admission_number || '').localeCompare(String(b.admission_number || ''), undefined, { numeric: true }));
+  }
+  return list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+/** Sort department-grouped student fee cards cleanly. */
+export function sortFeeStudentGroups(students = [], sortBy = 'name') {
+  const list = [...students];
+  if (sortBy === 'balance') {
+    return list.sort((a, b) => (Number(b.balance || 0) - Number(a.balance || 0)) || a.name.localeCompare(b.name));
+  }
+  if (sortBy === 'paid') {
+    return list.sort((a, b) => (Number(b.totalPaid || 0) - Number(a.totalPaid || 0)) || a.name.localeCompare(b.name));
+  }
+  return list.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Evaluate password strength & confirmation match for inline security feedback. */
+export function evaluatePasswordStrength(password = '', confirmPassword = '') {
+  const pwd = String(password || '');
+  const confirm = String(confirmPassword || '');
+  const minLength = pwd.length >= 8;
+  const notNumeric = pwd.length > 0 && !/^\d+$/.test(pwd);
+  const hasVariety = /[A-Za-z]/.test(pwd) && (/\d/.test(pwd) || /[^A-Za-z0-9]/.test(pwd));
+  const hasConfirm = confirm.length > 0;
+  const matches = hasConfirm && pwd === confirm;
+  const checksPassed = (minLength ? 1 : 0) + (notNumeric ? 1 : 0) + (hasVariety ? 1 : 0);
+  const level = !pwd ? 'empty' : (minLength && notNumeric && hasVariety ? 'strong' : (minLength && notNumeric) ? 'fair' : 'weak');
+  const label = level === 'strong' ? 'Strong' : level === 'fair' ? 'Fair' : level === 'weak' ? 'Needs work' : '';
+  const pct = !pwd ? 0 : Math.min(100, Math.round((checksPassed / 3) * 100));
+  return { minLength, notNumeric, hasVariety, hasConfirm, matches, level, label, pct };
+}
+
+/** Live inline password requirements & confirmation indicator. */
+export function PasswordStrengthChecklist({ password = '', confirmPassword = '', showMatch = true }) {
+  const info = evaluatePasswordStrength(password, confirmPassword);
+  if (!password && !confirmPassword) return null;
+  return (
+    <div className="pw-strength-box" aria-live="polite">
+      {password && (
+        <div className="pw-strength-head">
+          <div className="pw-strength-track" aria-hidden="true">
+            <i className={`is-${info.level}`} style={{ width: `${info.pct}%` }} />
+          </div>
+          <span className={`pw-strength-label is-${info.level}`}>{info.label}</span>
+        </div>
+      )}
+      <div className="pw-strength-pills">
+        <span className={`pw-req-pill ${info.minLength ? 'is-met' : ''}`}>{info.minLength ? '✓' : '○'} 8+ chars</span>
+        <span className={`pw-req-pill ${info.notNumeric ? 'is-met' : ''}`}>{info.notNumeric ? '✓' : '○'} Not digits only</span>
+        <span className={`pw-req-pill ${info.hasVariety ? 'is-met' : ''}`}>{info.hasVariety ? '✓' : '○'} Mix letters &amp; numbers</span>
+        {showMatch && info.hasConfirm && (
+          <span className={`pw-req-pill ${info.matches ? 'is-met' : 'is-warn'}`}>
+            {info.matches ? '✓ Passwords match' : '✕ Does not match'}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Floating Scroll-to-Top button shown after scrolling down long pages. */
+export function ScrollTopButton() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onScroll = () => {
+      const next = window.scrollY > 420;
+      setVisible(curr => (curr === next ? curr : next));
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  if (!visible) return null;
+
+  const scrollUp = () => {
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+  };
+
+  return (
+    <button
+      type="button"
+      className="scroll-top-fab"
+      onClick={scrollUp}
+      aria-label="Scroll back to top"
+      title="Back to top"
+    >
+      <AppIcon name="arrowUp" size={18} />
+    </button>
   );
 }

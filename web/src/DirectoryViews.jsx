@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from './timing';
-import { BulkActionBar, FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
+import { BulkActionBar, CopyButton, FilterChipsBar, buildScopeFilterChips, sortStudentsList } from './UiPatterns';
 import {
   AppIcon,
   RoleBadge,
@@ -219,7 +219,19 @@ export function CredentialsPage({ credentials, onClear }) {
                             </div>
                           </div>
                         </div>
-                        <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onClear(credential.id)}><AppIcon name="trash" size={13} />Clear</button>
+                        <div className="d-flex align-items-center gap-2 flex-wrap">
+                          <CopyButton
+                            text={`Username: ${credential.username}\nPassword: ${credential.password}`}
+                            label="Copy login"
+                            copiedLabel="Copied ✓"
+                          />
+                          <CopyButton
+                            text={credential.password}
+                            label="Copy pass"
+                            copiedLabel="Copied ✓"
+                          />
+                          <button type="button" className="btn btn-sm btn-outline-danger button-icon" onClick={() => onClear(credential.id)}><AppIcon name="trash" size={13} />Clear</button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -236,16 +248,20 @@ export function CredentialsPage({ credentials, onClear }) {
 export function StudentsView({ items, isAdmin, isArchivedView = false, onSelectStudent, onIssueCredentials, onEditStudent, onDeleteStudent, onRestoreStudent, onAddStudent, onBulkArchive }) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('name');
   const [selectedStudentId, setSelectedStudentId] = useState(null);
   const [bulkSelectedIds, setBulkSelectedIds] = useState(() => new Set());
   const debouncedSearch = useDebouncedValue(search, 220);
   const depts = useMemo(() => Array.from(new Set(items.map(s => s.department_name).filter(Boolean))).sort(), [items]);
   const q = debouncedSearch.trim().toLowerCase();
-  const filtered = useMemo(() => items.filter(s => {
-    if (deptFilter !== 'ALL' && s.department_name !== deptFilter) return false;
-    if (!q) return true;
-    return [s.name, s.admission_number, s.email, s.mobile, s.department_name].some(v => String(v || '').toLowerCase().includes(q));
-  }), [items, deptFilter, q]);
+  const filtered = useMemo(() => {
+    const matched = items.filter(s => {
+      if (deptFilter !== 'ALL' && s.department_name !== deptFilter) return false;
+      if (!q) return true;
+      return [s.name, s.admission_number, s.email, s.mobile, s.department_name].some(v => String(v || '').toLowerCase().includes(q));
+    });
+    return sortStudentsList(matched, sortBy);
+  }, [items, deptFilter, q, sortBy]);
   const stuWindow = useWindowedItems(filtered, 50);
 
   useEffect(() => {
@@ -288,11 +304,19 @@ export function StudentsView({ items, isAdmin, isArchivedView = false, onSelectS
           <AppIcon name="search" size={14} className="search-input-icon" />
           <input className="form-control form-control-sm" type="search" placeholder="Search name, admission no., email..." value={search} onChange={e => setSearch(e.target.value)} />
         </div>
-        <div className="d-flex gap-2 flex-wrap align-items-center">
+        <div className="toolbar-controls-group">
           {depts.length > 1 && (
             <ThemedSelect className="form-select form-select-sm" aria-label="Filter students by department" value={deptFilter} onChange={e => setDeptFilter(e.target.value)}>
               <option value="ALL">All departments ({depts.length})</option>
               {depts.map(d => <option key={d} value={d}>{d}</option>)}
+            </ThemedSelect>
+          )}
+          {items.length > 1 && (
+            <ThemedSelect className="form-select form-select-sm" aria-label="Sort students" value={sortBy} onChange={e => setSortBy(e.target.value)}>
+              <option value="name">Sort: Name (A–Z)</option>
+              <option value="recent">Sort: Newest admitted</option>
+              <option value="balance">Sort: Highest balance</option>
+              <option value="admission">Sort: Admission #</option>
             </ThemedSelect>
           )}
           {filtered.length > 0 && (
@@ -327,6 +351,7 @@ export function StudentsView({ items, isAdmin, isArchivedView = false, onSelectS
         onClearAll={() => {
           setSearch('');
           setDeptFilter('ALL');
+          setSortBy('name');
         }}
       />
       {filtered.length === 0 ? (
@@ -336,7 +361,7 @@ export function StudentsView({ items, isAdmin, isArchivedView = false, onSelectS
           <small>{chips.length > 0 ? 'Try adjusting your search term or department filter.' : 'Admit a student to start managing enrollments, attendance, and fees.'}</small>
           <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
             {chips.length > 0 && (
-              <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setDeptFilter('ALL'); }}>
+              <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setDeptFilter('ALL'); setSortBy('name'); }}>
                 Clear filters
               </button>
             )}

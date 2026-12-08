@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from './timing';
+import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   AnimatedTabs,
   AppIcon,
@@ -754,6 +755,34 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
         </div>
       </div>
 
+      <FilterChipsBar
+        chips={buildScopeFilterChips({
+          selectedDepartment: deptFilter,
+          setSelectedDepartment: handleDeptFilterChange,
+          selectedFaculty: facultyFilter,
+          setSelectedFaculty: setFacultyFilter,
+          extraChips: [
+            batchFilter !== 'ALL'
+              ? { key: 'batch', label: `Batch: ${batchOptions.find(([id]) => String(id) === String(batchFilter))?.[1] || batchFilter}`, onRemove: () => handleBatchFilterChange('ALL') }
+              : null,
+            dateFilterMode !== 'ALL'
+              ? { key: 'date', label: `Date: ${calendarButtonLabel}`, onRemove: () => { setDateFilterMode('ALL'); setSelectedDate(''); } }
+              : null,
+            sortOrder !== 'desc'
+              ? { key: 'sort', label: 'Sort: Oldest first', onRemove: () => setSortOrder('desc') }
+              : null,
+          ].filter(Boolean),
+        })}
+        onClearAll={() => {
+          handleDeptFilterChange('ALL');
+          handleBatchFilterChange('ALL');
+          setFacultyFilter('ALL');
+          setDateFilterMode('ALL');
+          setSelectedDate('');
+          setSortOrder('desc');
+        }}
+      />
+
       {bucketDepts.length === 0 ? (
         <div key={`${activeTab}-${dateFilterMode}-${selectedDate}`} className="empty-state ses-tab-panel">
           <span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span>
@@ -764,9 +793,20 @@ export function SessionsView({ items, canManage, onSelectSession, onEditSession,
             ongoing: 'Currently running sessions for today will appear here.',
             planned: 'Upcoming scheduled sessions will appear here.',
           }[activeTab] || 'Sessions will appear here.')}</small>
-          {dateFilterMode !== 'ALL' && (
-            <button type="button" className="btn btn-sm btn-outline-primary mt-2" onClick={() => { setDateFilterMode('ALL'); setSelectedDate(''); }}>
-              Show all dates
+          {(deptFilter !== 'ALL' || batchFilter !== 'ALL' || facultyFilter !== 'ALL' || dateFilterMode !== 'ALL' || sortOrder !== 'desc') && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-primary mt-2"
+              onClick={() => {
+                handleDeptFilterChange('ALL');
+                handleBatchFilterChange('ALL');
+                setFacultyFilter('ALL');
+                setDateFilterMode('ALL');
+                setSelectedDate('');
+                setSortOrder('desc');
+              }}
+            >
+              Clear filters
             </button>
           )}
         </div>

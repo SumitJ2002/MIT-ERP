@@ -259,7 +259,13 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
   const plotW = chartW - padL - padR;
   const plotH = chartH - padT - padB;
   const maxDailyTotal = Math.max(1, ...dailySeries.map(d => d.total));
-  const labelStride = dailySeries.length > 10 ? Math.ceil(dailySeries.length / 8) : 1;
+  const labelStride = dailySeries.length > 8 ? Math.ceil(dailySeries.length / 7) : 1;
+  const shouldShowAxisLabel = (idx, totalLen) => {
+    if (labelStride <= 1) return true;
+    if (idx === totalLen - 1) return true;
+    if (idx % labelStride !== 0) return false;
+    return (totalLen - 1) - idx >= Math.max(2, Math.ceil(labelStride * 0.65));
+  };
 
   const trendPoints = dailySeries.map((d, idx) => {
     const x = dailySeries.length === 1
@@ -996,7 +1002,7 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                         const hitX = dailySeries.length > 1 ? pt.x - colW / 2 : padL;
                         return (
                           <g key={pt.date}>
-                            {(idx % labelStride === 0 || idx === trendPoints.length - 1) && (
+                            {shouldShowAxisLabel(idx, trendPoints.length) && (
                               <text x={pt.x} y={chartH - 10} textAnchor="middle" className="att-axis-text">{pt.shortLabel}</text>
                             )}
                             <circle
@@ -1064,7 +1070,7 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                               cursorY -= h;
                               return <rect key={seg.key} x={bx} y={cursorY} width={barW} height={Math.max(2, h)} rx="2" fill={seg.color} />;
                             })}
-                            {(idx % labelStride === 0 || idx === dailySeries.length - 1) && (
+                            {shouldShowAxisLabel(idx, dailySeries.length) && (
                               <text x={cx} y={chartH - 10} textAnchor="middle" className="att-axis-text">{d.shortLabel}</text>
                             )}
                             <rect

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from './timing';
-import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
+import { FilterChipsBar, buildScopeFilterChips, sortFeeStudentGroups } from './UiPatterns';
 import {
   AnimatedTabs,
   AppIcon,
@@ -53,6 +53,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
   const [selectedBatch, setSelectedBatch] = useState('ALL');
   const [selectedModule, setSelectedModule] = useState('ALL');
   const [selectedStudent, setSelectedStudent] = useState('ALL');
+  const [sortBy, setSortBy] = useState('name');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState({});
@@ -171,23 +172,23 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
 
     return Array.from(deptMap.entries())
       .map(([deptName, studentMap]) => {
-        const students = Array.from(studentMap.values())
+        const rawStudents = Array.from(studentMap.values())
           .map(stu => {
             const courses = [...stu.courses].sort((a, b) => String(a.course_name || '').localeCompare(String(b.course_name || '')) || (a.id - b.id));
             const stuTotalFee = courses.reduce((s, c) => s + Number(c.total_fee || 0), 0);
             const stuPaid = courses.reduce((s, c) => s + Number(c.total_paid || 0), 0);
             const stuBal = courses.reduce((s, c) => s + Number(c.balance || 0), 0);
             return { ...stu, courses, totalFee: stuTotalFee, totalPaid: stuPaid, balance: stuBal };
-          })
-          .sort((a, b) => a.name.localeCompare(b.name));
+          });
+        const students = sortFeeStudentGroups(rawStudents, sortBy);
         const deptTotalFee = students.reduce((s, st) => s + st.totalFee, 0);
         const deptPaid = students.reduce((s, st) => s + st.totalPaid, 0);
         const deptBal = students.reduce((s, st) => s + st.balance, 0);
         const courseCount = students.reduce((s, st) => s + st.courses.length, 0);
         return { name: deptName, students, courseCount, totalFee: deptTotalFee, totalPaid: deptPaid, balance: deptBal };
       })
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [filtered]);
+      .sort((a, b) => (sortBy === 'balance' ? (b.balance - a.balance) || a.name.localeCompare(b.name) : sortBy === 'paid' ? (b.totalPaid - a.totalPaid) || a.name.localeCompare(b.name) : a.name.localeCompare(b.name)));
+  }, [filtered, sortBy]);
 
   return (
     <div className="fees-wrap">
@@ -225,6 +226,11 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
           </div>
         </div>
         <div className="ses-toolbar-actions">
+          <ThemedSelect className="form-select form-select-sm" aria-label="Sort fee records" value={sortBy} onChange={e => setSortBy(e.target.value)}>
+            <option value="name">Sort: Name (A–Z)</option>
+            <option value="balance">Sort: Highest balance</option>
+            <option value="paid">Sort: Highest paid</option>
+          </ThemedSelect>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary button-icon"
@@ -285,9 +291,14 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
           setSelectedModule,
           selectedStudent,
           setSelectedStudent,
-          extraChips: dateFilter && dateFilter.mode !== 'ALL'
-            ? [{ key: 'date', label: `Due date: ${dateFilter.date || dateFilter.mode}`, onRemove: () => setDateFilter({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' }) }]
-            : [],
+          extraChips: [
+            dateFilter && dateFilter.mode !== 'ALL'
+              ? { key: 'date', label: `Due date: ${dateFilter.date || dateFilter.mode}`, onRemove: () => setDateFilter({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' }) }
+              : null,
+            sortBy !== 'name'
+              ? { key: 'sort', label: `Sort: ${sortBy === 'balance' ? 'Highest balance' : 'Highest paid'}`, onRemove: () => setSortBy('name') }
+              : null,
+          ].filter(Boolean),
         });
         const resetFeeFilters = () => {
           setSearch('');
@@ -298,6 +309,7 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
           setSelectedBatch('ALL');
           setSelectedModule('ALL');
           setSelectedStudent('ALL');
+          setSortBy('name');
         };
         return (
           <>
@@ -578,6 +590,7 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
   const [selectedBatch, setSelectedBatch] = useState('ALL');
   const [selectedModule, setSelectedModule] = useState('ALL');
   const [selectedStudent, setSelectedStudent] = useState('ALL');
+  const [sortBy, setSortBy] = useState('name');
   const [methodFilter, setMethodFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' });
@@ -650,7 +663,7 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
             <input
               type="search"
               className="form-control form-control-sm"
-              placeholder="Search student, course, or receipt ref..."
+              placeholder="Search student, course, receipt..."
               value={search}
               onChange={e => setSearch(e.target.value)}
               aria-label="Search payment transactions"
@@ -677,6 +690,11 @@ function TransactionsViewImpl({ items = [], feeRecords = [], enrollments = [], b
           </div>
         </div>
         <div className="ses-toolbar-actions">
+          <ThemedSelect className="form-select form-select-sm" aria-label="Sort fee records" value={sortBy} onChange={e => setSortBy(e.target.value)}>
+            <option value="name">Sort: Name (A–Z)</option>
+            <option value="balance">Sort: Highest balance</option>
+            <option value="paid">Sort: Highest paid</option>
+          </ThemedSelect>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary button-icon"

@@ -884,7 +884,7 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
     (studentFilter !== 'ALL' ? 1 : 0) +
     (sortOrder !== 'desc' ? 1 : 0);
 
-  return <div className="ses-wrap">
+  return <div className="ses-wrap att-table-wrap">
     <div className="enr-top-bar">
       <div className="att-table-bar-left">
         <div className="search-input-wrap att-table-search">
