@@ -12,7 +12,9 @@ import {
   ImageCropModal,
   RoleBadge,
   SwipeModalBackdrop,
+  ThemeSegmentedControl,
   formatRecordValue,
+  useThemePreference,
 } from './shared';
 
 function ProfilePageImpl({ user, onSave, saving, onLogout }) {
@@ -487,3 +489,31 @@ function AppLockSettingsImpl({ user, notifyToast, onLockNow }) {
 }
 
 export const AppLockSettings = React.memo(AppLockSettingsImpl);
+
+function AppearanceSettingsImpl() {
+  const { preference, resolved } = useThemePreference();
+  const statusLabel = preference === 'system'
+    ? `Following system (${resolved === 'dark' ? 'Dark' : 'Light'})`
+    : preference === 'dark'
+      ? 'Dark theme active'
+      : 'Light theme active';
+
+  return (
+    <section className="panel credential-settings">
+      <div className="security-heading">
+        <div>
+          <h3 className="icon-heading"><AppIcon name={preference === 'dark' ? 'moon' : preference === 'light' ? 'sun' : 'monitor'} size={18} />Appearance &amp; theme</h3>
+          <p>Switch between Light, Dark, or follow your device&apos;s System appearance.</p>
+        </div>
+        <div style={{ minWidth: 'min(260px, 100%)' }}>
+          <ThemeSegmentedControl ariaLabel="Appearance theme" />
+        </div>
+      </div>
+      <div className="d-flex align-items-center gap-2 flex-wrap mt-2">
+        <span className="mod-assign-pill is-completed">{statusLabel}</span>
+      </div>
+    </section>
+  );
+}
+
+export const AppearanceSettings = React.memo(AppearanceSettingsImpl);

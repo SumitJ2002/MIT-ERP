@@ -2,7 +2,28 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { api, readApiCache, readApiCacheTimestamp, writeApiCache } from './api';
 import { readAppLockConfig, verifyBiometricUnlock, verifyPinLock } from './appLock';
+import {
+  THEME_OPTIONS,
+  THEME_STORAGE_KEY,
+  applyThemePreference,
+  getNextRadioIndex,
+  normalizeThemePreference,
+  readThemePreference,
+  resolveThemeMode,
+  useThemePreference,
+} from './theme';
 import { rafSchedule, useRafThrottle } from './timing';
+
+export {
+  THEME_OPTIONS,
+  THEME_STORAGE_KEY,
+  applyThemePreference,
+  getNextRadioIndex,
+  normalizeThemePreference,
+  readThemePreference,
+  resolveThemeMode,
+  useThemePreference,
+};
 
 export function useWindowedItems(items = [], batchSize = 50) {
   const [limit, setLimit] = useState(batchSize);
@@ -124,6 +145,10 @@ export const iconPaths = {
   lock: ['M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z', 'M7 11V7a5 5 0 0 1 10 0v4'],
   fingerprint: ['M2 12C2 6.5 6.5 2 12 2a10 10 0 0 1 8 4', 'M5 19.5C5.5 18 6 15 6 12c0-.7.12-1.37.34-2', 'M17.29 21.02c.12-.6.43-2.3.5-3.02', 'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4', 'M8.65 22c.21-.66.45-1.32.57-2', 'M14 13.12c0 2.38 0 6.38-1 8.88', 'M2 16h.01', 'M21.8 16c.2-2 .131-5.354 0-6', 'M9 6.8a6 6 0 0 1 9 5.2c0 .47 0 1.17-.02 2'],
   system: ['M4 17l6-6-6-6', 'M12 19h8'],
+  sun: ['M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8z', 'M12 2v2', 'M12 20v2', 'm4.93 4.93 1.41 1.41', 'm17.66 17.66 1.41 1.41', 'M2 12h2', 'M20 12h2', 'm6.34 17.66-1.41 1.41', 'm19.07 4.93-1.41 1.41'],
+  moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'],
+  monitor: ['M2 3h20v14H2z', 'M8 21h8', 'M12 17v4'],
+  check: ['m20 6-11 11-5-5'],
 };
 
 export const AppIcon = React.memo(function AppIcon({ name, size = 18, className = '' }) {
@@ -964,13 +989,14 @@ export function useDismissOnOutsideClick(ref, open, onClose, extraRef = null) {
 function getFloatingViewportBounds(trigger) {
   const rect = trigger.getBoundingClientRect();
   const inModal = Boolean(trigger.closest('.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop'));
-  const viewportH = window.innerHeight;
+  const visualH = window.visualViewport?.height || window.innerHeight;
+  const viewportH = Math.min(window.innerHeight, visualH);
   const viewportW = document.documentElement?.clientWidth || window.innerWidth;
   const topbarRect = inModal ? null : document.querySelector('.topbar')?.getBoundingClientRect();
   const topFloor = topbarRect ? Math.max(12, Math.round(topbarRect.bottom) + 6) : 12;
   const bottomNavRect = inModal ? null : document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
   const bottomInset = bottomNavRect && bottomNavRect.height > 0
-    ? Math.max(12, Math.round(viewportH - bottomNavRect.top) + 10)
+    ? Math.max(12, Math.round(window.innerHeight - bottomNavRect.top) + 12)
     : 12;
   const bottomCeiling = viewportH - bottomInset;
   return { rect, inModal, viewportH, viewportW, topFloor, bottomInset, bottomCeiling };
@@ -1061,7 +1087,7 @@ export function FloatingPopover({
         width: popWidth,
         maxWidth: bounds.viewportW - 24,
         maxHeight,
-        zIndex: bounds.inModal ? 1250 : 1055,
+        zIndex: bounds.inModal ? 1250 : 1065,
         margin: 0,
         transformOrigin: `${placeAbove ? 'bottom' : 'top'} ${anchorOnLeft ? 'left' : 'right'}`,
       };
@@ -1813,7 +1839,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
       minWidth: menuWidth,
       maxWidth: bounds.viewportW - 24,
       maxHeight,
-      zIndex: bounds.inModal ? 1290 : inPopover ? 1075 : 1050,
+      zIndex: bounds.inModal ? 1290 : inPopover ? 1075 : 1068,
       margin: 0,
       transformOrigin: placeAbove ? 'bottom left' : 'top left',
     };
@@ -3171,4 +3197,151 @@ export function printCompletionCertificate({ studentName, admissionNumber, cours
       </div>
     </div></div>`,
   });
+}
+
+/** 3-option segmented control for Light, Dark, and System themes. */
+export function ThemeSegmentedControl({ className = '', ariaLabel = 'Color theme' }) {
+  const { preference, setPreference } = useThemePreference();
+  const radioRefs = useRef([]);
+
+  const handleKeyDown = (event, index) => {
+    const nextIndex = getNextRadioIndex(index, event.key, THEME_OPTIONS.length);
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextOption = THEME_OPTIONS[nextIndex];
+    if (!nextOption) return;
+    setPreference(nextOption.value);
+    radioRefs.current[nextIndex]?.focus();
+  };
+
+  return (
+    <div className={`theme-segmented ${className}`.trim()} role="radiogroup" aria-label={ariaLabel}>
+      {THEME_OPTIONS.map((option, index) => {
+        const active = preference === option.value;
+        return (
+          <button
+            key={option.value}
+            ref={node => { radioRefs.current[index] = node; }}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            tabIndex={active ? 0 : -1}
+            className={`theme-segmented-btn ${active ? 'is-active' : ''}`}
+            onClick={() => setPreference(option.value)}
+            onKeyDown={event => handleKeyDown(event, index)}
+          >
+            <AppIcon name={option.icon} size={13} />
+            <span>{option.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Compact topbar theme switcher menu with Light, Dark, and System options. */
+export function ThemeMenuButton() {
+  const { preference, resolved, setPreference } = useThemePreference();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const optionRefs = useRef([]);
+  const currentOption = THEME_OPTIONS.find(option => option.value === preference) || THEME_OPTIONS[2];
+
+  const closeMenu = (restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+  };
+
+  const openAndFocus = targetIndex => {
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const idx = targetIndex >= 0
+        ? targetIndex
+        : Math.max(0, THEME_OPTIONS.findIndex(option => option.value === preference));
+      optionRefs.current[idx]?.focus();
+    });
+  };
+
+  const handleOptionKeyDown = (event, index) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeMenu(true);
+      return;
+    }
+    const nextIndex = getNextRadioIndex(index, event.key, THEME_OPTIONS.length);
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    optionRefs.current[nextIndex]?.focus();
+  };
+
+  return (
+    <div
+      className="header-theme-wrap"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className="header-theme-btn"
+        aria-label={`Theme: ${currentOption.label}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={`Theme: ${currentOption.label} (${resolved})`}
+        onClick={() => (open ? closeMenu(false) : openAndFocus(-1))}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            closeMenu(true);
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            openAndFocus(0);
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            openAndFocus(THEME_OPTIONS.length - 1);
+          }
+        }}
+      >
+        <AppIcon name={currentOption.icon} size={15} />
+        <span className="header-theme-label">{currentOption.label}</span>
+      </button>
+      {open && (
+        <div
+          className="header-theme-menu"
+          role="radiogroup"
+          aria-label="Theme mode"
+        >
+          {THEME_OPTIONS.map((option, index) => {
+            const active = preference === option.value;
+            return (
+              <button
+                key={option.value}
+                ref={node => { optionRefs.current[index] = node; }}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                tabIndex={active ? 0 : -1}
+                className={`header-theme-option ${active ? 'is-active' : ''}`}
+                onClick={() => {
+                  setPreference(option.value);
+                  closeMenu(true);
+                }}
+                onKeyDown={event => handleOptionKeyDown(event, index)}
+              >
+                <span className="header-theme-option-copy">
+                  <AppIcon name={option.icon} size={15} />
+                  <span>
+                    {option.label}
+                    {option.value === 'system' && <small> ({resolved})</small>}
+                  </span>
+                </span>
+                {active && <AppIcon name="check" size={14} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }

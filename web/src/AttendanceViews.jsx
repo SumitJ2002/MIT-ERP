@@ -1379,7 +1379,8 @@ function SessionDetailsPanel({
                       key={tab.key}
                       type="button"
                       className={`att-pill ${tab.cls} ${rosterFilter === tab.key ? 'is-selected-pill' : ''}`}
-                      style={{ cursor: 'pointer', border: rosterFilter === tab.key ? '1.5px solid var(--mit-orange)' : undefined }}
+                      aria-pressed={rosterFilter === tab.key}
+                      style={{ cursor: 'pointer' }}
                       onClick={() => setRosterFilter(tab.key)}
                     >
                       {tab.label}

@@ -9,6 +9,7 @@ import { api, clearOfflineStorageCache, createIdempotencyKey, invalidateApiCache
 import { disableAppLock, enablePinLock, isAppLockEnabled, verifyPinLock } from '../appLock.js';
 import { rafSchedule, throttle } from '../timing.js';
 import {
+  THEME_OPTIONS,
   buildAutoBatchName,
   clampCropPosition,
   computeSelectionBaseFee,
@@ -17,8 +18,11 @@ import {
   formatINR,
   formatTime12h,
   getFeeStatusMeta,
+  getNextRadioIndex,
   isAnnouncementVisibleToRole,
   matchesDateFilter,
+  normalizeThemePreference,
+  resolveThemeMode,
   summarizeAttendanceStatuses,
   toIstDateIso,
   zoomCropState,
@@ -311,5 +315,26 @@ describe('offline read-only storage cache & quick PIN app lock', () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe('theme preference helpers', () => {
+  it('supports Light, Dark, and System options and resolves against system preference', () => {
+    expect(THEME_OPTIONS.map(option => option.value)).toEqual(['light', 'dark', 'system']);
+    expect(normalizeThemePreference('dark')).toBe('dark');
+    expect(normalizeThemePreference('light')).toBe('light');
+    expect(normalizeThemePreference('system')).toBe('system');
+    expect(normalizeThemePreference('unexpected')).toBe('system');
+
+    expect(resolveThemeMode('light', true)).toBe('light');
+    expect(resolveThemeMode('dark', false)).toBe('dark');
+    expect(resolveThemeMode('system', true)).toBe('dark');
+    expect(resolveThemeMode('system', false)).toBe('light');
+
+    expect(getNextRadioIndex(0, 'ArrowRight', 3)).toBe(1);
+    expect(getNextRadioIndex(2, 'ArrowRight', 3)).toBe(0);
+    expect(getNextRadioIndex(0, 'ArrowLeft', 3)).toBe(2);
+    expect(getNextRadioIndex(1, 'Home', 3)).toBe(0);
+    expect(getNextRadioIndex(1, 'End', 3)).toBe(2);
   });
 });

@@ -4,8 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)" />
+    <meta id="mit-theme-color" name="theme-color" content="#f8f7f4" />
+    <script>
+      (function () {
+        var pref = 'system';
+        try {
+          var saved = localStorage.getItem('mit-theme-preference');
+          if (saved === 'light' || saved === 'dark' || saved === 'system') pref = saved;
+        } catch (e) {}
+        var darkQuery = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+        var resolved = pref === 'system' ? (darkQuery && darkQuery.matches ? 'dark' : 'light') : pref;
+        var root = document.documentElement;
+        root.dataset.theme = resolved;
+        root.dataset.themeMode = pref;
+        root.style.colorScheme = resolved;
+        var meta = document.getElementById('mit-theme-color');
+        if (meta) meta.setAttribute('content', resolved === 'dark' ? '#121211' : '#f8f7f4');
+      })();
+    </script>
     <meta name="description" content="Milestone Institute of Technology — Student, Faculty, Batch & Attendance Management Portal" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -162,23 +178,23 @@
         0% { transform: translateX(-110%); }
         100% { transform: translateX(250%); }
       }
-      @media (prefers-color-scheme: dark) {
-        html, body, #app-launch-splash {
-          background: #121211;
-          color: #f3f1ed;
-        }
-        .splash-emblem {
-          background: #1b1b19;
-        }
-        .splash-eyebrow {
-          color: #f58b3c;
-        }
-        .splash-title {
-          color: #f3f1ed;
-        }
-        .splash-bar {
-          background: #2e2c29;
-        }
+      html[data-theme='dark'],
+      html[data-theme='dark'] body,
+      html[data-theme='dark'] #app-launch-splash {
+        background: #121211;
+        color: #f3f1ed;
+      }
+      html[data-theme='dark'] .splash-emblem {
+        background: #1b1b19;
+      }
+      html[data-theme='dark'] .splash-eyebrow {
+        color: #f58b3c;
+      }
+      html[data-theme='dark'] .splash-title {
+        color: #f3f1ed;
+      }
+      html[data-theme='dark'] .splash-bar {
+        background: #2e2c29;
       }
       @media (prefers-reduced-motion: reduce) {
         #app-launch-splash::before, .splash-emblem, .splash-emblem::before, .splash-ring, .splash-eyebrow, .splash-title, .splash-bar, .splash-bar > span {

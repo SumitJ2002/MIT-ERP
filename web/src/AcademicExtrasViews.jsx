@@ -157,7 +157,7 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
             <strong>{activeBatch.name} syllabus progress</strong>
             <span className="mod-assign-pill is-completed">{completedCount}/{batchTopics.length} topics ({pct}%)</span>
           </div>
-          <div style={{ height: 8, background: '#efeae2', borderRadius: 999, overflow: 'hidden' }}>
+          <div style={{ height: 8, background: 'var(--mit-line)', borderRadius: 999, overflow: 'hidden' }}>
             <div style={{ width: `${pct}%`, height: '100%', background: 'var(--mit-orange)', transition: 'width .2s ease' }} />
           </div>
         </div>

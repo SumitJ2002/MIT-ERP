@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --mit-orange: #ec6502;
   --mit-orange-solid: #c25000;
   --mit-orange-hover: #a84400;
@@ -61,63 +61,62 @@
   text-rendering: optimizeLegibility;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --mit-orange: #f5822d;
-    --mit-orange-solid: #d45800;
-    --mit-orange-hover: #e56a12;
-    --mit-orange-dark: #f7b07b;
-    --mit-orange-ink: #f7b07b;
-    --mit-orange-soft: #c96c2a;
-    --mit-orange-tint: #332114;
-    --mit-chart-orange: #f5822d;
-    --mit-charcoal: #f3f1ed;
-    --mit-charcoal-deep: #111110;
-    --mit-charcoal-soft: #c9c5bd;
-    --mit-emerald: #7dd3bd;
-    --mit-emerald-tint: #142a25;
-    --mit-ink: #f3f1ed;
-    --mit-muted: #a6a198;
-    --mit-line: #33312d;
-    --mit-line-soft: #292724;
-    --mit-canvas: #121211;
-    --mit-surface: #1b1b19;
-    --mit-surface-alt: #232220;
-    --mit-surface-muted: #2a2926;
-    --mit-surface-warm: #26201a;
-    --mit-success: #6ee7b7;
-    --mit-success-ink: #6ee7b7;
-    --mit-success-bg: #122920;
-    --mit-success-border: #1e4d3a;
-    --mit-success-solid: #22c55e;
-    --mit-danger-ink: #fca5a5;
-    --mit-danger-bg: #2f1717;
-    --mit-danger-border: #5c2626;
-    --mit-danger-solid: #ef4444;
-    --mit-warn-ink: #fcd34d;
-    --mit-warn-bg: #2c2210;
-    --mit-warn-border: #5a4318;
-    --mit-warn-solid: #f59e0b;
-    --mit-info-ink: #93c5fd;
-    --mit-info-bg: #172338;
-    --mit-info-border: #253d66;
-    --mit-info-solid: #3b82f6;
-    --mit-shadow: 0 6px 20px rgb(0 0 0 / 32%);
-    --mit-shadow-raised: 0 18px 44px rgb(0 0 0 / 52%);
-    --bs-primary: #d45800;
-    --bs-primary-rgb: 212, 88, 0;
-    --bs-link-color: #f7b07b;
-    --bs-link-color-rgb: 247, 176, 123;
-    --bs-link-hover-color: #ffcaa0;
-    --bs-body-color: #f3f1ed;
-    --bs-body-bg: #121211;
-    --bs-border-color: #33312d;
-    --bs-tertiary-bg: #232220;
-    --bs-secondary-bg: #2a2926;
-    --bs-light-rgb: 35, 34, 32;
-    --bs-dark-rgb: 243, 241, 237;
-    --bs-emphasis-color: #f3f1ed;
-  }
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --mit-orange: #f5822d;
+  --mit-orange-solid: #d45800;
+  --mit-orange-hover: #e56a12;
+  --mit-orange-dark: #f7b07b;
+  --mit-orange-ink: #f7b07b;
+  --mit-orange-soft: #c96c2a;
+  --mit-orange-tint: #332114;
+  --mit-chart-orange: #f5822d;
+  --mit-charcoal: #f3f1ed;
+  --mit-charcoal-deep: #111110;
+  --mit-charcoal-soft: #c9c5bd;
+  --mit-emerald: #7dd3bd;
+  --mit-emerald-tint: #142a25;
+  --mit-ink: #f3f1ed;
+  --mit-muted: #a6a198;
+  --mit-line: #33312d;
+  --mit-line-soft: #292724;
+  --mit-canvas: #121211;
+  --mit-surface: #1b1b19;
+  --mit-surface-alt: #232220;
+  --mit-surface-muted: #2a2926;
+  --mit-surface-warm: #26201a;
+  --mit-success: #6ee7b7;
+  --mit-success-ink: #6ee7b7;
+  --mit-success-bg: #122920;
+  --mit-success-border: #1e4d3a;
+  --mit-success-solid: #22c55e;
+  --mit-danger-ink: #fca5a5;
+  --mit-danger-bg: #2f1717;
+  --mit-danger-border: #5c2626;
+  --mit-danger-solid: #ef4444;
+  --mit-warn-ink: #fcd34d;
+  --mit-warn-bg: #2c2210;
+  --mit-warn-border: #5a4318;
+  --mit-warn-solid: #f59e0b;
+  --mit-info-ink: #93c5fd;
+  --mit-info-bg: #172338;
+  --mit-info-border: #253d66;
+  --mit-info-solid: #3b82f6;
+  --mit-shadow: 0 6px 20px rgb(0 0 0 / 32%);
+  --mit-shadow-raised: 0 18px 44px rgb(0 0 0 / 52%);
+  --bs-primary: #d45800;
+  --bs-primary-rgb: 212, 88, 0;
+  --bs-link-color: #f7b07b;
+  --bs-link-color-rgb: 247, 176, 123;
+  --bs-link-hover-color: #ffcaa0;
+  --bs-body-color: #f3f1ed;
+  --bs-body-bg: #121211;
+  --bs-border-color: #33312d;
+  --bs-tertiary-bg: #232220;
+  --bs-secondary-bg: #2a2926;
+  --bs-light-rgb: 35, 34, 32;
+  --bs-dark-rgb: 243, 241, 237;
+  --bs-emphasis-color: #f3f1ed;
 }
 
 * { box-sizing: border-box; }

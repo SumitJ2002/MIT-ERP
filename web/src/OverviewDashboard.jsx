@@ -587,7 +587,7 @@ export default function OverviewDashboard({ user, data, visibleSections, pwa, on
                         {f.due_date ? ` · Due ${formatRecordValue('date', f.due_date)}` : ''}
                       </small>
                     </div>
-                    <strong className="text-nowrap" style={{ color: '#c2410c', fontSize: 13 }}>{formatINR(f.balance)}</strong>
+                    <strong className="text-nowrap" style={{ color: 'var(--mit-orange-ink)', fontSize: 13 }}>{formatINR(f.balance)}</strong>
                   </button>
                 ))}
               </div>
