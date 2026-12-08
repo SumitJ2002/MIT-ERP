@@ -6,6 +6,7 @@ import {
   AttendanceFilterControl,
   buildAttendanceFilterContext,
   compactBatchStatusSummary,
+  downloadCsv,
   formatShortSessionDate,
   getAttendanceBatchKey,
   getSessionStatusMeta,
@@ -227,10 +228,10 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
   };
 
   const exportCsv = () => {
-    const esc = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const rows = [
-      ['Date', 'Student', 'Batch', 'Department', 'Module', 'Status', 'Topic'].map(esc).join(','),
-      ...scopedAttendance.map(rec => [
+    downloadCsv(
+      `attendance-report-${todayIso}.csv`,
+      ['Date', 'Student', 'Batch', 'Department', 'Module', 'Status', 'Topic'],
+      scopedAttendance.map(rec => [
         rec.session_date || '',
         rec.student_name || '',
         rec.batch_name || '',
@@ -238,17 +239,8 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
         rec.module_name || '',
         rec.status || '',
         rec.session_topic || '',
-      ].map(esc).join(',')),
-    ];
-    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `attendance-report-${todayIso}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+      ]),
+    );
   };
 
   // KPI ring geometry
@@ -286,10 +278,10 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
   const donutRadius = 62;
   const donutCirc = 2 * Math.PI * donutRadius;
   const statusDefs = [
-    { key: 'PRESENT', label: 'Present', count: counts.PRESENT, color: '#198754', cls: 'att-present' },
-    { key: 'LATE', label: 'Late', count: counts.LATE, color: '#e59400', cls: 'att-late' },
-    { key: 'LEAVE', label: 'Leave', count: counts.LEAVE, color: '#2563eb', cls: 'att-leave' },
-    { key: 'ABSENT', label: 'Absent', count: counts.ABSENT, color: '#dc3545', cls: 'att-absent' },
+    { key: 'PRESENT', label: 'Present', count: counts.PRESENT, color: 'var(--mit-success-solid)', cls: 'att-present' },
+    { key: 'LATE', label: 'Late', count: counts.LATE, color: 'var(--mit-warn-solid)', cls: 'att-late' },
+    { key: 'LEAVE', label: 'Leave', count: counts.LEAVE, color: 'var(--mit-info-solid)', cls: 'att-leave' },
+    { key: 'ABSENT', label: 'Absent', count: counts.ABSENT, color: 'var(--mit-danger-solid)', cls: 'att-absent' },
   ];
   let donutOffset = 0;
   const donutSlices = statusDefs.map(st => {
@@ -427,13 +419,13 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
             <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Attendance rate trend sparkline">
               <defs>
                 <linearGradient id="attKpiRateGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#ef8722" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#ef8722" stopOpacity="0.02" />
+                  <stop offset="0%" stopColor="var(--mit-chart-orange)" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="var(--mit-chart-orange)" stopOpacity="0.02" />
                 </linearGradient>
               </defs>
               <line x1="4" y1={5 + 0.25 * (sparkH - 10)} x2={sparkW - 4} y2={5 + 0.25 * (sparkH - 10)} className="att-kpi-target-line" />
               {sparkRateArea && <path d={sparkRateArea} fill="url(#attKpiRateGrad)" />}
-              {sparkRatePts.length > 1 && <path d={sparkRateLine} fill="none" stroke="#ef8722" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
+              {sparkRatePts.length > 1 && <path d={sparkRateLine} fill="none" stroke="var(--mit-chart-orange)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
               {sparkRatePts.map(pt => (
                 <circle key={pt.date} cx={pt.x} cy={pt.y} r="2.3" className={`att-point ${rateHealthClass(pt.pct)}`}>
                   <title>{pt.shortLabel}: {pt.pct}% ({pt.total} marks)</title>
@@ -474,9 +466,9 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                 const lH = (d.counts.LATE / maxSparkTotal) * (sparkH - 8);
                 return (
                   <g key={d.date}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="2" fill="#f3f1ec" />
-                    {pH > 0 && <rect x={x} y={sparkH - 4 - pH} width={bw} height={Math.max(2, pH)} rx="2" fill="#198754" />}
-                    {lH > 0 && <rect x={x} y={sparkH - 4 - pH - lH} width={bw} height={Math.max(2, lH)} rx="1.5" fill="#e59400" />}
+                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="2" fill="var(--mit-surface-muted)" />
+                    {pH > 0 && <rect x={x} y={sparkH - 4 - pH} width={bw} height={Math.max(2, pH)} rx="2" fill="var(--mit-success-solid)" />}
+                    {lH > 0 && <rect x={x} y={sparkH - 4 - pH - lH} width={bw} height={Math.max(2, lH)} rx="1.5" fill="var(--mit-warn-solid)" />}
                     <title>{d.shortLabel}: {d.counts.PRESENT} present, {d.counts.LATE} late</title>
                   </g>
                 );
@@ -521,7 +513,7 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                       width={bw}
                       height={aH}
                       rx="2"
-                      fill={d.counts.ABSENT > 0 ? '#dc3545' : '#e7e4dc'}
+                      fill={d.counts.ABSENT > 0 ? 'var(--mit-danger-solid)' : 'var(--mit-line)'}
                     />
                     <title>{d.shortLabel}: {d.counts.ABSENT} absent</title>
                   </g>
@@ -564,8 +556,8 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                 const h = Math.max(5, (val / maxMiniSessions) * (sparkH - 10));
                 return (
                   <g key={b.key}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="3" fill="#f3f1ec" />
-                    <rect x={x} y={sparkH - 4 - h} width={bw} height={h} rx="3" fill={b.pct >= 75 ? '#25282b' : '#ef8722'} />
+                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="3" fill="var(--mit-surface-muted)" />
+                    <rect x={x} y={sparkH - 4 - h} width={bw} height={h} rx="3" fill={b.pct >= 75 ? 'var(--mit-ink)' : 'var(--mit-chart-orange)'} />
                     <title>{b.name}: {val} class{val === 1 ? '' : 'es'} ({b.pct}%)</title>
                   </g>
                 );
@@ -604,9 +596,9 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
           {(studentStats.length > 1 || userRole !== 'STUDENT') && studentStats.length > 0 ? (
             <svg className="att-kpi-spark" viewBox={`0 0 ${sparkW} ${sparkH}`} preserveAspectRatio="none" role="img" aria-label="Student regularity distribution histogram">
               {[
-                { label: '≥75% On track', count: onTrackStudents, color: '#198754' },
-                { label: '40–74% Watch', count: watchStudents, color: '#ef8722' },
-                { label: '<40% Critical', count: criticalStudents, color: '#dc3545' },
+                { label: '≥75% On track', count: onTrackStudents, color: 'var(--mit-success-solid)' },
+                { label: '40–74% Watch', count: watchStudents, color: 'var(--mit-chart-orange)' },
+                { label: '<40% Critical', count: criticalStudents, color: 'var(--mit-danger-solid)' },
               ].map((tier, idx) => {
                 const slot = (sparkW - 12) / 3;
                 const bw = 34;
@@ -614,8 +606,8 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                 const h = tier.count > 0 ? Math.max(5, (tier.count / maxTierCount) * (sparkH - 14)) : 3;
                 return (
                   <g key={tier.label}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 14} rx="4" fill="#f3f1ec" />
-                    <rect x={x} y={sparkH - 10 - h} width={bw} height={h} rx="4" fill={tier.count > 0 ? tier.color : '#e2dfd7'} />
+                    <rect x={x} y={4} width={bw} height={sparkH - 14} rx="4" fill="var(--mit-surface-muted)" />
+                    <rect x={x} y={sparkH - 10 - h} width={bw} height={h} rx="4" fill={tier.count > 0 ? tier.color : 'var(--mit-line)'} />
                     <text x={x + bw / 2} y={sparkH - 1} textAnchor="middle" className="att-kpi-mini-lbl">
                       {idx === 0 ? '≥75%' : idx === 1 ? '40–74' : '<40%'}
                     </text>
@@ -633,8 +625,8 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                 const h = Math.max(4, (m.pct / 100) * (sparkH - 8));
                 return (
                   <g key={m.name}>
-                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="3" fill="#f3f1ec" />
-                    <rect x={x} y={sparkH - 4 - h} width={bw} height={h} rx="3" fill={m.pct >= 75 ? '#198754' : m.pct >= 40 ? '#ef8722' : '#dc3545'} />
+                    <rect x={x} y={4} width={bw} height={sparkH - 8} rx="3" fill="var(--mit-surface-muted)" />
+                    <rect x={x} y={sparkH - 4 - h} width={bw} height={h} rx="3" fill={m.pct >= 75 ? 'var(--mit-success-solid)' : m.pct >= 40 ? 'var(--mit-chart-orange)' : 'var(--mit-danger-solid)'} />
                     <title>{m.name}: {m.pct}%</title>
                   </g>
                 );
@@ -742,9 +734,9 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                           <b>{b.counts.PRESENT}P · {b.counts.LATE}L · {b.counts.LEAVE}LV</b>
                         </div>
                         <div className="att-stacked-track">
-                          {pW > 0 && <i style={{ width: `${pW}%`, background: '#198754' }} />}
-                          {lW > 0 && <i style={{ width: `${lW}%`, background: '#e59400' }} />}
-                          {lvW > 0 && <i style={{ width: `${lvW}%`, background: '#2563eb' }} />}
+                          {pW > 0 && <i style={{ width: `${pW}%`, background: 'var(--mit-success-solid)' }} />}
+                          {lW > 0 && <i style={{ width: `${lW}%`, background: 'var(--mit-warn-solid)' }} />}
+                          {lvW > 0 && <i style={{ width: `${lvW}%`, background: 'var(--mit-info-solid)' }} />}
                         </div>
                       </div>
                     );
@@ -949,8 +941,8 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                 <svg viewBox={`0 0 ${chartW} ${chartH}`} className="att-trend-svg" role="img" aria-label="Attendance trend graph">
                   <defs>
                     <linearGradient id="attTrendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#ef8722" stopOpacity="0.28" />
-                      <stop offset="100%" stopColor="#ef8722" stopOpacity="0.02" />
+                      <stop offset="0%" stopColor="var(--mit-chart-orange)" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="var(--mit-chart-orange)" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
 
@@ -967,7 +959,7 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                       })}
                       <text x={chartW - padR} y={target75Y - 5} textAnchor="end" className="att-target-label">75% target</text>
                       {areaPath && <path d={areaPath} fill="url(#attTrendAreaGrad)" />}
-                      {trendPoints.length > 1 && <path d={linePath} fill="none" stroke="#ef8722" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
+                      {trendPoints.length > 1 && <path d={linePath} fill="none" stroke="var(--mit-chart-orange)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
                       {activePoint && (
                         <line x1={activePoint.x} y1={padT} x2={activePoint.x} y2={padT + plotH} className="att-hover-guide" />
                       )}
@@ -992,9 +984,21 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                               width={Math.max(12, colW)}
                               height={plotH + 22}
                               fill="transparent"
+                              className="att-chart-hit"
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`${pt.fullLabel}: ${pt.pct}% (${pt.total} marks)`}
                               onMouseEnter={() => setHoveredDate(pt.date)}
                               onMouseLeave={() => setHoveredDate(null)}
+                              onFocus={() => setHoveredDate(pt.date)}
+                              onBlur={() => setHoveredDate(null)}
                               onClick={() => setHoveredDate(pt.date)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setHoveredDate(pt.date);
+                                }
+                              }}
                             />
                           </g>
                         );
@@ -1019,10 +1023,10 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                         const bx = cx - barW / 2;
                         const isActive = activePoint?.date === d.date;
                         const segs = [
-                          { key: 'PRESENT', val: d.counts.PRESENT, color: '#198754' },
-                          { key: 'LATE', val: d.counts.LATE, color: '#e59400' },
-                          { key: 'LEAVE', val: d.counts.LEAVE, color: '#2563eb' },
-                          { key: 'ABSENT', val: d.counts.ABSENT, color: '#dc3545' },
+                          { key: 'PRESENT', val: d.counts.PRESENT, color: 'var(--mit-success-solid)' },
+                          { key: 'LATE', val: d.counts.LATE, color: 'var(--mit-warn-solid)' },
+                          { key: 'LEAVE', val: d.counts.LEAVE, color: 'var(--mit-info-solid)' },
+                          { key: 'ABSENT', val: d.counts.ABSENT, color: 'var(--mit-danger-solid)' },
                         ];
                         let cursorY = padT + plotH;
                         return (
@@ -1042,9 +1046,21 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                               width={slotW}
                               height={plotH + 22}
                               fill="transparent"
+                              className="att-chart-hit"
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`${d.fullLabel}: ${d.counts.PRESENT} present, ${d.counts.ABSENT} absent (${d.total} total)`}
                               onMouseEnter={() => setHoveredDate(d.date)}
                               onMouseLeave={() => setHoveredDate(null)}
+                              onFocus={() => setHoveredDate(d.date)}
+                              onBlur={() => setHoveredDate(null)}
                               onClick={() => setHoveredDate(d.date)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setHoveredDate(d.date);
+                                }
+                              }}
                             />
                           </g>
                         );
@@ -1065,7 +1081,7 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
               <div className="att-donut-layout">
                 <div className="att-donut-box">
                   <svg viewBox="0 0 164 164" className="att-donut-svg" role="img" aria-label="Attendance status breakdown donut chart">
-                    <circle cx="82" cy="82" r={donutRadius} fill="none" stroke="#efeae1" strokeWidth="18" />
+                    <circle cx="82" cy="82" r={donutRadius} fill="none" stroke="var(--mit-line)" strokeWidth="18" />
                     {donutSlices.map(slice => slice.count > 0 && (
                       <circle
                         key={slice.key}
@@ -1079,8 +1095,21 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
                         strokeDashoffset={-slice.offset}
                         transform="rotate(-90 82 82)"
                         className="att-donut-slice"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${slice.label}: ${slice.count} marks (${slice.share}%)`}
+                        aria-pressed={hoveredStatus === slice.key}
                         onMouseEnter={() => setHoveredStatus(slice.key)}
                         onMouseLeave={() => setHoveredStatus(null)}
+                        onFocus={() => setHoveredStatus(slice.key)}
+                        onBlur={() => setHoveredStatus(null)}
+                        onClick={() => setHoveredStatus(curr => (curr === slice.key ? null : slice.key))}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setHoveredStatus(curr => (curr === slice.key ? null : slice.key));
+                          }
+                        }}
                       />
                     ))}
                     <text x="82" y="77" textAnchor="middle" className="att-donut-val">
@@ -1094,18 +1123,23 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
 
                 <div className="att-donut-legend">
                   {donutSlices.map(slice => (
-                    <div
+                    <button
+                      type="button"
                       key={slice.key}
                       className={`att-legend-row ${hoveredStatus === slice.key ? 'is-hovered' : ''}`}
+                      aria-pressed={hoveredStatus === slice.key}
                       onMouseEnter={() => setHoveredStatus(slice.key)}
                       onMouseLeave={() => setHoveredStatus(null)}
+                      onFocus={() => setHoveredStatus(slice.key)}
+                      onBlur={() => setHoveredStatus(null)}
+                      onClick={() => setHoveredStatus(curr => (curr === slice.key ? null : slice.key))}
                     >
                       <div className="att-legend-top">
                         <span className="att-legend-name"><i style={{ background: slice.color }} />{slice.label}</span>
                         <span className="att-legend-val"><b>{slice.count}</b> <small>({slice.share}%)</small></span>
                       </div>
                       <div className="att-legend-bar"><i style={{ width: `${slice.share}%`, background: slice.color }} /></div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>

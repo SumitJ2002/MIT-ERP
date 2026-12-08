@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#1d1d1d" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="Milestone Institute of Technology — Student, Faculty, Batch & Attendance Management Portal" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -105,7 +107,7 @@
         font-size: 10px;
         font-weight: 800;
         letter-spacing: 0.18em;
-        color: #ec6502;
+        color: #c25000;
         opacity: 0;
         animation: splash-rise-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.08s forwards;
       }
@@ -159,6 +161,24 @@
       @keyframes splash-progress {
         0% { transform: translateX(-110%); }
         100% { transform: translateX(250%); }
+      }
+      @media (prefers-color-scheme: dark) {
+        html, body, #app-launch-splash {
+          background: #121211;
+          color: #f3f1ed;
+        }
+        .splash-emblem {
+          background: #1b1b19;
+        }
+        .splash-eyebrow {
+          color: #f58b3c;
+        }
+        .splash-title {
+          color: #f3f1ed;
+        }
+        .splash-bar {
+          background: #2e2c29;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         #app-launch-splash::before, .splash-emblem, .splash-emblem::before, .splash-ring, .splash-eyebrow, .splash-title, .splash-bar, .splash-bar > span {

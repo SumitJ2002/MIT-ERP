@@ -4,6 +4,7 @@ import {
   AppIcon,
   SwipeModalBackdrop,
   ThemedSelect,
+  confirmDialog,
   formatRecordValue,
   useRowActionLock,
   useSubmitLock,
@@ -108,8 +109,13 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
     });
   };
 
-  const deleteTopic = topic => {
-    if (!window.confirm(`Delete syllabus topic "${topic.title}"?`)) return undefined;
+  const deleteTopic = async topic => {
+    const confirmed = await confirmDialog({
+      title: 'Delete syllabus topic',
+      message: `Delete syllabus topic "${topic.title}"?`,
+      confirmLabel: 'Delete topic',
+    });
+    if (!confirmed) return undefined;
     return runRowAction(`topic-del-${topic.id}`, async () => {
       try {
         await api(`/syllabus-topics/${topic.id}/`, { method: 'DELETE' });
@@ -201,21 +207,21 @@ export function CourseSyllabusView({ courses = [], topics = [], progress = [], b
 
       {showAddTopic && (
         <SwipeModalBackdrop onClose={() => setShowAddTopic(false)}>
-          <form className="create-card" role="dialog" aria-modal="true" onSubmit={createTopic}>
+          <form className="create-card" role="dialog" aria-modal="true" aria-labelledby="syl-topic-modal-title" onSubmit={createTopic}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">COURSE SYLLABUS</p><h2>Add syllabus topic</h2></div>
+              <div><p className="eyebrow">COURSE SYLLABUS</p><h2 id="syl-topic-modal-title">Add syllabus topic</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setShowAddTopic(false)}>Close</button>
             </div>
-            <label className="form-label mt-3">Course</label>
-            <ThemedSelect name="course" required defaultValue={selectedCourse !== 'ALL' ? selectedCourse : ''}>
+            <label className="form-label mt-3" htmlFor="syl-topic-course">Course</label>
+            <ThemedSelect id="syl-topic-course" name="course" required defaultValue={selectedCourse !== 'ALL' ? selectedCourse : ''}>
               <option value="" disabled>Select course</option>
               {courses.map(c => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
             </ThemedSelect>
-            <label className="form-label mt-3">Topic title</label>
-            <input className="form-control" name="title" placeholder="e.g. REST APIs & Authentication" required />
+            <label className="form-label mt-3" htmlFor="syl-topic-title">Topic title</label>
+            <input id="syl-topic-title" className="form-control" name="title" placeholder="e.g. REST APIs & Authentication" required />
             <div className="row g-2">
-              <div className="col-sm-6"><label className="form-label mt-3">Order #</label><input className="form-control" name="position" type="number" min="0" defaultValue={visibleTopics.length + 1} /></div>
-              <div className="col-sm-6"><label className="form-label mt-3">Target date</label><input className="form-control" name="planned_date" type="date" /></div>
+              <div className="col-sm-6"><label className="form-label mt-3" htmlFor="syl-topic-order">Order #</label><input id="syl-topic-order" className="form-control" name="position" type="number" min="0" defaultValue={visibleTopics.length + 1} /></div>
+              <div className="col-sm-6"><label className="form-label mt-3" htmlFor="syl-topic-date">Target date</label><input id="syl-topic-date" className="form-control" name="planned_date" type="date" /></div>
             </div>
             <div className="d-flex justify-content-end gap-2 mt-4">
               <button type="button" className="btn btn-outline-secondary" onClick={() => setShowAddTopic(false)}>Cancel</button>
@@ -360,24 +366,24 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
 
       {showCreateModal && (
         <SwipeModalBackdrop onClose={() => setShowCreateModal(false)}>
-          <form className="create-card" role="dialog" aria-modal="true" onSubmit={createAssessment}>
+          <form className="create-card" role="dialog" aria-modal="true" aria-labelledby="exam-modal-title" onSubmit={createAssessment}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">ASSESSMENTS</p><h2>Create exam / test</h2></div>
+              <div><p className="eyebrow">ASSESSMENTS</p><h2 id="exam-modal-title">Create exam / test</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setShowCreateModal(false)}>Close</button>
             </div>
-            <label className="form-label mt-3">Title</label>
-            <input className="form-control" name="title" placeholder="e.g. Final Practical Assessment" required />
+            <label className="form-label mt-3" htmlFor="exam-title">Title</label>
+            <input id="exam-title" className="form-control" name="title" placeholder="e.g. Final Practical Assessment" required />
             <div className="row g-2">
               <div className="col-sm-6">
-                <label className="form-label mt-3">Course</label>
-                <ThemedSelect name="course" required defaultValue="">
+                <label className="form-label mt-3" htmlFor="exam-course">Course</label>
+                <ThemedSelect id="exam-course" name="course" required defaultValue="">
                   <option value="" disabled>Select course</option>
                   {courses.map(c => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
                 </ThemedSelect>
               </div>
               <div className="col-sm-6">
-                <label className="form-label mt-3">Type</label>
-                <ThemedSelect name="kind" defaultValue="TEST">
+                <label className="form-label mt-3" htmlFor="exam-kind">Type</label>
+                <ThemedSelect id="exam-kind" name="kind" defaultValue="TEST">
                   <option value="TEST">Unit Test</option>
                   <option value="ASSIGNMENT">Assignment</option>
                   <option value="PROJECT">Project</option>
@@ -387,24 +393,24 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
             </div>
             <div className="row g-2">
               <div className="col-sm-6">
-                <label className="form-label mt-3">Module (optional)</label>
-                <ThemedSelect name="module" defaultValue="">
+                <label className="form-label mt-3" htmlFor="exam-module">Module (optional)</label>
+                <ThemedSelect id="exam-module" name="module" defaultValue="">
                   <option value="">All modules</option>
                   {modules.map(m => <option key={m.id} value={String(m.id)}>{m.name}</option>)}
                 </ThemedSelect>
               </div>
               <div className="col-sm-6">
-                <label className="form-label mt-3">Batch (optional)</label>
-                <ThemedSelect name="batch" defaultValue="">
+                <label className="form-label mt-3" htmlFor="exam-batch">Batch (optional)</label>
+                <ThemedSelect id="exam-batch" name="batch" defaultValue="">
                   <option value="">All batches</option>
                   {batches.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
                 </ThemedSelect>
               </div>
             </div>
             <div className="row g-2">
-              <div className="col-sm-4"><label className="form-label mt-3">Max marks</label><input className="form-control" name="max_marks" type="number" step="0.5" defaultValue="100" required /></div>
-              <div className="col-sm-4"><label className="form-label mt-3">Passing marks</label><input className="form-control" name="passing_marks" type="number" step="0.5" defaultValue="40" required /></div>
-              <div className="col-sm-4"><label className="form-label mt-3">Held on</label><input className="form-control" name="held_on" type="date" required /></div>
+              <div className="col-sm-4"><label className="form-label mt-3" htmlFor="exam-max">Max marks</label><input id="exam-max" className="form-control" name="max_marks" type="number" step="0.5" defaultValue="100" required /></div>
+              <div className="col-sm-4"><label className="form-label mt-3" htmlFor="exam-pass">Passing marks</label><input id="exam-pass" className="form-control" name="passing_marks" type="number" step="0.5" defaultValue="40" required /></div>
+              <div className="col-sm-4"><label className="form-label mt-3" htmlFor="exam-date">Held on</label><input id="exam-date" className="form-control" name="held_on" type="date" required /></div>
             </div>
             <div className="d-flex justify-content-end gap-2 mt-4">
               <button type="button" className="btn btn-outline-secondary" onClick={() => setShowCreateModal(false)}>Cancel</button>
@@ -416,27 +422,27 @@ export function ExamsAssessmentsView({ courses = [], modules = [], batches = [],
 
       {selectedAssessment && (
         <SwipeModalBackdrop onClose={() => setSelectedAssessment(null)}>
-          <section className="create-card" role="dialog" aria-modal="true">
+          <section className="create-card" role="dialog" aria-modal="true" aria-labelledby="gradebook-modal-title">
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">GRADEBOOK</p><h2>{selectedAssessment.title}</h2><p className="muted">Pass: {selectedAssessment.passing_marks} / {selectedAssessment.max_marks}</p></div>
+              <div><p className="eyebrow">GRADEBOOK</p><h2 id="gradebook-modal-title">{selectedAssessment.title}</h2><p className="muted">Pass: {selectedAssessment.passing_marks} / {selectedAssessment.max_marks}</p></div>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setSelectedAssessment(null)}>Close</button>
             </div>
             <form onSubmit={saveScore} className="mt-3 pt-2 border-top">
               <div className="row g-2">
                 <div className="col-sm-7">
-                  <label className="form-label">Student</label>
-                  <ThemedSelect name="student" required defaultValue="">
+                  <label className="form-label" htmlFor="grade-student">Student</label>
+                  <ThemedSelect id="grade-student" name="student" required defaultValue="">
                     <option value="" disabled>Select student</option>
                     {students.map(s => <option key={s.id} value={String(s.id)}>{s.name} ({s.admission_number})</option>)}
                   </ThemedSelect>
                 </div>
                 <div className="col-sm-5">
-                  <label className="form-label">Marks obtained</label>
-                  <input className="form-control" name="marks_obtained" type="number" step="0.5" min="0" max={selectedAssessment.max_marks} required />
+                  <label className="form-label" htmlFor="grade-marks">Marks obtained</label>
+                  <input id="grade-marks" className="form-control" name="marks_obtained" type="number" step="0.5" min="0" max={selectedAssessment.max_marks} required />
                 </div>
               </div>
-              <label className="form-label mt-2">Remarks</label>
-              <input className="form-control" name="remarks" placeholder="Optional feedback" />
+              <label className="form-label mt-2" htmlFor="grade-remarks">Remarks</label>
+              <input id="grade-remarks" className="form-control" name="remarks" placeholder="Optional feedback" />
               <button className="btn btn-sm btn-primary mt-2" disabled={saving}>{saving ? 'Saving...' : 'Save / Update score'}</button>
             </form>
             <div className="ses-items mt-3">

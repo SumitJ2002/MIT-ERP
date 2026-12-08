@@ -286,12 +286,10 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
               <div
                 key={row.id}
                 className={`ses-item batch-clickable-row ${isSelected ? 'is-selected' : ''}`}
-                {...(isAdmin
-                  ? cardActionProps(true, isSelected, toggleCard, 'Click for details, login, edit, and archive actions')
-                  : { onClick: () => onSelectStudent(row), title: 'Click to view student profile' })}
+                {...cardActionProps(true, isSelected, toggleCard, 'Click for details, login, edit, and archive actions')}
               >
                 <div className="d-flex align-items-start gap-3 ses-item-main" style={{ minWidth: 0, flex: '1 1 240px' }}>
-                  <span className="avatar avatar-student" style={{ width: 36, height: 36, fontSize: 13, flex: '0 0 36px' }}>{(row.name || 'S')[0]?.toUpperCase()}</span>
+                  <span className="avatar avatar-lg avatar-student">{(row.name || 'S')[0]?.toUpperCase()}</span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="d-flex align-items-center justify-content-between gap-2">
                       <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>

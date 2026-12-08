@@ -9,6 +9,7 @@ import {
   AppIcon,
   AppLockOverlay,
   AppStatusPage,
+  ConfirmDialogHost,
   DISCOUNT_OCCASIONS,
   DepartmentSelect,
   OfflineAppGate,
@@ -24,16 +25,15 @@ import {
   ToastNotification,
   WEEK_DAYS,
   buildAutoBatchName,
+  cardActionProps,
   computeSelectionBaseFee,
+  confirmDialog,
   fetchAllPages,
   formatINR,
   formatRecordValue,
   formatTime12h,
-  getBatchStatusMeta,
-  getFeeStatusMeta,
   indiaTodayIso,
   peekCachedPages,
-  printCompletionCertificate,
   randomHex,
   randomId,
   sections,
@@ -41,6 +41,9 @@ import {
   usePullToRefresh,
   validateFormDropdowns,
 } from './shared';
+
+const BatchDetailModal = React.lazy(() => import('./DetailModals').then(m => ({ default: m.BatchDetailModal })));
+const StudentDetailModal = React.lazy(() => import('./DetailModals').then(m => ({ default: m.StudentDetailModal })));
 
 const OverviewDashboard = React.lazy(() => import('./OverviewDashboard'));
 const AttendanceCalendar = React.lazy(() => import('./AttendanceViews').then(m => ({ default: m.AttendanceCalendar })));
@@ -1580,7 +1583,13 @@ export default function App() {
     const action = isStudent ? 'Archive' : 'Delete';
     const retentionNote = isStudent ? ' The profile will be retained and the admission number will stay reserved.' : '';
     const displayLabel = record.name || record.admission_number || record.topic || `#${record.id}`;
-    if (!window.confirm(`${action} ${singularLabel} "${displayLabel}"?${retentionNote}`)) return;
+    const confirmed = await confirmDialog({
+      title: `${action} ${singularLabel}`,
+      message: `${action} ${singularLabel} "${displayLabel}"?${retentionNote}`,
+      confirmLabel: action,
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setError('');
     await runLockedAction(async () => {
       try {
@@ -1628,7 +1637,12 @@ export default function App() {
   }
 
   async function deleteModulePackage(pkg) {
-    if (!window.confirm(`Delete module package "${pkg.name}"?`)) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete module package',
+      message: `Delete module package "${pkg.name}"?`,
+      confirmLabel: 'Delete',
+    });
+    if (!confirmed) return;
     setError('');
     await runLockedAction(async () => {
       try {
@@ -1641,7 +1655,13 @@ export default function App() {
   }
 
   async function restoreStudent(student) {
-    if (!window.confirm(`Return "${student.name || student.admission_number}" to the main student list? Their login account will be reactivated.`)) return;
+    const confirmed = await confirmDialog({
+      title: 'Restore student',
+      message: `Return "${student.name || student.admission_number}" to the main student list? Their login account will be reactivated.`,
+      confirmLabel: 'Restore student',
+      tone: 'primary',
+    });
+    if (!confirmed) return;
     setError('');
     await runLockedAction(async () => {
       try {
@@ -1788,9 +1808,15 @@ export default function App() {
 
   async function reversePaymentRecord(tx) {
     if (!tx?.id || tx.reversed_at) return;
-    const reason = typeof window !== 'undefined'
-      ? window.prompt(`Reverse payment #PAY-${tx.id} (${formatINR(tx.amount)})?\nEnter reversal / refund reason:`, 'Payment reversed / refunded')
-      : 'Payment reversed / refunded';
+    const reason = await confirmDialog({
+      title: `Reverse payment #PAY-${tx.id}`,
+      message: `Reverse payment of ${formatINR(tx.amount)} and restore the student's fee balance?`,
+      promptLabel: 'Reversal / refund reason',
+      promptDefaultValue: 'Payment reversed / refunded',
+      promptPlaceholder: 'Enter reason for reversal',
+      confirmLabel: 'Reverse payment',
+      tone: 'danger',
+    });
     if (reason === null) return;
     setError('');
     await runLockedAction(async () => {
@@ -2194,13 +2220,13 @@ export default function App() {
     );
   }
 
-  if (!authenticated) return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} /><main className="login-screen"><PwaBanners pwa={pwa} />
+  if (!authenticated) return <><ConfirmDialogHost /><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} /><main className="login-screen"><PwaBanners pwa={pwa} />
     {authMode === 'login' && (
       <form className="login-card" onSubmit={login}>
         <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp" /><img src="/mit-header-logo.webp" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">STUDENT MANAGEMENT PORTAL</p><h1>MIT-ERP</h1><p className="muted">Sign in to continue to your workspace.</p>
         {resetNotice && <div className="alert alert-success py-2 px-3 mt-3 mb-0" style={{ fontSize: 13 }}>{resetNotice}</div>}
-        <label className="form-label mt-4">Username</label><input className="form-control" name="username" autoComplete="username" required />
-        <label className="form-label mt-3">Password</label><input className="form-control" name="password" type="password" autoComplete="current-password" required />
+        <label className="form-label mt-4" htmlFor="login-username">Username</label><input id="login-username" className="form-control" name="username" autoComplete="username" required />
+        <label className="form-label mt-3" htmlFor="login-password">Password</label><input id="login-password" className="form-control" name="password" type="password" autoComplete="current-password" required />
         <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Signing in...' : 'Sign in'}</button>
         <div className="d-flex justify-content-between align-items-center mt-3">
           <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => { setResetNotice(''); setAuthMode('forgot'); }}>Forgot password?</button>
@@ -2213,7 +2239,7 @@ export default function App() {
       <form className="login-card" onSubmit={requestPasswordReset}>
         <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp" /><img src="/mit-header-logo.webp" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SELF-SERVICE RECOVERY</p><h1>Reset password</h1><p className="muted">Enter your username or registered email address to request a password reset link.</p>
         {resetNotice && <div className="alert alert-info py-2 px-3 mt-3 mb-0" style={{ fontSize: 13 }}>{resetNotice}</div>}
-        <label className="form-label mt-4">Username or email</label><input className="form-control" name="identifier" placeholder="e.g. username or name@example.com" required />
+        <label className="form-label mt-4" htmlFor="forgot-identifier">Username or email</label><input id="forgot-identifier" className="form-control" name="identifier" placeholder="e.g. username or name@example.com" required />
         <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Submitting...' : 'Send reset instructions'}</button>
         <div className="d-flex justify-content-between align-items-center mt-3">
           <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => setAuthMode('login')}>Back to sign in</button>
@@ -2224,10 +2250,10 @@ export default function App() {
     {authMode === 'confirmReset' && (
       <form className="login-card" onSubmit={confirmPasswordReset}>
         <div className="brand-mark login-brand-mark"><picture><source media="(max-width: 700px)" srcSet="/mit-mark-logo.webp" /><img src="/mit-header-logo.webp" alt="Milestone Institute of Technology" /></picture></div><p className="eyebrow">SET NEW PASSWORD</p><h1>Complete reset</h1><p className="muted">Enter your reset UID, token, and a strong new password.</p>
-        <label className="form-label mt-3">UID</label><input className="form-control" name="uid" value={resetUid} onChange={e => setResetUid(e.target.value)} required />
-        <label className="form-label mt-3">Reset token</label><input className="form-control" name="token" value={resetToken} onChange={e => setResetToken(e.target.value)} required />
-        <label className="form-label mt-3">New password</label><input className="form-control" name="new_password" type="password" autoComplete="new-password" required />
-        <label className="form-label mt-3">Confirm new password</label><input className="form-control" name="confirm_password" type="password" autoComplete="new-password" required />
+        <label className="form-label mt-3" htmlFor="reset-uid">UID</label><input id="reset-uid" className="form-control" name="uid" value={resetUid} onChange={e => setResetUid(e.target.value)} required />
+        <label className="form-label mt-3" htmlFor="reset-token">Reset token</label><input id="reset-token" className="form-control" name="token" value={resetToken} onChange={e => setResetToken(e.target.value)} required />
+        <label className="form-label mt-3" htmlFor="reset-new-pw">New password</label><input id="reset-new-pw" className="form-control" name="new_password" type="password" autoComplete="new-password" required />
+        <label className="form-label mt-3" htmlFor="reset-confirm-pw">Confirm new password</label><input id="reset-confirm-pw" className="form-control" name="confirm_password" type="password" autoComplete="new-password" required />
         <button className="btn btn-primary w-100 mt-4" disabled={submitting}>{submitting ? 'Updating...' : 'Update password'}</button>
         <div className="d-flex justify-content-between align-items-center mt-3">
           <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => setAuthMode('login')}>Back to sign in</button>
@@ -2237,7 +2263,7 @@ export default function App() {
     )}
   </main></>;
 
-  return <><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} canContinueOffline={authenticated} /><PullToRefreshIndicator {...pullToRefresh} /><AppLockOverlay user={user} open={authenticated && appLocked} onUnlocked={() => setAppLocked(false)} onLogout={logout} /><div ref={shellRef} className="shell" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
+  return <><ConfirmDialogHost /><ToastNotification toast={toast} onDismiss={() => setToast(null)} /><OfflineAppGate pwa={pwa} canContinueOffline={authenticated} /><PullToRefreshIndicator {...pullToRefresh} /><AppLockOverlay user={user} open={authenticated && appLocked} onUnlocked={() => setAppLocked(false)} onLogout={logout} /><div ref={shellRef} className="shell" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
     <aside id="primary-sidebar" className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}><div className="side-brand"><img className="sidebar-logo" src="/mit-footer-logo.webp" alt="Milestone Institute of Technology" decoding="async" /><span className="mobile-mark-crop"><img src="/mit-footer-logo.webp" alt="MIT" decoding="async" /></span><div><strong>MIT-ERP</strong><small>Institute workspace</small></div></div>
       <nav>{visibleSections.map(name => <button key={name} className={`nav-item ${section === name ? 'selected' : ''}`} onMouseEnter={() => prefetchSectionChunk(name)} onFocus={() => prefetchSectionChunk(name)} onClick={() => navigateToSection(name)}><span className="nav-icon"><AppIcon name={name} /></span>{name}</button>)}</nav>
       <div className="side-footer"><span className={`online-dot ${pwa.isOffline ? 'is-offline' : ''}`} /> {pwa.isOffline ? 'Offline mode' : pwa.isStandalone ? 'Installed PWA' : 'Shared ERP workspace'}</div>
@@ -2325,12 +2351,12 @@ export default function App() {
     </div>
     {section === 'My Profile' ? <Suspense fallback={<RecordsSkeleton />}><ProfilePage user={user} onSave={saveProfile} saving={profileSaving} onLogout={logout} /><PushNotificationSettings pwa={pwa} user={user} notifyToast={notifyToast} /><AppLockSettings user={user} notifyToast={notifyToast} onLockNow={() => setAppLocked(true)} />{['STUDENT', 'FACULTY', 'STAFF'].includes(user?.role) && <CredentialsSettings user={user} onSave={saveCredentials} saving={credentialSaving} />}</Suspense> : section === 'Overview' ? <Suspense fallback={<RecordsSkeleton />}><OverviewDashboard user={user} data={overviewData} visibleSections={visibleSections} pwa={pwa} onNavigate={navigateToSection} onAddStudent={() => openStudentForm()} onSelectSession={openSessionModal} /></Suspense>
       : section === 'Account Credentials' && isManager ? <Suspense fallback={<RecordsSkeleton />}><CredentialsPage credentials={issuedCredentials} onClear={clearCredentials} /></Suspense>
-      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Notices & Events' ? 'Institute notices & events' : section === 'Courses' ? (coursesViewMode === 'syllabus' ? 'Course syllabus tracker' : coursesViewMode === 'assessments' ? 'Exams, assessments & grading' : 'Courses directory') : section === 'Faculty' ? (facultyViewMode === 'operations' ? 'Faculty tasks & reports' : 'Faculty directory') : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Audit Logs' ? 'System audit & access logs' : section === 'Managing Staff' ? 'Managing staff directory' : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : studentsViewMode === 'enquiries' ? 'Pre-admission enquiries & leads' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'leave' ? 'Student & faculty leave requests' : effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Audit Logs' ? 'Your activity separated from managing staff, faculty, student, and system access logs' : section === 'Notices & Events' ? 'Broadcast announcements, exam schedules, workshops, and institute holidays' : section === 'Courses' && coursesViewMode === 'syllabus' ? 'Track module syllabus topics and batch completion progress' : section === 'Courses' && coursesViewMode === 'assessments' ? 'Schedule exams, record student marks, and check certificate eligibility' : section === 'Faculty' && facultyViewMode === 'operations' ? 'Assign faculty operational tasks and review weekly / monthly reports' : section === 'Managing Staff' ? 'Operational staff with full admission, batch, fee & directory access (no Audit Logs)' : section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Students' && studentsViewMode === 'enquiries' ? 'Track counselling leads, schedule follow-ups, and admit into student records' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Print receipts or reverse entries' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'leave' ? 'Submit and review absence or leave requests with automatic attendance sync' : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={isManager ? [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }, { value: 'enquiries', label: `Enquiries (${enquiriesItems.length})`, icon: 'mail' }] : [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Faculty' && <AnimatedTabs ariaLabel="Faculty view" value={facultyViewMode} onChange={v => { setFacultyViewMode(v); pushNavHistory({ facultyViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Faculty' }, { value: 'operations', label: 'Tasks & Reports', icon: 'calendar' }]} />}{section === 'Courses' && <AnimatedTabs ariaLabel="Courses view" value={coursesViewMode} onChange={v => { setCoursesViewMode(v); pushNavHistory({ coursesViewMode: v }); }} tabs={[{ value: 'courses', label: 'Courses', icon: 'Courses' }, { value: 'syllabus', label: 'Syllabus tracker', icon: 'Modules' }, { value: 'assessments', label: 'Exams & Marks', icon: 'award' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }, { value: 'leave', label: 'Leave requests', icon: 'mail' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' ? `${enquiriesItems.length} LEAD${enquiriesItems.length === 1 ? '' : 'S'}` : section === 'Faculty' && facultyViewMode === 'operations' ? `${facultyTasks.length + facultyReports.length} ITEMS` : section === 'Courses' && coursesViewMode === 'syllabus' ? `${syllabusTopics.length} TOPICS` : section === 'Courses' && coursesViewMode === 'assessments' ? `${courseAssessments.length} EXAMS` : section === 'Attendance' && effectiveAttendanceView === 'leave' ? `${leaveRequests.length} REQUEST${leaveRequests.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : section === 'Audit Logs' && auditPager.count ? `${auditPager.count} LOGS` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : <Suspense fallback={<RecordsSkeleton />}>{section === 'Audit Logs' ? <AuditLogsView items={items} onRefresh={() => loadAuditPage(auditPager.page, { force: true })} serverPagination={{ page: auditPager.page, count: auditPager.count, pageSize: 50, loading: auditPager.loading, onPageChange: p => loadAuditPage(p) }} /> : section === 'Notices & Events' ? <AnnouncementsView items={items} batches={announcementsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/announcements/', { force: true }); setItems(fresh); }} /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={isManager} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' && isManager ? <div key="stu-enq-mode" className="ses-tab-panel"><EnquiriesView items={enquiriesItems} departments={lookups.departments} courses={lookups.courses} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/enquiries/', { force: true }); setEnquiriesItems(fresh); }} onConvertToStudent={enq => openStudentForm(null, { enquiry: enq })} /></div> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Faculty' && facultyViewMode === 'operations' ? <div key="fac-ops-mode" className="ses-tab-panel"><FacultyOpsView tasks={facultyTasks} reports={facultyReports} facultyList={items} batches={facultyOpsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [t, r] = await Promise.all([fetchAllPages('/faculty-tasks/', { force: true }), fetchAllPages('/faculty-reports/', { force: true })]); setFacultyTasks(t); setFacultyReports(r); }} /></div> : section === 'Courses' && coursesViewMode === 'syllabus' ? <div key="crs-syl-mode" className="ses-tab-panel"><CourseSyllabusView courses={items} topics={syllabusTopics} progress={syllabusProgress} batches={courseBatches} canEditProgress={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} isManager={isManager} notifyToast={notifyToast} onRefresh={async () => { const [t, p] = await Promise.all([fetchAllPages('/syllabus-topics/', { force: true }), fetchAllPages('/syllabus-progress/', { force: true })]); setSyllabusTopics(t); setSyllabusProgress(p); }} /></div> : section === 'Courses' && coursesViewMode === 'assessments' ? <div key="crs-exam-mode" className="ses-tab-panel"><ExamsAssessmentsView courses={items} modules={courseModulesLookup} batches={courseBatches} students={courseStudentsLookup} assessments={courseAssessments} scores={courseScores} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} notifyToast={notifyToast} onRefresh={async () => { const [a, s] = await Promise.all([fetchAllPages('/assessments/', { force: true }), fetchAllPages('/assessment-scores/', { force: true })]); setCourseAssessments(a); setCourseScores(s); }} /></div> : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onReversePayment={reversePaymentRecord} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && effectiveAttendanceView === 'leave' ? <div key="att-leave" className="ses-tab-panel"><LeaveRequestsView items={leaveRequests} batches={attendanceBatches} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [l, a] = await Promise.all([fetchAllPages('/leave-requests/', { force: true }), fetchAllPages('/attendance/', { force: true })]); setLeaveRequests(l); setItems(a); }} /></div> : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={isManager} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Managing Staff' ? <ManagingStaffView items={items} onIssueCredentials={row => issueCredentials('Managing Staff', row)} onEditStaff={openStaffForm} onToggleActive={setStaffActive} onDeleteStaff={row => deleteRecord('Managing Staff', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={isManager} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={isManager} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={isManager} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} canDelete={isManager} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} onClick={section === 'Batches' ? () => setSelectedBatch(row) : section === 'Students' ? () => setSelectedStudentDetail(row) : undefined} title={section === 'Batches' ? 'Click to view batch details' : section === 'Students' ? 'Click to view student details' : undefined}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-faculty" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-student" style={{ width: 26, height: 26, fontSize: 10, flex: '0 0 26px' }}>{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</Suspense>}</section>}
+      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Notices & Events' ? 'Institute notices & events' : section === 'Courses' ? (coursesViewMode === 'syllabus' ? 'Course syllabus tracker' : coursesViewMode === 'assessments' ? 'Exams, assessments & grading' : 'Courses directory') : section === 'Faculty' ? (facultyViewMode === 'operations' ? 'Faculty tasks & reports' : 'Faculty directory') : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Audit Logs' ? 'System audit & access logs' : section === 'Managing Staff' ? 'Managing staff directory' : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : studentsViewMode === 'enquiries' ? 'Pre-admission enquiries & leads' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'leave' ? 'Student & faculty leave requests' : effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Audit Logs' ? 'Your activity separated from managing staff, faculty, student, and system access logs' : section === 'Notices & Events' ? 'Broadcast announcements, exam schedules, workshops, and institute holidays' : section === 'Courses' && coursesViewMode === 'syllabus' ? 'Track module syllabus topics and batch completion progress' : section === 'Courses' && coursesViewMode === 'assessments' ? 'Schedule exams, record student marks, and check certificate eligibility' : section === 'Faculty' && facultyViewMode === 'operations' ? 'Assign faculty operational tasks and review weekly / monthly reports' : section === 'Managing Staff' ? 'Operational staff with full admission, batch, fee & directory access (no Audit Logs)' : section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Students' && studentsViewMode === 'enquiries' ? 'Track counselling leads, schedule follow-ups, and admit into student records' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Print receipts or reverse entries' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'leave' ? 'Submit and review absence or leave requests with automatic attendance sync' : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={isManager ? [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }, { value: 'enquiries', label: `Enquiries (${enquiriesItems.length})`, icon: 'mail' }] : [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Faculty' && <AnimatedTabs ariaLabel="Faculty view" value={facultyViewMode} onChange={v => { setFacultyViewMode(v); pushNavHistory({ facultyViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Faculty' }, { value: 'operations', label: 'Tasks & Reports', icon: 'calendar' }]} />}{section === 'Courses' && <AnimatedTabs ariaLabel="Courses view" value={coursesViewMode} onChange={v => { setCoursesViewMode(v); pushNavHistory({ coursesViewMode: v }); }} tabs={[{ value: 'courses', label: 'Courses', icon: 'Courses' }, { value: 'syllabus', label: 'Syllabus tracker', icon: 'Modules' }, { value: 'assessments', label: 'Exams & Marks', icon: 'award' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }, { value: 'leave', label: 'Leave requests', icon: 'mail' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' ? `${enquiriesItems.length} LEAD${enquiriesItems.length === 1 ? '' : 'S'}` : section === 'Faculty' && facultyViewMode === 'operations' ? `${facultyTasks.length + facultyReports.length} ITEMS` : section === 'Courses' && coursesViewMode === 'syllabus' ? `${syllabusTopics.length} TOPICS` : section === 'Courses' && coursesViewMode === 'assessments' ? `${courseAssessments.length} EXAMS` : section === 'Attendance' && effectiveAttendanceView === 'leave' ? `${leaveRequests.length} REQUEST${leaveRequests.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : section === 'Audit Logs' && auditPager.count ? `${auditPager.count} LOGS` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : <Suspense fallback={<RecordsSkeleton />}>{section === 'Audit Logs' ? <AuditLogsView items={items} onRefresh={() => loadAuditPage(auditPager.page, { force: true })} serverPagination={{ page: auditPager.page, count: auditPager.count, pageSize: 50, loading: auditPager.loading, onPageChange: p => loadAuditPage(p) }} /> : section === 'Notices & Events' ? <AnnouncementsView items={items} batches={announcementsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/announcements/', { force: true }); setItems(fresh); }} /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={isManager} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' && isManager ? <div key="stu-enq-mode" className="ses-tab-panel"><EnquiriesView items={enquiriesItems} departments={lookups.departments} courses={lookups.courses} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/enquiries/', { force: true }); setEnquiriesItems(fresh); }} onConvertToStudent={enq => openStudentForm(null, { enquiry: enq })} /></div> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Faculty' && facultyViewMode === 'operations' ? <div key="fac-ops-mode" className="ses-tab-panel"><FacultyOpsView tasks={facultyTasks} reports={facultyReports} facultyList={items} batches={facultyOpsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [t, r] = await Promise.all([fetchAllPages('/faculty-tasks/', { force: true }), fetchAllPages('/faculty-reports/', { force: true })]); setFacultyTasks(t); setFacultyReports(r); }} /></div> : section === 'Courses' && coursesViewMode === 'syllabus' ? <div key="crs-syl-mode" className="ses-tab-panel"><CourseSyllabusView courses={items} topics={syllabusTopics} progress={syllabusProgress} batches={courseBatches} canEditProgress={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} isManager={isManager} notifyToast={notifyToast} onRefresh={async () => { const [t, p] = await Promise.all([fetchAllPages('/syllabus-topics/', { force: true }), fetchAllPages('/syllabus-progress/', { force: true })]); setSyllabusTopics(t); setSyllabusProgress(p); }} /></div> : section === 'Courses' && coursesViewMode === 'assessments' ? <div key="crs-exam-mode" className="ses-tab-panel"><ExamsAssessmentsView courses={items} modules={courseModulesLookup} batches={courseBatches} students={courseStudentsLookup} assessments={courseAssessments} scores={courseScores} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} notifyToast={notifyToast} onRefresh={async () => { const [a, s] = await Promise.all([fetchAllPages('/assessments/', { force: true }), fetchAllPages('/assessment-scores/', { force: true })]); setCourseAssessments(a); setCourseScores(s); }} /></div> : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onReversePayment={reversePaymentRecord} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && effectiveAttendanceView === 'leave' ? <div key="att-leave" className="ses-tab-panel"><LeaveRequestsView items={leaveRequests} batches={attendanceBatches} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [l, a] = await Promise.all([fetchAllPages('/leave-requests/', { force: true }), fetchAllPages('/attendance/', { force: true })]); setLeaveRequests(l); setItems(a); }} /></div> : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={isManager} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Managing Staff' ? <ManagingStaffView items={items} onIssueCredentials={row => issueCredentials('Managing Staff', row)} onEditStaff={openStaffForm} onToggleActive={setStaffActive} onDeleteStaff={row => deleteRecord('Managing Staff', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={isManager} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={isManager} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={isManager} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} canDelete={isManager} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} {...cardActionProps(section === 'Batches' || section === 'Students', false, section === 'Batches' ? () => setSelectedBatch(row) : () => setSelectedStudentDetail(row), section === 'Batches' ? 'Click to view batch details' : 'Click to view student details')}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-xs avatar-faculty">{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-xs avatar-student">{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</Suspense>}</section>}
     </div>)}</div>
-    {showFacultyForm && <SwipeModalBackdrop onClose={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><form className="create-card" onSubmit={saveFaculty}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">FACULTY DIRECTORY</p><h2>{editingFaculty ? 'Edit faculty profile' : 'Add faculty'}</h2><p className="muted">Manage faculty contact and department details.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3">Faculty name</label><input className="form-control" name="name" defaultValue={editingFaculty?.name || ''} required/><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingFaculty?.email || ''}/><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingFaculty?.mobile || ''}/><label className="form-label mt-3">Department</label><DepartmentSelect value={editingFaculty?.department} options={lookups.departments.map(item => item.name)}/><label className="form-label mt-3">Profile status</label><ThemedSelect className="form-select" name="is_active" defaultValue={editingFaculty?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingFaculty ? 'Save changes' : 'Create faculty profile'}</button></div></form></SwipeModalBackdrop>}
-    {showStaffForm && <SwipeModalBackdrop onClose={() => { setShowStaffForm(false); setEditingStaff(null); }}><form key={editingStaff?.id || 'new-staff'} className="create-card" role="dialog" aria-modal="true" aria-labelledby="staff-form-title" onSubmit={saveStaff}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">MANAGING STAFF DIRECTORY</p><h2 id="staff-form-title">{editingStaff ? 'Edit managing staff' : 'Add managing staff'}</h2><p className="muted">Managing staff get full operational permissions (admissions, events, discounts, batches &amp; fees) without Audit Logs access.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3">Full name</label><input className="form-control" name="name" defaultValue={editingStaff?.name || ''} required/><label className="form-label mt-3">Responsibility / designation</label><ThemedSelect className="form-select" name="designations" multiple required value={staffDesignations} onChange={e => setStaffDesignations(Array.from(e.target.selectedOptions || [], opt => opt.value))}>{Array.from(new Set(['Admissions Manager', 'Fees & Discounts', 'Student Support', 'Operations Coordinator', 'Events & News', ...staffDesignations])).map(preset => <option key={preset} value={preset}>{preset}</option>)}</ThemedSelect>{staffDesignations.length > 0 && <div className="d-flex flex-wrap gap-1 mt-2">{staffDesignations.map(preset => <span key={preset} className="cm-subpill">{preset}</span>)}</div>}<div className="row g-2"><div className="col-sm-6"><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingStaff?.email || ''}/></div><div className="col-sm-6"><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingStaff?.mobile || ''}/></div></div><label className="form-label mt-3">Profile status</label><ThemedSelect className="form-select" name="is_active" defaultValue={editingStaff?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStaff ? 'Save changes' : 'Create staff profile'}</button></div></form></SwipeModalBackdrop>}
-    {showRecordForm && <SwipeModalBackdrop onClose={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); }}><form className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} onSubmit={createRecord}>
-      <div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">ACADEMIC RECORDS</p><h2>{editingDepartment ? 'Edit department' : editingCourse ? 'Edit course' : editingModule ? 'Edit module' : editingPackage ? 'Edit package' : editingBatch ? 'Edit batch' : editingSession ? 'Edit session' : editingFeeRecord ? 'Edit fee & discount' : editingPayment ? 'Edit payment' : section === 'Modules' && moduleFormMode === 'package' ? 'Add module package' : `Add ${recordLabel}`}</h2><p className="muted">Enter the details to {editingDepartment || editingCourse || editingModule || editingPackage || editingBatch || editingSession || editingFeeRecord || editingPayment ? 'update' : 'add'} this record.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon" onClick={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); setEditingDepartment(null); setEditingCourse(null); setEditingModule(null); setEditingPackage(null); setEditingBatch(null); setEditingSession(null); setEditingFeeRecord(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div>
+    {showFacultyForm && <SwipeModalBackdrop onClose={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><form className="create-card" role="dialog" aria-modal="true" aria-labelledby="faculty-form-title" onSubmit={saveFaculty}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">FACULTY DIRECTORY</p><h2 id="faculty-form-title">{editingFaculty ? 'Edit faculty profile' : 'Add faculty'}</h2><p className="muted">Manage faculty contact and department details.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3" htmlFor="faculty-name">Faculty name</label><input id="faculty-name" className="form-control" name="name" defaultValue={editingFaculty?.name || ''} required/><label className="form-label mt-3" htmlFor="faculty-email">Email</label><input id="faculty-email" className="form-control" name="email" type="email" defaultValue={editingFaculty?.email || ''}/><label className="form-label mt-3" htmlFor="faculty-mobile">Mobile</label><input id="faculty-mobile" className="form-control" name="mobile" defaultValue={editingFaculty?.mobile || ''}/><label className="form-label mt-3" htmlFor="faculty-dept">Department</label><DepartmentSelect id="faculty-dept" value={editingFaculty?.department} options={lookups.departments.map(item => item.name)}/><label className="form-label mt-3" htmlFor="faculty-active">Profile status</label><ThemedSelect id="faculty-active" className="form-select" name="is_active" defaultValue={editingFaculty?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingFaculty ? 'Save changes' : 'Create faculty profile'}</button></div></form></SwipeModalBackdrop>}
+    {showStaffForm && <SwipeModalBackdrop onClose={() => { setShowStaffForm(false); setEditingStaff(null); }}><form key={editingStaff?.id || 'new-staff'} className="create-card" role="dialog" aria-modal="true" aria-labelledby="staff-form-title" onSubmit={saveStaff}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">MANAGING STAFF DIRECTORY</p><h2 id="staff-form-title">{editingStaff ? 'Edit managing staff' : 'Add managing staff'}</h2><p className="muted">Managing staff get full operational permissions (admissions, events, discounts, batches &amp; fees) without Audit Logs access.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3" htmlFor="staff-name">Full name</label><input id="staff-name" className="form-control" name="name" defaultValue={editingStaff?.name || ''} required/><label className="form-label mt-3" htmlFor="staff-designations">Responsibility / designation</label><ThemedSelect id="staff-designations" className="form-select" name="designations" multiple required value={staffDesignations} onChange={e => setStaffDesignations(Array.from(e.target.selectedOptions || [], opt => opt.value))}>{Array.from(new Set(['Admissions Manager', 'Fees & Discounts', 'Student Support', 'Operations Coordinator', 'Events & News', ...staffDesignations])).map(preset => <option key={preset} value={preset}>{preset}</option>)}</ThemedSelect>{staffDesignations.length > 0 && <div className="d-flex flex-wrap gap-1 mt-2">{staffDesignations.map(preset => <span key={preset} className="cm-subpill">{preset}</span>)}</div>}<div className="row g-2"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="staff-email">Email</label><input id="staff-email" className="form-control" name="email" type="email" defaultValue={editingStaff?.email || ''}/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="staff-mobile">Mobile</label><input id="staff-mobile" className="form-control" name="mobile" defaultValue={editingStaff?.mobile || ''}/></div></div><label className="form-label mt-3" htmlFor="staff-active">Profile status</label><ThemedSelect id="staff-active" className="form-select" name="is_active" defaultValue={editingStaff?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStaff ? 'Save changes' : 'Create staff profile'}</button></div></form></SwipeModalBackdrop>}
+    {showRecordForm && <SwipeModalBackdrop onClose={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); }}><form className="create-card create-card-scroll" role="dialog" aria-modal="true" aria-labelledby="record-form-title" onSubmit={createRecord}>
+      <div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">ACADEMIC RECORDS</p><h2 id="record-form-title">{editingDepartment ? 'Edit department' : editingCourse ? 'Edit course' : editingModule ? 'Edit module' : editingPackage ? 'Edit package' : editingBatch ? 'Edit batch' : editingSession ? 'Edit session' : editingFeeRecord ? 'Edit fee & discount' : editingPayment ? 'Edit payment' : section === 'Modules' && moduleFormMode === 'package' ? 'Add module package' : `Add ${recordLabel}`}</h2><p className="muted">Enter the details to {editingDepartment || editingCourse || editingModule || editingPackage || editingBatch || editingSession || editingFeeRecord || editingPayment ? 'update' : 'add'} this record.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); setEditingDepartment(null); setEditingCourse(null); setEditingModule(null); setEditingPackage(null); setEditingBatch(null); setEditingSession(null); setEditingFeeRecord(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div>
       {section === 'Modules' && moduleFormMode === 'package' && (() => {
         const selectedCourseSet = new Set(packageFormCourses.map(String));
         const selectedCourseObjs = lookups.courses.filter(c => selectedCourseSet.has(String(c.id)));
@@ -2340,8 +2366,9 @@ export default function App() {
           ? availableModules.filter(item => selectedCourseSet.has(String(item.course)))
           : [];
         return <React.Fragment key={editingPackage?.id || 'new-pkg'}>
-          <label className="form-label mt-3">Courses</label>
+          <label className="form-label mt-3" htmlFor="pkg-courses">Courses</label>
           <ThemedSelect
+            id="pkg-courses"
             className="form-select"
             name="courses"
             multiple
@@ -2361,15 +2388,15 @@ export default function App() {
             {lookups.courses.map(item => <option key={item.id} value={item.id}>{item.department_name} | {item.name}{Number(item.standard_fee || 0) > 0 ? ` (${formatINR(item.standard_fee)})` : ''}</option>)}
           </ThemedSelect>
           <small className="muted">Choose one or more courses; modules from those courses will appear below.</small>
-          <label className="form-label mt-3">Package name</label>
-          <input className="form-control" name="name" placeholder="Full Data Analytics / Multi-Course Track" defaultValue={editingPackage?.name || ''} required/>
-          <label className="form-label mt-3">Included modules</label>
+          <label className="form-label mt-3" htmlFor="pkg-name">Package name</label>
+          <input id="pkg-name" className="form-control" name="name" placeholder="Full Data Analytics / Multi-Course Track" defaultValue={editingPackage?.name || ''} required/>
+          <label className="form-label mt-3" htmlFor="pkg-modules">Included modules</label>
           {packageFormCourses.length === 0 ? (
             <div className="alert alert-secondary py-2 px-3 mb-0">Select at least one course above to choose included modules.</div>
           ) : courseModules.length === 0 ? (
             <div className="alert alert-warning py-2 px-3 mb-0">The selected course(s) do not have any modules yet.</div>
           ) : (
-            <ThemedSelect className="form-select" name="modules" multiple size="5" required value={packageFormModules} onChange={e => setPackageFormModules(Array.isArray(e.target.value) ? e.target.value.map(String) : [])}>
+            <ThemedSelect id="pkg-modules" className="form-select" name="modules" multiple size="5" required value={packageFormModules} onChange={e => setPackageFormModules(Array.isArray(e.target.value) ? e.target.value.map(String) : [])}>
               {courseModules.map(item => <option key={item.id} value={item.id}>{item.course_name} | {item.name}</option>)}
             </ThemedSelect>
           )}
@@ -2382,16 +2409,16 @@ export default function App() {
               Fee automatically taken from {selectedCourseObjs.length ? `selected course${selectedCourseObjs.length > 1 ? 's' : ''}: ${formatINR(defaultFeeTotal)}` : 'the selected course(s)'}.
             </div>
           ) : <>
-            <label className="form-label mt-3">Customized package fee (₹)</label>
-            <input className="form-control" name="fee" type="number" min="0" step="0.01" placeholder="Enter custom fee for this package" value={packageFormFee} onChange={e => setPackageFormFee(e.target.value)} required/>
+            <label className="form-label mt-3" htmlFor="pkg-fee">Customized package fee (₹)</label>
+            <input id="pkg-fee" className="form-control" name="fee" type="number" min="0" step="0.01" placeholder="Enter custom fee for this package" value={packageFormFee} onChange={e => setPackageFormFee(e.target.value)} required/>
             <small className="muted">Customized packages use this fee instead of the course standard fee.</small>
           </>}
         </React.Fragment>;
       })()}
-      {section === 'Modules' && moduleFormMode === 'modules' && editingModule && <><label className="form-label mt-3">Course</label><ThemedSelect className="form-select" name="course" required defaultValue={editingModule.course || ''}><option value="" disabled>Select a course</option>{lookups.courses.map(item => <option key={item.id} value={item.id}>{item.department_name && item.department_name !== 'Unassigned' ? `${item.department_name} | ` : ''}{item.name}</option>)}</ThemedSelect><label className="form-label mt-3">Module name</label><input className="form-control" name="name" defaultValue={editingModule.name || ''} required/><label className="form-label mt-3">Description (optional)</label><textarea className="form-control" name="description" rows="3" defaultValue={editingModule.description || ''}/><small className="muted">Renaming a module updates it across linked batches, enrollments, and packages.</small></>}
-      {section === 'Modules' && moduleFormMode === 'modules' && !editingModule && <><label className="form-label mt-3">Course</label><ThemedSelect className="form-select" name="course" required defaultValue=""><option value="" disabled>Select a course</option>{lookups.courses.map(item => <option key={item.id} value={item.id}>{item.department_name && item.department_name !== 'Unassigned' ? `${item.department_name} | ` : ''}{item.name}</option>)}</ThemedSelect><label className="form-label mt-3">Module names</label><textarea className="form-control" name="module_names" rows="6" placeholder={'Data Analytics example, one module per line:\nPython\nSQL\nAdvanced Excel\nTableau\nPower BI'} required/><small className="muted">Modules inherit the department assigned to their course.</small></>}
-      {section === 'Departments' && <><label className="form-label mt-3">Department name</label><input className="form-control" name="name" defaultValue={editingDepartment?.name || ''} required/><label className="form-label mt-3">Description</label><textarea className="form-control" name="description" rows="3" defaultValue={editingDepartment?.description || ''}/></>}
-      {section === 'Courses' && <><label className="form-label mt-3">Course name</label><input className="form-control" name="name" defaultValue={editingCourse?.name || ''} required/><label className="form-label mt-3">Department</label><ThemedSelect className="form-select" name="department" required defaultValue={editingCourse?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><label className="form-label mt-3">Description</label><textarea className="form-control" name="description" rows="3" defaultValue={editingCourse?.description || ''}/><div className="row"><div className="col-sm-6"><label className="form-label mt-3">Duration (months)</label><input className="form-control" name="duration_months" type="number" min="1" defaultValue={editingCourse?.duration_months || ''}/></div><div className="col-sm-6"><label className="form-label mt-3">Standard fee</label><input className="form-control" name="standard_fee" type="number" min="0" step="0.01" defaultValue={editingCourse?.standard_fee || '0'} required/></div></div></>}
+      {section === 'Modules' && moduleFormMode === 'modules' && editingModule && <><label className="form-label mt-3" htmlFor="mod-edit-course">Course</label><ThemedSelect id="mod-edit-course" className="form-select" name="course" required defaultValue={editingModule.course || ''}><option value="" disabled>Select a course</option>{lookups.courses.map(item => <option key={item.id} value={item.id}>{item.department_name && item.department_name !== 'Unassigned' ? `${item.department_name} | ` : ''}{item.name}</option>)}</ThemedSelect><label className="form-label mt-3" htmlFor="mod-edit-name">Module name</label><input id="mod-edit-name" className="form-control" name="name" defaultValue={editingModule.name || ''} required/><label className="form-label mt-3" htmlFor="mod-edit-desc">Description (optional)</label><textarea id="mod-edit-desc" className="form-control" name="description" rows="3" defaultValue={editingModule.description || ''}/><small className="muted">Renaming a module updates it across linked batches, enrollments, and packages.</small></>}
+      {section === 'Modules' && moduleFormMode === 'modules' && !editingModule && <><label className="form-label mt-3" htmlFor="mod-add-course">Course</label><ThemedSelect id="mod-add-course" className="form-select" name="course" required defaultValue=""><option value="" disabled>Select a course</option>{lookups.courses.map(item => <option key={item.id} value={item.id}>{item.department_name && item.department_name !== 'Unassigned' ? `${item.department_name} | ` : ''}{item.name}</option>)}</ThemedSelect><label className="form-label mt-3" htmlFor="mod-add-names">Module names</label><textarea id="mod-add-names" className="form-control" name="module_names" rows="6" placeholder={'Data Analytics example, one module per line:\nPython\nSQL\nAdvanced Excel\nTableau\nPower BI'} required/><small className="muted">Modules inherit the department assigned to their course.</small></>}
+      {section === 'Departments' && <><label className="form-label mt-3" htmlFor="dept-name">Department name</label><input id="dept-name" className="form-control" name="name" defaultValue={editingDepartment?.name || ''} required/><label className="form-label mt-3" htmlFor="dept-desc">Description</label><textarea id="dept-desc" className="form-control" name="description" rows="3" defaultValue={editingDepartment?.description || ''}/></>}
+      {section === 'Courses' && <><label className="form-label mt-3" htmlFor="crs-name">Course name</label><input id="crs-name" className="form-control" name="name" defaultValue={editingCourse?.name || ''} required/><label className="form-label mt-3" htmlFor="crs-dept">Department</label><ThemedSelect id="crs-dept" className="form-select" name="department" required defaultValue={editingCourse?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><label className="form-label mt-3" htmlFor="crs-desc">Description</label><textarea id="crs-desc" className="form-control" name="description" rows="3" defaultValue={editingCourse?.description || ''}/><div className="row"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="crs-duration">Duration (months)</label><input id="crs-duration" className="form-control" name="duration_months" type="number" min="1" defaultValue={editingCourse?.duration_months || ''}/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="crs-fee">Standard fee</label><input id="crs-fee" className="form-control" name="standard_fee" type="number" min="0" step="0.01" defaultValue={editingCourse?.standard_fee || '0'} required/></div></div></>}
       {effectiveFormSection === 'Batches' && (() => {
         const selectedModObj = lookups.modules.find(item => String(item.id) === String(selectedBatchModule));
         const autoName = buildAutoBatchName(selectedModObj?.name || '', batchDays, batchStartTime, batchEndTime, batchStartDate);
@@ -2405,8 +2432,8 @@ export default function App() {
             .map(module => ({ id: module.id, label: `${enrollment.student_name || lookups.students.find(student => student.id === enrollment.student)?.name || `Student ${enrollment.student}`} · ${enrollment.course_name}` }))
         );
         return <React.Fragment key={editingBatch?.id || 'new-batch'}>
-          <label className="form-label mt-3">Course module</label>
-          <ThemedSelect className="form-select" name="module" required value={selectedBatchModule} onChange={event => setSelectedBatchModule(event.target.value)}><option value="" disabled>Select a module</option>{lookups.modules.map(item => <option key={item.id} value={item.id}>{item.department_name} | {item.course_name} | {item.name}</option>)}</ThemedSelect>
+          <label className="form-label mt-3" htmlFor="batch-module">Course module</label>
+          <ThemedSelect id="batch-module" className="form-select" name="module" required value={selectedBatchModule} onChange={event => setSelectedBatchModule(event.target.value)}><option value="" disabled>Select a module</option>{lookups.modules.map(item => <option key={item.id} value={item.id}>{item.department_name} | {item.course_name} | {item.name}</option>)}</ThemedSelect>
 
           <label className="form-label mt-3">Batch days (Sun – Sat)</label>
           <div className="day-pill-group" role="group" aria-label="Batch days">
@@ -2422,20 +2449,20 @@ export default function App() {
           </div>
 
           <div className="row">
-            <div className="col-6"><label className="form-label mt-3">Start time</label><input className="form-control" type="time" value={batchStartTime} onChange={e => setBatchStartTime(e.target.value)} required/></div>
-            <div className="col-6"><label className="form-label mt-3">End time</label><input className="form-control" type="time" value={batchEndTime} onChange={e => setBatchEndTime(e.target.value)} required/></div>
+            <div className="col-6"><label className="form-label mt-3" htmlFor="batch-start-time">Start time</label><input id="batch-start-time" className="form-control" type="time" value={batchStartTime} onChange={e => setBatchStartTime(e.target.value)} required/></div>
+            <div className="col-6"><label className="form-label mt-3" htmlFor="batch-end-time">End time</label><input id="batch-end-time" className="form-control" type="time" value={batchEndTime} onChange={e => setBatchEndTime(e.target.value)} required/></div>
           </div>
 
           <div className="d-flex align-items-center justify-content-between mt-3">
-            <label className="form-label m-0">Batch name</label>
+            <label className="form-label m-0" htmlFor="batch-name">Batch name</label>
             {batchNameEdited && <button type="button" className="btn btn-link btn-sm p-0 text-decoration-none" onClick={() => setBatchNameEdited(false)}>Reset to auto</button>}
           </div>
-          <input className="form-control mt-1" name="name" value={displayedBatchName} onChange={e => { setBatchName(e.target.value); setBatchNameEdited(true); }} placeholder="Auto-generated from module, days & time" required/>
+          <input id="batch-name" className="form-control mt-1" name="name" value={displayedBatchName} onChange={e => { setBatchName(e.target.value); setBatchNameEdited(true); }} placeholder="Auto-generated from module, days & time" required/>
 
-          <div className="row"><div className="col-sm-6"><label className="form-label mt-3">Start date</label><input className="form-control" name="start_date" type="date" lang="en-IN" value={batchStartDate} onChange={e => setBatchStartDate(e.target.value)} required/></div><div className="col-sm-6"><label className="form-label mt-3">End date</label><input className="form-control" name="end_date" type="date" lang="en-IN" defaultValue={editingBatch?.end_date || ''}/></div></div>
-          <label className="form-label mt-3">Students enrolled in this module{selectedBatchModule ? ` (${availableMembers.length} available)` : ''}</label>{!selectedBatchModule ? <div className="alert alert-secondary py-2 px-3 mb-0">Select a course module above to see students waiting for a batch.</div> : availableMembers.length ? <><ThemedSelect className="form-select" name="enrollment_modules" multiple size="5" defaultValue={editingBatch?.enrollment_module_ids || []}>{availableMembers.map(member => <option key={member.id} value={member.id}>{member.label}</option>)}</ThemedSelect><small className="muted">Showing students enrolled in this module who are in this batch or not yet assigned.</small></> : <div className="alert alert-warning py-2 px-3 mb-0">No unassigned students available — either no students are enrolled in this module yet, or all enrolled students are already assigned to a batch. You can still save the batch now.</div>}
-          {isManager && <><label className="form-label mt-3">Faculty (optional)</label><ThemedSelect className="form-select" name="faculty" multiple size="3" defaultValue={editingBatch?.faculty || []}>{lookups.faculty.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect></>}
-          <label className="form-label mt-3">Status</label><ThemedSelect className="form-select" name="status" defaultValue={editingBatch?.status || 'PLANNED'}><option value="PLANNED">Planned</option><option value="ACTIVE">Active</option><option value="CROSSES_VALIDATION">Crosses validation date</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></ThemedSelect>
+          <div className="row"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="batch-start-date">Start date</label><input id="batch-start-date" className="form-control" name="start_date" type="date" lang="en-IN" value={batchStartDate} onChange={e => setBatchStartDate(e.target.value)} required/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="batch-end-date">End date</label><input id="batch-end-date" className="form-control" name="end_date" type="date" lang="en-IN" defaultValue={editingBatch?.end_date || ''}/></div></div>
+          <label className="form-label mt-3" htmlFor="batch-members">Students enrolled in this module{selectedBatchModule ? ` (${availableMembers.length} available)` : ''}</label>{!selectedBatchModule ? <div className="alert alert-secondary py-2 px-3 mb-0">Select a course module above to see students waiting for a batch.</div> : availableMembers.length ? <><ThemedSelect id="batch-members" className="form-select" name="enrollment_modules" multiple size="5" defaultValue={editingBatch?.enrollment_module_ids || []}>{availableMembers.map(member => <option key={member.id} value={member.id}>{member.label}</option>)}</ThemedSelect><small className="muted">Showing students enrolled in this module who are in this batch or not yet assigned.</small></> : <div className="alert alert-warning py-2 px-3 mb-0">No unassigned students available — either no students are enrolled in this module yet, or all enrolled students are already assigned to a batch. You can still save the batch now.</div>}
+          {isManager && <><label className="form-label mt-3" htmlFor="batch-faculty">Faculty (optional)</label><ThemedSelect id="batch-faculty" className="form-select" name="faculty" multiple size="3" defaultValue={editingBatch?.faculty || []}>{lookups.faculty.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect></>}
+          <label className="form-label mt-3" htmlFor="batch-status">Status</label><ThemedSelect id="batch-status" className="form-select" name="status" defaultValue={editingBatch?.status || 'PLANNED'}><option value="PLANNED">Planned</option><option value="ACTIVE">Active</option><option value="CROSSES_VALIDATION">Crosses validation date</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></ThemedSelect>
         </React.Fragment>;
       })()}
       {effectiveFormSection === 'Sessions' && (() => {
@@ -2446,8 +2473,9 @@ export default function App() {
         const defaultStart = editingSession?.starts_at ? String(editingSession.starts_at).slice(0, 5) : (batchSchedule?.starts_at ? String(batchSchedule.starts_at).slice(0, 5) : '');
         const defaultEnd = editingSession?.ends_at ? String(editingSession.ends_at).slice(0, 5) : (batchSchedule?.ends_at ? String(batchSchedule.ends_at).slice(0, 5) : '');
         return <React.Fragment key={editingSession?.id || 'new-session'}>
-          <label className="form-label mt-3">Batch</label>
+          <label className="form-label mt-3" htmlFor="ses-batch">Batch</label>
           <ThemedSelect
+            id="ses-batch"
             className="form-select"
             name="batch"
             required
@@ -2498,11 +2526,11 @@ export default function App() {
               <small className="muted">Loading batch details...</small>
             )}
           </div>
-          <label className="form-label mt-3">Class date</label>
-          <input className="form-control" name="date" type="date" lang="en-IN" value={sessionDraftDate} onChange={e => { setSessionDraftDate(e.target.value); setAllowSessionConflict(false); }} required/>
+          <label className="form-label mt-3" htmlFor="ses-date">Class date</label>
+          <input id="ses-date" className="form-control" name="date" type="date" lang="en-IN" value={sessionDraftDate} onChange={e => { setSessionDraftDate(e.target.value); setAllowSessionConflict(false); }} required/>
           <div className="row" key={`session-times-${editingSession?.id || 'new'}-${batchDetail?.id || 'none'}`}>
-            <div className="col-6"><label className="form-label mt-3">Starts</label><input className="form-control" name="starts_at" type="time" value={sessionDraftStart || defaultStart} onChange={e => { setSessionDraftStart(e.target.value); setAllowSessionConflict(false); }} required/></div>
-            <div className="col-6"><label className="form-label mt-3">Ends</label><input className="form-control" name="ends_at" type="time" value={sessionDraftEnd || defaultEnd} onChange={e => { setSessionDraftEnd(e.target.value); setAllowSessionConflict(false); }} required/></div>
+            <div className="col-6"><label className="form-label mt-3" htmlFor="ses-starts">Starts</label><input id="ses-starts" className="form-control" name="starts_at" type="time" value={sessionDraftStart || defaultStart} onChange={e => { setSessionDraftStart(e.target.value); setAllowSessionConflict(false); }} required/></div>
+            <div className="col-6"><label className="form-label mt-3" htmlFor="ses-ends">Ends</label><input id="ses-ends" className="form-control" name="ends_at" type="time" value={sessionDraftEnd || defaultEnd} onChange={e => { setSessionDraftEnd(e.target.value); setAllowSessionConflict(false); }} required/></div>
           </div>
           {sessionConflicts.length > 0 && (
             <div className="alert alert-warning py-2 px-3 mt-3 mb-0" role="alert">
@@ -2520,29 +2548,29 @@ export default function App() {
               </div>
             </div>
           )}
-          <label className="form-label mt-3">Topic</label>
-          <input className="form-control" name="topic" defaultValue={editingSession?.topic || ''}/>
-          <label className="form-label mt-3">Notes</label>
-          <textarea className="form-control" name="notes" rows="2" defaultValue={editingSession?.notes || ''}/>
-          <label className="form-label mt-3">Remarks (optional)</label>
-          <textarea className="form-control" name="remarks" rows="2" placeholder="Optional remarks, follow-ups, or observations..." defaultValue={editingSession?.remarks || ''}/>
+          <label className="form-label mt-3" htmlFor="ses-topic">Topic</label>
+          <input id="ses-topic" className="form-control" name="topic" defaultValue={editingSession?.topic || ''}/>
+          <label className="form-label mt-3" htmlFor="ses-notes">Notes</label>
+          <textarea id="ses-notes" className="form-control" name="notes" rows="2" defaultValue={editingSession?.notes || ''}/>
+          <label className="form-label mt-3" htmlFor="ses-remarks">Remarks (optional)</label>
+          <textarea id="ses-remarks" className="form-control" name="remarks" rows="2" placeholder="Optional remarks, follow-ups, or observations..." defaultValue={editingSession?.remarks || ''}/>
         </React.Fragment>;
       })()}
       {effectiveFormSection === 'Fees' && <>
         {!editingFeeRecord ? (
-          <><label className="form-label mt-3">Enrollment</label><ThemedSelect className="form-select" name="enrollment" required defaultValue=""><option value="" disabled>Select an enrollment</option>{lookups.enrollments.map(item => <option key={item.id} value={item.id}>{item.student_name || `Student #${item.student}`} · {item.course_name || 'Course'} ({formatINR(item.agreed_fee)})</option>)}</ThemedSelect></>
+          <><label className="form-label mt-3" htmlFor="fee-enrollment">Enrollment</label><ThemedSelect id="fee-enrollment" className="form-select" name="enrollment" required defaultValue=""><option value="" disabled>Select an enrollment</option>{lookups.enrollments.map(item => <option key={item.id} value={item.id}>{item.student_name || `Student #${item.student}`} · {item.course_name || 'Course'} ({formatINR(item.agreed_fee)})</option>)}</ThemedSelect></>
         ) : (
           <div className="mt-3 p-2 border rounded bg-light"><small className="d-block fw-semibold">{editingFeeRecord.student_name || `Enrollment #${editingFeeRecord.enrollment}`}</small><small className="muted">{editingFeeRecord.course_name || 'Course'}</small></div>
         )}
         <div className="row">
-          <div className="col-sm-6"><label className="form-label mt-3">Base fee (₹)</label><input className="form-control" name="base_fee" type="number" min="0" step="0.01" defaultValue={editingFeeRecord?.base_fee ?? ''} required={!editingFeeRecord}/></div>
-          <div className="col-sm-6"><label className="form-label mt-3">Due date</label><input className="form-control" name="due_date" type="date" lang="en-IN" defaultValue={editingFeeRecord?.due_date || ''}/></div>
+          <div className="col-sm-6"><label className="form-label mt-3" htmlFor="fee-base">Base fee (₹)</label><input id="fee-base" className="form-control" name="base_fee" type="number" min="0" step="0.01" defaultValue={editingFeeRecord?.base_fee ?? ''} required={!editingFeeRecord}/></div>
+          <div className="col-sm-6"><label className="form-label mt-3" htmlFor="fee-due">Due date</label><input id="fee-due" className="form-control" name="due_date" type="date" lang="en-IN" defaultValue={editingFeeRecord?.due_date || ''}/></div>
         </div>
         <div className="row">
-          <div className="col-sm-5"><label className="form-label mt-3">Occasion discount (₹)</label><input className="form-control" name="discount_amount" type="number" min="0" step="0.01" defaultValue={editingFeeRecord?.discount_amount ?? '0'}/></div>
-          <div className="col-sm-7"><label className="form-label mt-3">Occasion / reason</label><input className="form-control" name="discount_reason" list="discount-occasion-list" placeholder="e.g. Festival Offer, Scholarship" defaultValue={editingFeeRecord?.discount_reason || ''}/></div>
+          <div className="col-sm-5"><label className="form-label mt-3" htmlFor="fee-discount">Occasion discount (₹)</label><input id="fee-discount" className="form-control" name="discount_amount" type="number" min="0" step="0.01" defaultValue={editingFeeRecord?.discount_amount ?? '0'}/></div>
+          <div className="col-sm-7"><label className="form-label mt-3" htmlFor="fee-reason">Occasion / reason</label><input id="fee-reason" className="form-control" name="discount_reason" list="discount-occasion-list" placeholder="e.g. Festival Offer, Scholarship" defaultValue={editingFeeRecord?.discount_reason || ''}/></div>
         </div>
-        {editingFeeRecord && <><label className="form-label mt-3">Status</label><ThemedSelect className="form-select" name="status" defaultValue={editingFeeRecord.status || 'OPEN'}><option value="OPEN">Pending</option><option value="PAID">Paid</option><option value="WAIVED">Waived</option></ThemedSelect></>}
+        {editingFeeRecord && <><label className="form-label mt-3" htmlFor="fee-status">Status</label><ThemedSelect id="fee-status" className="form-select" name="status" defaultValue={editingFeeRecord.status || 'OPEN'}><option value="OPEN">Pending</option><option value="PAID">Paid</option><option value="WAIVED">Waived</option></ThemedSelect></>}
       </>}
       {effectiveFormSection === 'Payments' && <React.Fragment key={`pay-modal-${editingPayment?.id || 'new'}`}>
         {editingPayment ? (
@@ -2555,8 +2583,8 @@ export default function App() {
           </>
         ) : (
           <>
-            <label className="form-label mt-3">Fee record</label>
-            <ThemedSelect className="form-select" name="fee_record" required defaultValue="">
+            <label className="form-label mt-3" htmlFor="pay-fee-record">Fee record</label>
+            <ThemedSelect id="pay-fee-record" className="form-select" name="fee_record" required defaultValue="">
               <option value="" disabled>Select a fee record</option>
               {lookups['fee-records'].map(item => (
                 <option key={item.id} value={item.id}>
@@ -2566,14 +2594,14 @@ export default function App() {
             </ThemedSelect>
           </>
         )}
-        <label className="form-label mt-3">Amount (₹)</label>
-        <input className="form-control" name="amount" type="number" min="0.01" step="0.01" defaultValue={editingPayment?.amount ?? ''} required/>
-        <label className="form-label mt-3">Payment method</label>
-        <ThemedSelect className="form-select" name="method" defaultValue={editingPayment?.method || 'CASH'}><option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="CARD">Card</option><option value="OTHER">Other</option></ThemedSelect>
-        <label className="form-label mt-3">Reference</label>
-        <input className="form-control" name="reference" placeholder="Receipt / transaction ref" defaultValue={editingPayment?.reference || ''}/>
-        <label className="form-label mt-3">Remarks (optional)</label>
-        <input className="form-control" name="remarks" placeholder="Note about correction or payment" defaultValue={editingPayment?.remarks || ''}/>
+        <label className="form-label mt-3" htmlFor="pay-amount">Amount (₹)</label>
+        <input id="pay-amount" className="form-control" name="amount" type="number" min="0.01" step="0.01" defaultValue={editingPayment?.amount ?? ''} required/>
+        <label className="form-label mt-3" htmlFor="pay-method">Payment method</label>
+        <ThemedSelect id="pay-method" className="form-select" name="method" defaultValue={editingPayment?.method || 'CASH'}><option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="CARD">Card</option><option value="OTHER">Other</option></ThemedSelect>
+        <label className="form-label mt-3" htmlFor="pay-ref">Reference</label>
+        <input id="pay-ref" className="form-control" name="reference" placeholder="Receipt / transaction ref" defaultValue={editingPayment?.reference || ''}/>
+        <label className="form-label mt-3" htmlFor="pay-remarks">Remarks (optional)</label>
+        <input id="pay-remarks" className="form-control" name="remarks" placeholder="Note about correction or payment" defaultValue={editingPayment?.remarks || ''}/>
       </React.Fragment>}
       <div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowRecordForm(false); setRecordFormKind(null); setEditingPayment(null); setEditingPackage(null); setEditingFeeRecord(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingDepartment ? 'Save department' : editingCourse ? 'Save course' : editingModule ? 'Save module' : editingPackage ? 'Save package' : editingBatch ? 'Save batch' : editingSession ? 'Save session' : editingFeeRecord ? 'Save fee' : editingPayment ? 'Save payment' : `Create ${recordLabel}`}</button></div>
     </form></SwipeModalBackdrop>}
@@ -2625,7 +2653,7 @@ export default function App() {
         syncStudentFeeFromEnrollment(fallbackEnr);
       };
       const activeDueDate = !isAddingNewCourse ? (activeExistingEnrollment?.fee_summary?.due_date || '') : '';
-      return <SwipeModalBackdrop onClose={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><form key={`${editingStudent?.id || 'new-student'}-${convertingEnquiry?.id || 'direct'}`} className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} onSubmit={saveStudent}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">{convertingEnquiry ? `ADMIT ENQUIRY #${convertingEnquiry.id}` : 'ADMISSIONS'}</p><h2>{editingStudent ? 'Edit student profile' : 'Add student'}</h2><p className="muted">Enter student details, course enrollments, and fee summary.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3">Admission number</label><input className="form-control" name="admission_number" required defaultValue={editingStudent?.admission_number || ''} readOnly={Boolean(editingStudent)}/><label className="form-label mt-3">Student name</label><input className="form-control" name="name" required defaultValue={editingStudent?.name || convertingEnquiry?.name || ''}/><label className="form-label mt-3">Home department</label><ThemedSelect className="form-select" name="department" required defaultValue={editingStudent?.department || convertingEnquiry?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.filter(item => item.is_active || String(item.id) === String(editingStudent?.department)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><div className="row"><div className="col-sm-6"><label className="form-label mt-3">Mobile</label><input className="form-control" name="mobile" defaultValue={editingStudent?.mobile || convertingEnquiry?.phone || ''}/></div><div className="col-sm-6"><label className="form-label mt-3">Email</label><input className="form-control" name="email" type="email" defaultValue={editingStudent?.email || convertingEnquiry?.email || ''}/></div></div><label className="form-label mt-3">Admission date</label><input className="form-control" name="admission_date" type="date" lang="en-IN" required defaultValue={editingStudent?.admission_date || indiaTodayIso()}/><small className="muted">Defaults to today in India. The exact admission record time is captured automatically.</small>
+      return <SwipeModalBackdrop onClose={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><form key={`${editingStudent?.id || 'new-student'}-${convertingEnquiry?.id || 'direct'}`} className="create-card create-card-scroll" role="dialog" aria-modal="true" aria-labelledby="student-form-title" onSubmit={saveStudent}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">{convertingEnquiry ? `ADMIT ENQUIRY #${convertingEnquiry.id}` : 'ADMISSIONS'}</p><h2 id="student-form-title">{editingStudent ? 'Edit student profile' : 'Add student'}</h2><p className="muted">Enter student details, course enrollments, and fee summary.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3" htmlFor="stu-adm-no">Admission number</label><input id="stu-adm-no" className="form-control" name="admission_number" required defaultValue={editingStudent?.admission_number || ''} readOnly={Boolean(editingStudent)}/><label className="form-label mt-3" htmlFor="stu-name">Student name</label><input id="stu-name" className="form-control" name="name" required defaultValue={editingStudent?.name || convertingEnquiry?.name || ''}/><label className="form-label mt-3" htmlFor="stu-dept">Home department</label><ThemedSelect id="stu-dept" className="form-select" name="department" required defaultValue={editingStudent?.department || convertingEnquiry?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.filter(item => item.is_active || String(item.id) === String(editingStudent?.department)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><div className="row"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="stu-mobile">Mobile</label><input id="stu-mobile" className="form-control" name="mobile" defaultValue={editingStudent?.mobile || convertingEnquiry?.phone || ''}/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="stu-email">Email</label><input id="stu-email" className="form-control" name="email" type="email" defaultValue={editingStudent?.email || convertingEnquiry?.email || ''}/></div></div><label className="form-label mt-3" htmlFor="stu-adm-date">Admission date</label><input id="stu-adm-date" className="form-control" name="admission_date" type="date" lang="en-IN" required defaultValue={editingStudent?.admission_date || indiaTodayIso()}/><small className="muted">Defaults to today in India. The exact admission record time is captured automatically.</small>
 
       {editingStudent && (
         <div className="mt-3 pt-3 border-top">
@@ -2646,8 +2674,9 @@ export default function App() {
           </div>
           {!studentFormEnrolling && editingStudentEnrollments.length > 1 && (
             <>
-              <label className="form-label mt-2">Select course enrollment to manage fees</label>
+              <label className="form-label mt-2" htmlFor="stu-target-enr">Select course enrollment to manage fees</label>
               <ThemedSelect
+                id="stu-target-enr"
                 className="form-select"
                 value={studentFormTargetEnrollmentId}
                 onChange={e => {
@@ -2671,8 +2700,9 @@ export default function App() {
           <div className="cm-label mb-1">{editingStudent ? 'Enroll in new course' : 'Course & module enrollment'}</div>
           <div className="row">
             <div className="col-sm-5">
-              <label className="form-label mt-2">Course department</label>
+              <label className="form-label mt-2" htmlFor="stu-course-dept">Course department</label>
               <ThemedSelect
+                id="stu-course-dept"
                 className="form-select"
                 value={studentFormCourseDept}
                 onChange={e => {
@@ -2688,8 +2718,9 @@ export default function App() {
               </ThemedSelect>
             </div>
             <div className="col-sm-7">
-              <label className="form-label mt-2">{editingStudent ? 'Course to add' : 'Course (optional)'}</label>
+              <label className="form-label mt-2" htmlFor="stu-course">{editingStudent ? 'Course to add' : 'Course (optional)'}</label>
               <ThemedSelect
+                id="stu-course"
                 className="form-select"
                 name="course"
                 required={Boolean(editingStudent)}
@@ -2710,16 +2741,16 @@ export default function App() {
           {studentFormCourse && <>
             <div className="row">
               <div className={editingStudent ? 'col-sm-7' : 'col-12'}>
-                <label className="form-label mt-2">Module selection</label>
-                <ThemedSelect className="form-select" name="selection_type" value={studentFormSelectionType} onChange={e => { const st = e.target.value; setStudentFormSelectionType(st); setStudentFormPackage(''); setStudentFormSelectedMods([]); refreshStudentBaseFee(studentFormCourse, st, ''); }}>
+                <label className="form-label mt-2" htmlFor="stu-sel-type">Module selection</label>
+                <ThemedSelect id="stu-sel-type" className="form-select" name="selection_type" value={studentFormSelectionType} onChange={e => { const st = e.target.value; setStudentFormSelectionType(st); setStudentFormPackage(''); setStudentFormSelectedMods([]); refreshStudentBaseFee(studentFormCourse, st, ''); }}>
                   <option value="FIXED">Default modules</option>
                   <option value="CUSTOM">Customize pack</option>
                 </ThemedSelect>
               </div>
               {editingStudent && (
                 <div className="col-sm-5">
-                  <label className="form-label mt-2">Enrollment date</label>
-                  <input className="form-control" name="enrolled_on" type="date" lang="en-IN" defaultValue={indiaTodayIso()} required />
+                  <label className="form-label mt-2" htmlFor="stu-enr-date">Enrollment date</label>
+                  <input id="stu-enr-date" className="form-control" name="enrolled_on" type="date" lang="en-IN" defaultValue={indiaTodayIso()} required />
                 </div>
               )}
             </div>
@@ -2732,8 +2763,8 @@ export default function App() {
               </div>
             ) : <>
               {customStudentPkgs.length > 0 && <>
-                <label className="form-label mt-2">Customized package (optional)</label>
-                <ThemedSelect className="form-select" name="package" value={studentFormPackage} onChange={e => { const pid = e.target.value; setStudentFormPackage(pid); setStudentFormSelectedMods([]); refreshStudentBaseFee(studentFormCourse, 'CUSTOM', pid); }}>
+                <label className="form-label mt-2" htmlFor="stu-pkg">Customized package (optional)</label>
+                <ThemedSelect id="stu-pkg" className="form-select" name="package" value={studentFormPackage} onChange={e => { const pid = e.target.value; setStudentFormPackage(pid); setStudentFormSelectedMods([]); refreshStudentBaseFee(studentFormCourse, 'CUSTOM', pid); }}>
                   <option value="">Pick modules manually (custom selection)</option>
                   {customStudentPkgs.map(pkg => <option key={pkg.id} value={pkg.id}>{pkg.name} ({formatINR(pkg.effective_fee ?? pkg.fee)})</option>)}
                 </ThemedSelect>
@@ -2746,7 +2777,7 @@ export default function App() {
                   ) : <small className="text-muted">No modules linked to this package.</small>}
                 </div>
               ) : (
-                <><label className="form-label mt-2">Choose customized modules</label><ThemedSelect className="form-select" name="module_ids" multiple size={4} required value={studentFormSelectedMods} onChange={e => { const ids = Array.isArray(e.target.value) ? e.target.value.map(String) : []; setStudentFormSelectedMods(ids); }}>{selectedCourseMods.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><small className="muted">Adjust Base fee below if this custom module selection has a customized fee.</small></>
+                <><label className="form-label mt-2" htmlFor="stu-mod-ids">Choose customized modules</label><ThemedSelect id="stu-mod-ids" className="form-select" name="module_ids" multiple size={4} required value={studentFormSelectedMods} onChange={e => { const ids = Array.isArray(e.target.value) ? e.target.value.map(String) : []; setStudentFormSelectedMods(ids); }}>{selectedCourseMods.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><small className="muted">Adjust Base fee below if this custom module selection has a customized fee.</small></>
               )}
             </>}
           </>}
@@ -2774,15 +2805,15 @@ export default function App() {
             <div className="enr-fee-card is-balance"><small>Balance (auto)</small><strong>{formatINR(balanceLive)}</strong></div>
           </div>
           <div className="row">
-            <div className="col-sm-4"><label className="form-label mt-2">Base fee (₹)</label><input className="form-control" name="base_fee" type="number" min="0" step="0.01" value={studentFormBaseFee} onChange={e => setStudentFormBaseFee(e.target.value)} required /></div>
-            <div className="col-sm-4"><label className="form-label mt-2">Discount (₹)</label><input className="form-control" name="discount_amount" type="number" min="0" step="0.01" value={studentFormDiscount} onChange={e => setStudentFormDiscount(e.target.value)} /></div>
-            <div className="col-sm-4"><label className="form-label mt-2">Occasion / reason</label><input className="form-control" name="discount_reason" list="discount-occasion-list" placeholder="e.g. Scholarship" value={studentFormDiscountReason} onChange={e => setStudentFormDiscountReason(e.target.value)} /></div>
+            <div className="col-sm-4"><label className="form-label mt-2" htmlFor="stu-base-fee">Base fee (₹)</label><input id="stu-base-fee" className="form-control" name="base_fee" type="number" min="0" step="0.01" value={studentFormBaseFee} onChange={e => setStudentFormBaseFee(e.target.value)} required /></div>
+            <div className="col-sm-4"><label className="form-label mt-2" htmlFor="stu-discount">Discount (₹)</label><input id="stu-discount" className="form-control" name="discount_amount" type="number" min="0" step="0.01" value={studentFormDiscount} onChange={e => setStudentFormDiscount(e.target.value)} /></div>
+            <div className="col-sm-4"><label className="form-label mt-2" htmlFor="stu-discount-reason">Occasion / reason</label><input id="stu-discount-reason" className="form-control" name="discount_reason" list="discount-occasion-list" placeholder="e.g. Scholarship" value={studentFormDiscountReason} onChange={e => setStudentFormDiscountReason(e.target.value)} /></div>
           </div>
           <div className="row mt-1">
-            <div className="col-sm-3"><label className="form-label mt-2">Due date</label><input key={`due-${studentFormTargetEnrollmentId || 'new'}-${studentFormEnrolling}`} className="form-control" name="fee_due_date" type="date" lang="en-IN" defaultValue={activeDueDate} /></div>
-            <div className="col-sm-3"><label className="form-label mt-2">{!isAddingNewCourse ? 'Add payment (₹)' : 'Paid (₹)'}</label><input className="form-control" name="payment_amount" type="number" min="0" step="0.01" placeholder="0" value={studentFormPayment} onChange={e => setStudentFormPayment(e.target.value)} /></div>
-            <div className="col-sm-3"><label className="form-label mt-2">Method</label><ThemedSelect className="form-select" name="payment_method" defaultValue="CASH"><option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="CARD">Card</option><option value="OTHER">Other</option></ThemedSelect></div>
-            <div className="col-sm-3"><label className="form-label mt-2">Reference</label><input className="form-control" name="payment_reference" placeholder="Receipt / TXN" /></div>
+            <div className="col-sm-3"><label className="form-label mt-2" htmlFor="stu-fee-due">Due date</label><input id="stu-fee-due" key={`due-${studentFormTargetEnrollmentId || 'new'}-${studentFormEnrolling}`} className="form-control" name="fee_due_date" type="date" lang="en-IN" defaultValue={activeDueDate} /></div>
+            <div className="col-sm-3"><label className="form-label mt-2" htmlFor="stu-pay-amt">{!isAddingNewCourse ? 'Add payment (₹)' : 'Paid (₹)'}</label><input id="stu-pay-amt" className="form-control" name="payment_amount" type="number" min="0" step="0.01" placeholder="0" value={studentFormPayment} onChange={e => setStudentFormPayment(e.target.value)} /></div>
+            <div className="col-sm-3"><label className="form-label mt-2" htmlFor="stu-pay-method">Method</label><ThemedSelect id="stu-pay-method" className="form-select" name="payment_method" defaultValue="CASH"><option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="CARD">Card</option><option value="OTHER">Other</option></ThemedSelect></div>
+            <div className="col-sm-3"><label className="form-label mt-2" htmlFor="stu-pay-ref">Reference</label><input id="stu-pay-ref" className="form-control" name="payment_reference" placeholder="Receipt / TXN" /></div>
           </div>
         </div>
       ) : editingStudent && !studentFormEnrolling ? (
@@ -2791,267 +2822,43 @@ export default function App() {
 
       <div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowCreate(false); setEditingStudent(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStudent ? (studentFormEnrolling ? 'Save & enroll in course' : 'Save student') : 'Create student'}</button></div></form></SwipeModalBackdrop>;
     })()}
-    {selectedBatch && <SwipeModalBackdrop onClose={() => setSelectedBatch(null)}><section className="create-card" role="dialog" aria-modal="true" aria-labelledby="batch-detail-title"><div className="d-flex justify-content-between align-items-start gap-2"><div><p className="eyebrow">BATCH DETAILS</p><h2 id="batch-detail-title">{selectedBatch.name}</h2><p className="muted">{selectedBatch.module_name || 'Module'} · {getBatchStatusMeta(selectedBatch.status).label}</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => setSelectedBatch(null)}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><dl className="profile-details mt-2"><div className="profile-detail"><dt>Module</dt><dd>{selectedBatch.module_name || '-'}</dd></div><div className="profile-detail"><dt>Status</dt><dd>{getBatchStatusMeta(selectedBatch.status).label}</dd></div><div className="profile-detail"><dt>Start date</dt><dd>{formatRecordValue('start_date', selectedBatch.start_date)}</dd></div><div className="profile-detail"><dt>End date</dt><dd>{selectedBatch.end_date ? formatRecordValue('end_date', selectedBatch.end_date) : 'Ongoing'}</dd></div></dl><div className="mt-3"><div className="cm-label mb-2">Assigned faculty</div>{(selectedBatch.faculty_names || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.faculty_names.map((name, idx) => <span key={idx} className="role-badge role-badge-faculty role-badge-lg"><AppIcon name="Faculty" size={12} />{name}</span>)}</div> : <small className="muted">No faculty assigned yet.</small>}</div><div className="mt-3"><div className="cm-label mb-2">Students in this batch ({(selectedBatch.students || []).length})</div>{(selectedBatch.students || []).length ? <div className="d-flex flex-wrap gap-2">{selectedBatch.students.map((name, idx) => <button type="button" key={idx} className="role-badge role-badge-student role-badge-lg border-0" style={{ cursor: 'pointer' }} title={`Click to view ${name}'s details`} onClick={() => { setSelectedBatch(null); openStudentModal({ studentName: name }); }}><AppIcon name="graduation" size={12} />{name}</button>)}</div> : <small className="muted">No students assigned to this batch yet.</small>}</div><div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">{isManager && <button type="button" className="btn btn-outline-danger button-icon" onClick={() => { const b = selectedBatch; setSelectedBatch(null); deleteRecord('Batches', b); }}><AppIcon name="trash" size={15} />Delete</button>}<button type="button" className="btn btn-outline-secondary button-icon" onClick={() => { const id = String(selectedBatch.id); navigateToSection('Batches & Sessions', { batchesViewMode: 'sessions', batchFilter: id }); }}><AppIcon name="Sessions" size={15} />View sessions</button>{['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { const id = selectedBatch.id; setSelectedBatch(null); openRecordForm('session', id); }}><AppIcon name="plus" size={14} />Add session</button>}{['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) && <button type="button" className="btn btn-outline-primary button-icon" onClick={() => editBatch(selectedBatch)}><AppIcon name="edit" size={15} />Edit batch</button>}<button type="button" className="btn btn-primary button-icon" onClick={() => setSelectedBatch(null)}><AppIcon name="checkCircle" size={14} />Done</button></div></section></SwipeModalBackdrop>}
-    {selectedStudentDetail && (() => {
-      const st = selectedStudentDetail.student || {};
-      const enrs = selectedStudentDetail.enrollments || [];
-      const hasMultipleEnrollments = enrs.length > 1;
-      const aggregateFee = enrs.reduce((acc, enr) => {
-        const fee = enr.fee_summary || {
-          base_fee: enr.agreed_fee ?? '0.00',
-          total_fee: enr.agreed_fee ?? '0.00',
-          total_paid: '0.00',
-          balance: enr.agreed_fee ?? '0.00',
-          discount_amount: '0.00',
-          status: 'OPEN',
-        };
-        const base = Number(fee.base_fee ?? fee.total_fee ?? enr.agreed_fee ?? 0);
-        const total = Number(fee.total_fee ?? enr.agreed_fee ?? 0);
-        const paid = Number(fee.total_paid ?? 0);
-        const bal = Number(fee.balance ?? Math.max(total - paid, 0));
-        const disc = Number(fee.discount_amount ?? 0);
-        acc.baseFee += base;
-        acc.netPayable += total;
-        acc.paid += paid;
-        acc.balance += bal;
-        acc.discount += disc;
-        if (fee.status !== 'WAIVED') acc.allWaived = false;
-        return acc;
-      }, { baseFee: 0, netPayable: 0, paid: 0, balance: 0, discount: 0, allWaived: enrs.length > 0 });
-      const aggregateStatus = aggregateFee.allWaived ? 'WAIVED' : aggregateFee.balance <= 0 ? 'PAID' : 'OPEN';
-      const aggregateStatusMeta = getFeeStatusMeta(aggregateStatus);
-
-      return <SwipeModalBackdrop onClose={() => setSelectedStudentDetail(null)}><section className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} role="dialog" aria-modal="true" aria-labelledby="student-detail-title">
-        <div className="d-flex justify-content-between align-items-start gap-2">
-          <div className="d-flex align-items-center gap-3">
-            <span className="avatar avatar-student" style={{ width: 46, height: 46, fontSize: 16, flex: '0 0 46px' }}>{(st.name || 'S')[0]?.toUpperCase()}</span>
-            <div>
-              <p className="eyebrow">STUDENT DETAILS</p>
-              <h2 id="student-detail-title">{st.name}</h2>
-              <div className="d-flex align-items-center gap-2 flex-wrap">
-                <RoleBadge role="STUDENT" />
-                {st.admission_number && <span className="enr-count-chip">#{st.admission_number}</span>}
-                {st.department_name && <span className="cm-subpill">{st.department_name}</span>}
-              </div>
-            </div>
-          </div>
-          <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => setSelectedStudentDetail(null)}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button>
-        </div>
-        <dl className="profile-details mt-2">
-          <div className="profile-detail"><dt>Email</dt><dd>{st.email || 'Not provided'}</dd></div>
-          <div className="profile-detail"><dt>Mobile</dt><dd>{st.mobile || 'Not provided'}</dd></div>
-          {st.admission_date && <div className="profile-detail"><dt>Admission date</dt><dd>{formatRecordValue('admission_date', st.admission_date)}</dd></div>}
-          {st.status && <div className="profile-detail"><dt>Account status</dt><dd>{st.status}</dd></div>}
-        </dl>
-
-        {hasMultipleEnrollments && user?.role !== 'FACULTY' && (
-          <div className="mt-3 pt-3 border-top">
-            <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-              <div>
-                <div className="cm-label m-0">Aggregate fee summary ({enrs.length} courses)</div>
-                <small className="muted">Combined total across all enrolled courses and modules</small>
-              </div>
-              <div className="d-flex align-items-center gap-2 flex-wrap">
-                <span className={`mod-assign-pill ${aggregateStatusMeta.cls}`}>{aggregateStatusMeta.label}</span>
-                {isManager && st.id && st.status !== 'ARCHIVED' && (
-                  <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st); }}>
-                    <AppIcon name="Fees" size={13} />Manage fee
-                  </button>
-                )}
-              </div>
-            </div>
-            {aggregateFee.discount > 0 && (
-              <div className="mb-2">
-                <span className="mod-assign-pill is-completed">
-                  Total discounts: -{formatINR(aggregateFee.discount)}
-                </span>
-              </div>
-            )}
-            <div className="enr-fee-grid mb-2">
-              <div className="enr-fee-card"><small>Aggregate base fee</small><strong>{formatINR(aggregateFee.baseFee)}</strong></div>
-              <div className="enr-fee-card"><small>Aggregate net payable</small><strong>{formatINR(aggregateFee.netPayable)}</strong></div>
-              <div className="enr-fee-card is-paid"><small>Aggregate paid</small><strong>{formatINR(aggregateFee.paid)}</strong></div>
-              <div className="enr-fee-card is-balance"><small>Aggregate balance</small><strong>{formatINR(aggregateFee.balance)}</strong></div>
-            </div>
-          </div>
-        )}
-
-        {enrs.length === 0 ? (
-          <div className="enr-student-row mt-3 text-muted" style={{ fontSize: 13 }}>No course enrollments yet.</div>
-        ) : enrs.map(enr => {
-          const fee = enr.fee_summary || { total_fee: enr.agreed_fee ?? '0.00', total_paid: '0.00', balance: enr.agreed_fee ?? '0.00', status: 'OPEN' };
-          return (
-            <div className="mt-3 pt-3 border-top" key={enr.id}>
-              <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
-                <div>
-                  <strong style={{ fontSize: 14 }}>{enr.course_name || 'Course'}</strong>
-                  <small className="muted d-block">{enr.package_name || enr.selection_type} · Enrolled {formatRecordValue('enrolled_on', enr.enrolled_on)}</small>
-                </div>
-                <div className="d-flex align-items-center gap-2">
-                  {!hasMultipleEnrollments && isManager && st.id && st.status !== 'ARCHIVED' && (
-                    <button type="button" className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st, { targetEnrollmentId: enr.id }); }}><AppIcon name="Fees" size={13} />Manage fee</button>
-                  )}
-                  <span className="ses-time">{enr.status}</span>
-                </div>
-              </div>
-              {user?.role !== 'FACULTY' && (
-                <>
-                  <div className="d-flex align-items-center justify-content-between mb-2">
-                    <div className="cm-label m-0">Fee summary</div>
-                    {(() => {
-                      const feeMeta = getFeeStatusMeta(fee.status);
-                      return (
-                        <span className={`mod-assign-pill ${feeMeta.cls}`}>
-                          {feeMeta.label}{fee.due_date ? ` · Due ${formatRecordValue('due_date', fee.due_date)}` : ''}
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  {Number(fee.discount_amount || 0) > 0 && (
-                    <div className="mb-2">
-                      <span className="mod-assign-pill is-completed">
-                        Occasion discount: -{formatINR(fee.discount_amount)}{fee.discount_reason ? ` (${fee.discount_reason})` : ''}
-                      </span>
-                    </div>
-                  )}
-                  <div className="enr-fee-grid mb-3">
-                    <div className="enr-fee-card"><small>Base fee</small><strong>{formatINR(fee.base_fee ?? fee.total_fee)}</strong></div>
-                    <div className="enr-fee-card"><small>Net payable</small><strong>{formatINR(fee.total_fee)}</strong></div>
-                    <div className="enr-fee-card is-paid"><small>Paid</small><strong>{formatINR(fee.total_paid)}</strong></div>
-                    <div className="enr-fee-card is-balance"><small>Balance</small><strong>{formatINR(fee.balance)}</strong></div>
-                  </div>
-                </>
-              )}
-              <div className="cm-label mb-2">Enrolled modules &amp; batch status ({(enr.modules || []).length})</div>
-              <div className="ses-items">
-                {(enr.modules || []).map((m, idx) => {
-                  const bMeta = m.batch_name ? getBatchStatusMeta(m.batch_status) : { label: 'Unassigned', cls: 'is-unassigned', icon: '○' };
-                  return m.batch ? (
-                    <button
-                      type="button"
-                      className="ses-item batch-clickable-row text-start w-100"
-                      key={m.id || idx}
-                      onClick={() => { setSelectedStudentDetail(null); openBatchById(m.batch); }}
-                      title={`Open batch details: ${m.batch_name}`}
-                    >
-                      <div className="ses-item-main">
-                        <strong>{m.module_name || m.name}</strong>
-                        <small className="muted d-block mt-1">Batch: {m.batch_name} · Click to view batch</small>
-                      </div>
-                      <span className={`mod-assign-pill ${bMeta.cls}`}>{bMeta.icon} {bMeta.label}</span>
-                    </button>
-                  ) : (
-                    <div className="ses-item" key={m.id || idx}>
-                      <div className="ses-item-main">
-                        <strong>{m.module_name || m.name}</strong>
-                        <small className="muted d-block mt-1">Not assigned to any batch yet</small>
-                      </div>
-                      <span className={`mod-assign-pill ${bMeta.cls}`}>{bMeta.icon} {bMeta.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-
-        {st.id && (
-          <div className="mt-3 pt-3 border-top">
-            <div className="cm-label mb-2">Completion certificates &amp; eligibility</div>
-            {studentExtras.loading ? (
-              <small className="muted">Checking attendance, assessment &amp; fee eligibility...</small>
-            ) : studentExtras.certificates.length === 0 ? (
-              <small className="muted">No enrollment eligibility data available yet.</small>
-            ) : (
-              <div className="d-flex flex-column gap-2">
-                {studentExtras.certificates.map(cert => (
-                  <div key={cert.enrollment_id} className="enr-student-row d-flex justify-content-between align-items-center gap-2 flex-wrap">
-                    <div>
-                      <strong style={{ fontSize: 13 }}>{cert.course_name}</strong>
-                      <small className="muted d-block">
-                        Attendance: {cert.attendance_rate ?? 0}% ({cert.attendance_sessions || 0} sessions) · Assessments passed: {cert.assessments_passed || 0}/{cert.assessments_total || 0} · Fee balance: {formatINR(cert.fee_balance || 0)}
-                      </small>
-                      {!cert.eligible && Array.isArray(cert.reasons) && cert.reasons.length > 0 && (
-                        <small className="text-muted d-block">Pending: {cert.reasons.join(' · ')}</small>
-                      )}
-                    </div>
-                    <div className="d-flex align-items-center gap-2">
-                      <span className={`mod-assign-pill ${cert.eligible ? 'is-completed' : 'is-unassigned'}`}>
-                        {cert.eligible ? 'Eligible' : 'In progress'}
-                      </span>
-                      {cert.eligible && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-primary button-icon"
-                          onClick={() => printCompletionCertificate({
-                            studentName: st.name,
-                            admissionNumber: st.admission_number,
-                            courseName: cert.course_name,
-                            attendanceRate: cert.attendance_rate,
-                          })}
-                        >
-                          <AppIcon name="printer" size={13} />
-                          Certificate
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {st.id && studentExtras.scores.length > 0 && (
-          <div className="mt-3 pt-3 border-top">
-            <div className="cm-label mb-2">Exam &amp; assessment marks ({studentExtras.scores.length})</div>
-            <div className="d-flex flex-column gap-1">
-              {studentExtras.scores.map(sc => (
-                <div key={sc.id} className="enr-student-row d-flex justify-content-between align-items-center gap-2">
-                  <div>
-                    <strong style={{ fontSize: 13 }}>{sc.assessment_title}</strong>
-                    <small className="muted d-block">{sc.course_name}</small>
-                  </div>
-                  <div className="d-flex align-items-center gap-2">
-                    <span className="fw-semibold" style={{ fontSize: 13 }}>{sc.marks_obtained} / {sc.max_marks}</span>
-                    <span className={`mod-assign-pill ${sc.passed ? 'is-completed' : 'is-due'}`}>{sc.passed ? 'Pass' : 'Below pass'}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {st.id && studentExtras.statusHistory.length > 0 && (
-          <div className="mt-3 pt-3 border-top">
-            <div className="cm-label mb-2">Lifecycle status history ({studentExtras.statusHistory.length})</div>
-            <div className="d-flex flex-column gap-1">
-              {studentExtras.statusHistory.map(h => (
-                <div key={h.id} className="enr-student-row d-flex justify-content-between align-items-start gap-2">
-                  <div>
-                    <span className="fw-semibold" style={{ fontSize: 12 }}>
-                      {h.enrollment ? 'Enrollment' : 'Student'} · {h.previous_status || 'NEW'} → {h.new_status}
-                    </span>
-                    {(h.reason || h.changed_by_name) && <small className="muted d-block">{[h.reason, h.changed_by_name ? `by ${h.changed_by_name}` : ''].filter(Boolean).join(' · ')}</small>}
-                  </div>
-                  <small className="muted text-end">{formatRecordValue('created_at', h.changed_at)}</small>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">
-          {isManager && st.id && st.status !== 'ARCHIVED' && (
-            <>
-              <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st, { enrollNew: true }); }}><AppIcon name="plus" size={14} />Enroll in course</button>
-              <button type="button" className="btn btn-outline-primary button-icon" onClick={() => { setSelectedStudentDetail(null); openStudentForm(st); }}><AppIcon name="edit" size={15} />Edit student</button>
-            </>
-          )}
-          <button type="button" className="btn btn-primary button-icon" onClick={() => setSelectedStudentDetail(null)}><AppIcon name="checkCircle" size={14} />Done</button>
-        </div>
-      </section></SwipeModalBackdrop>;
-    })()}
+    <Suspense fallback={null}>
+      <BatchDetailModal
+        selectedBatch={selectedBatch}
+        isManager={isManager}
+        userRole={user?.role}
+        onClose={() => setSelectedBatch(null)}
+        onDeleteBatch={b => {
+          setSelectedBatch(null);
+          deleteRecord('Batches', b);
+        }}
+        onViewSessions={batchId => navigateToSection('Batches & Sessions', { batchesViewMode: 'sessions', batchFilter: String(batchId) })}
+        onAddSession={batchId => {
+          setSelectedBatch(null);
+          openRecordForm('session', batchId);
+        }}
+        onEditBatch={editBatch}
+        onSelectStudentName={name => {
+          setSelectedBatch(null);
+          openStudentModal({ studentName: name });
+        }}
+      />
+      <StudentDetailModal
+        selectedStudentDetail={selectedStudentDetail}
+        studentExtras={studentExtras}
+        userRole={user?.role}
+        isManager={isManager}
+        onClose={() => setSelectedStudentDetail(null)}
+        onOpenStudentForm={(st, opts) => {
+          setSelectedStudentDetail(null);
+          openStudentForm(st, opts);
+        }}
+        onOpenBatchById={batchId => {
+          setSelectedStudentDetail(null);
+          openBatchById(batchId);
+        }}
+      />
+    </Suspense>
     <datalist id="discount-occasion-list">
       {DISCOUNT_OCCASIONS.map(occasion => <option key={occasion} value={occasion} />)}
     </datalist>

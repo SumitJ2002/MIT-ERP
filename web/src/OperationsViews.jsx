@@ -11,6 +11,7 @@ import {
   SwipeModalBackdrop,
   ThemedSelect,
   cardActionProps,
+  confirmDialog,
   formatRecordValue,
   isAnnouncementVisibleToRole,
   useRowActionLock,
@@ -211,8 +212,13 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
     }
   });
 
-  const deleteItem = item => {
-    if (!window.confirm(`Delete notice "${item.title}"?`)) return undefined;
+  const deleteItem = async item => {
+    const confirmed = await confirmDialog({
+      title: 'Delete notice',
+      message: `Delete notice "${item.title}"?`,
+      confirmLabel: 'Delete',
+    });
+    if (!confirmed) return undefined;
     return runRowAction(`ann-del-${item.id}`, async () => {
       try {
         await api(`/announcements/${item.id}/`, { method: 'DELETE' });
@@ -302,17 +308,17 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
 
       {showModal && (
         <SwipeModalBackdrop onClose={() => { revokeBannerPreviewUrl(); setShowModal(false); setEditing(null); }}>
-          <form key={editing?.id || 'new-ann'} className="create-card" style={{ maxHeight: '88vh', overflowY: 'auto' }} role="dialog" aria-modal="true" onSubmit={handleSave}>
+          <form key={editing?.id || 'new-ann'} className="create-card create-card-scroll" role="dialog" aria-modal="true" aria-labelledby="ann-modal-title" onSubmit={handleSave}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">NOTICE BOARD</p><h2>{editing ? 'Edit notice / event' : 'Post notice / event'}</h2></div>
+              <div><p className="eyebrow">NOTICE BOARD</p><h2 id="ann-modal-title">{editing ? 'Edit notice / event' : 'Post notice / event'}</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { revokeBannerPreviewUrl(); setShowModal(false); setEditing(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button>
             </div>
-            <label className="form-label mt-3">Title</label>
-            <input className="form-control" name="title" defaultValue={editing?.title || ''} required />
+            <label className="form-label mt-3" htmlFor="ann-title">Title</label>
+            <input id="ann-title" className="form-control" name="title" defaultValue={editing?.title || ''} required />
             <div className="row g-2">
               <div className="col-sm-6">
-                <label className="form-label mt-3">Type</label>
-                <ThemedSelect name="kind" defaultValue={editing?.kind || 'NOTICE'}>
+                <label className="form-label mt-3" htmlFor="ann-kind">Type</label>
+                <ThemedSelect id="ann-kind" name="kind" defaultValue={editing?.kind || 'NOTICE'}>
                   <option value="NOTICE">Notice</option>
                   <option value="EVENT">Event</option>
                   <option value="NEWS">News</option>
@@ -320,8 +326,8 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                 </ThemedSelect>
               </div>
               <div className="col-sm-6">
-                <label className="form-label mt-3">Audience</label>
-                <ThemedSelect name="audience" value={audience} onChange={e => setAudience(e.target.value)}>
+                <label className="form-label mt-3" htmlFor="ann-audience">Audience</label>
+                <ThemedSelect id="ann-audience" name="audience" value={audience} onChange={e => setAudience(e.target.value)}>
                   <option value="ALL">Everyone</option>
                   <option value="STUDENTS">Students only</option>
                   <option value="FACULTY">Faculty only (hidden from students)</option>
@@ -332,15 +338,16 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
             </div>
             {audience === 'BATCH' && (
               <>
-                <label className="form-label mt-3">Target batch</label>
-                <ThemedSelect name="batch" defaultValue={editing?.batch ? String(editing.batch) : ''} required>
+                <label className="form-label mt-3" htmlFor="ann-batch">Target batch</label>
+                <ThemedSelect id="ann-batch" name="batch" defaultValue={editing?.batch ? String(editing.batch) : ''} required>
                   <option value="" disabled>Select batch</option>
                   {batches.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
                 </ThemedSelect>
               </>
             )}
-            <label className="form-label mt-3">Banner image (optional)</label>
+            <label className="form-label mt-3" htmlFor="ann-banner">Banner image (optional)</label>
             <input
+              id="ann-banner"
               ref={bannerInputRef}
               className="form-control"
               type="file"
@@ -365,16 +372,16 @@ export function AnnouncementsView({ items = [], batches = [], isManager, userRol
                 </div>
               </div>
             )}
-            <label className="form-label mt-3">Message</label>
-            <textarea className="form-control" name="message" rows="3" defaultValue={editing?.message || ''} required />
+            <label className="form-label mt-3" htmlFor="ann-message">Message</label>
+            <textarea id="ann-message" className="form-control" name="message" rows="3" defaultValue={editing?.message || ''} required />
             <div className="row g-2">
               <div className="col-sm-6">
-                <label className="form-label mt-3">Event / target date (optional)</label>
-                <input className="form-control" name="event_date" type="date" defaultValue={editing?.event_date || ''} />
+                <label className="form-label mt-3" htmlFor="ann-event-date">Event / target date (optional)</label>
+                <input id="ann-event-date" className="form-control" name="event_date" type="date" defaultValue={editing?.event_date || ''} />
               </div>
               <div className="col-sm-6">
-                <label className="form-label mt-3">Pin to Overview</label>
-                <ThemedSelect name="is_pinned" defaultValue={editing?.is_pinned ? 'true' : 'false'}>
+                <label className="form-label mt-3" htmlFor="ann-pinned">Pin to Overview</label>
+                <ThemedSelect id="ann-pinned" name="is_pinned" defaultValue={editing?.is_pinned ? 'true' : 'false'}>
                   <option value="false">Normal</option>
                   <option value="true">Pinned highlight</option>
                 </ThemedSelect>
@@ -465,8 +472,13 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
     });
   };
 
-  const deleteEnquiry = row => {
-    if (!window.confirm(`Delete enquiry for "${row.name}"?`)) return undefined;
+  const deleteEnquiry = async row => {
+    const confirmed = await confirmDialog({
+      title: 'Delete enquiry',
+      message: `Delete enquiry for "${row.name}"?`,
+      confirmLabel: 'Delete',
+    });
+    if (!confirmed) return undefined;
     return runRowAction(`enq-del-${row.id}`, async () => {
       try {
         await api(`/enquiries/${row.id}/`, { method: 'DELETE' });
@@ -535,34 +547,34 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
 
       {showModal && (
         <SwipeModalBackdrop onClose={() => { setShowModal(false); setEditing(null); }}>
-          <form key={editing?.id || 'new-enq'} className="create-card" role="dialog" aria-modal="true" onSubmit={handleSave}>
+          <form key={editing?.id || 'new-enq'} className="create-card" role="dialog" aria-modal="true" aria-labelledby="enq-modal-title" onSubmit={handleSave}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">COUNSELING PIPELINE</p><h2>{editing ? 'Edit enquiry' : 'New student enquiry'}</h2></div>
+              <div><p className="eyebrow">COUNSELING PIPELINE</p><h2 id="enq-modal-title">{editing ? 'Edit enquiry' : 'New student enquiry'}</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => setShowModal(false)}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button>
             </div>
-            <label className="form-label mt-3">Prospect name</label>
-            <input className="form-control" name="name" defaultValue={editing?.name || ''} required />
+            <label className="form-label mt-3" htmlFor="enq-name">Prospect name</label>
+            <input id="enq-name" className="form-control" name="name" defaultValue={editing?.name || ''} required />
             <div className="row g-2">
               <div className="col-sm-6">
-                <label className="form-label mt-3">Phone</label>
-                <input className="form-control" name="phone" defaultValue={editing?.phone || ''} />
+                <label className="form-label mt-3" htmlFor="enq-phone">Phone</label>
+                <input id="enq-phone" className="form-control" name="phone" defaultValue={editing?.phone || ''} />
               </div>
               <div className="col-sm-6">
-                <label className="form-label mt-3">Email</label>
-                <input className="form-control" name="email" type="email" defaultValue={editing?.email || ''} />
+                <label className="form-label mt-3" htmlFor="enq-email">Email</label>
+                <input id="enq-email" className="form-control" name="email" type="email" defaultValue={editing?.email || ''} />
               </div>
             </div>
             <div className="row g-2">
               <div className="col-sm-6">
-                <label className="form-label mt-3">Department</label>
-                <ThemedSelect name="department" value={selectedDept} onChange={e => setSelectedDept(e.target.value)}>
+                <label className="form-label mt-3" htmlFor="enq-dept">Department</label>
+                <ThemedSelect id="enq-dept" name="department" value={selectedDept} onChange={e => setSelectedDept(e.target.value)}>
                   <option value="">Any department</option>
                   {departments.map(d => <option key={d.id} value={String(d.id)}>{d.name}</option>)}
                 </ThemedSelect>
               </div>
               <div className="col-sm-6">
-                <label className="form-label mt-3">Interested course</label>
-                <ThemedSelect name="course" defaultValue={editing?.course ? String(editing.course) : ''}>
+                <label className="form-label mt-3" htmlFor="enq-course">Interested course</label>
+                <ThemedSelect id="enq-course" name="course" defaultValue={editing?.course ? String(editing.course) : ''}>
                   <option value="">Undecided</option>
                   {deptCourses.map(c => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
                 </ThemedSelect>
@@ -570,24 +582,24 @@ export function EnquiriesView({ items = [], departments = [], courses = [], onRe
             </div>
             <div className="row g-2">
               <div className="col-sm-4">
-                <label className="form-label mt-3">Source</label>
-                <ThemedSelect name="source" defaultValue={editing?.source || 'Walk-in'}>
+                <label className="form-label mt-3" htmlFor="enq-source">Source</label>
+                <ThemedSelect id="enq-source" name="source" defaultValue={editing?.source || 'Walk-in'}>
                   {['Walk-in', 'Phone Call', 'Website', 'Social Media', 'Referral'].map(s => <option key={s} value={s}>{s}</option>)}
                 </ThemedSelect>
               </div>
               <div className="col-sm-4">
-                <label className="form-label mt-3">Stage</label>
-                <ThemedSelect name="status" defaultValue={editing?.status || 'NEW'}>
+                <label className="form-label mt-3" htmlFor="enq-status">Stage</label>
+                <ThemedSelect id="enq-status" name="status" defaultValue={editing?.status || 'NEW'}>
                   {Object.entries(ENQ_STATUS_META).map(([val, meta]) => <option key={val} value={val}>{meta.label}</option>)}
                 </ThemedSelect>
               </div>
               <div className="col-sm-4">
-                <label className="form-label mt-3">Follow-up date</label>
-                <input className="form-control" name="follow_up_date" type="date" defaultValue={editing?.follow_up_date || ''} />
+                <label className="form-label mt-3" htmlFor="enq-followup">Follow-up date</label>
+                <input id="enq-followup" className="form-control" name="follow_up_date" type="date" defaultValue={editing?.follow_up_date || ''} />
               </div>
             </div>
-            <label className="form-label mt-3">Counselor notes</label>
-            <textarea className="form-control" name="notes" rows="2" defaultValue={editing?.notes || ''} />
+            <label className="form-label mt-3" htmlFor="enq-notes">Counselor notes</label>
+            <textarea id="enq-notes" className="form-control" name="notes" rows="2" defaultValue={editing?.notes || ''} />
             <div className="d-flex justify-content-end gap-2 mt-4">
               <button type="button" className="btn btn-outline-secondary" onClick={() => setShowModal(false)} disabled={saving}>Cancel</button>
               <button className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save enquiry'}</button>
@@ -760,27 +772,27 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
 
       {showTaskModal && (
         <SwipeModalBackdrop onClose={() => setShowTaskModal(false)}>
-          <form className="create-card" role="dialog" aria-modal="true" onSubmit={createTask}>
+          <form className="create-card" role="dialog" aria-modal="true" aria-labelledby="task-modal-title" onSubmit={createTask}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">FACULTY OPERATIONS</p><h2>Assign faculty task</h2></div>
+              <div><p className="eyebrow">FACULTY OPERATIONS</p><h2 id="task-modal-title">Assign faculty task</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setShowTaskModal(false)}>Close</button>
             </div>
-            <label className="form-label mt-3">Faculty</label>
-            <ThemedSelect name="faculty" required defaultValue="">
+            <label className="form-label mt-3" htmlFor="task-faculty">Faculty</label>
+            <ThemedSelect id="task-faculty" name="faculty" required defaultValue="">
               <option value="" disabled>Select faculty</option>
               {facultyList.map(f => <option key={f.id} value={String(f.id)}>{f.name}</option>)}
             </ThemedSelect>
-            <label className="form-label mt-3">Batch (optional)</label>
-            <ThemedSelect name="batch" defaultValue="">
+            <label className="form-label mt-3" htmlFor="task-batch">Batch (optional)</label>
+            <ThemedSelect id="task-batch" name="batch" defaultValue="">
               <option value="">General / All batches</option>
               {batches.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
             </ThemedSelect>
-            <label className="form-label mt-3">Task title</label>
-            <input className="form-control" name="title" required />
-            <label className="form-label mt-3">Details</label>
-            <textarea className="form-control" name="details" rows="2" />
-            <label className="form-label mt-3">Due date</label>
-            <input className="form-control" name="due_date" type="date" />
+            <label className="form-label mt-3" htmlFor="task-title">Task title</label>
+            <input id="task-title" className="form-control" name="title" required />
+            <label className="form-label mt-3" htmlFor="task-details">Details</label>
+            <textarea id="task-details" className="form-control" name="details" rows="2" />
+            <label className="form-label mt-3" htmlFor="task-due">Due date</label>
+            <input id="task-due" className="form-control" name="due_date" type="date" />
             <div className="d-flex justify-content-end gap-2 mt-4">
               <button type="button" className="btn btn-outline-secondary" onClick={() => setShowTaskModal(false)}>Cancel</button>
               <button className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Assign'}</button>
@@ -791,30 +803,30 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
 
       {showReportModal && (
         <SwipeModalBackdrop onClose={() => { setShowReportModal(false); setReviewingReport(null); }}>
-          <form className="create-card" role="dialog" aria-modal="true" onSubmit={saveReport}>
+          <form className="create-card" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" onSubmit={saveReport}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">FACULTY REPORT</p><h2>{reviewingReport ? 'Review work report' : 'Submit work report'}</h2></div>
+              <div><p className="eyebrow">FACULTY REPORT</p><h2 id="report-modal-title">{reviewingReport ? 'Review work report' : 'Submit work report'}</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setShowReportModal(false)}>Close</button>
             </div>
             {reviewingReport ? (
               <>
                 <p className="muted mt-2">{reviewingReport.details}</p>
-                <label className="form-label mt-3">Review remarks</label>
-                <textarea className="form-control" name="admin_remarks" rows="3" defaultValue={reviewingReport.admin_remarks || ''} required />
+                <label className="form-label mt-3" htmlFor="report-admin-remarks">Review remarks</label>
+                <textarea id="report-admin-remarks" className="form-control" name="admin_remarks" rows="3" defaultValue={reviewingReport.admin_remarks || ''} required />
               </>
             ) : (
               <>
-                <label className="form-label mt-3">Batch (optional)</label>
-                <ThemedSelect name="batch" defaultValue="">
+                <label className="form-label mt-3" htmlFor="report-batch">Batch (optional)</label>
+                <ThemedSelect id="report-batch" name="batch" defaultValue="">
                   <option value="">All assigned batches</option>
                   {batches.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
                 </ThemedSelect>
                 <div className="row g-2">
-                  <div className="col-sm-6"><label className="form-label mt-3">Period start</label><input className="form-control" name="period_start" type="date" required /></div>
-                  <div className="col-sm-6"><label className="form-label mt-3">Period end</label><input className="form-control" name="period_end" type="date" required /></div>
+                  <div className="col-sm-6"><label className="form-label mt-3" htmlFor="report-start">Period start</label><input id="report-start" className="form-control" name="period_start" type="date" required /></div>
+                  <div className="col-sm-6"><label className="form-label mt-3" htmlFor="report-end">Period end</label><input id="report-end" className="form-control" name="period_end" type="date" required /></div>
                 </div>
-                <label className="form-label mt-3">Report summary</label>
-                <textarea className="form-control" name="details" rows="3" required />
+                <label className="form-label mt-3" htmlFor="report-summary">Report summary</label>
+                <textarea id="report-summary" className="form-control" name="details" rows="3" required />
                 <input type="hidden" name="status" value="SUBMITTED" />
               </>
             )}
@@ -832,6 +844,7 @@ export function FacultyOpsView({ tasks = [], reports = [], facultyList = [], bat
 export function LeaveRequestsView({ items = [], batches = [], userRole, onRefresh, notifyToast }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState(null);
   const [saving, runLocked] = useSubmitLock();
   const [isRowBusy, runRowAction] = useRowActionLock();
   const idemKeyRef = useRef('');
@@ -865,9 +878,12 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
     });
   };
 
-  const handleReview = (row, decision) => {
-    const notes = window.prompt(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} leave for ${row.requester_name}? Optional note:`, '') ?? null;
-    if (notes === null) return undefined;
+  const handleReviewSubmit = event => {
+    event.preventDefault();
+    if (!reviewTarget) return undefined;
+    const { row, decision } = reviewTarget;
+    const form = new FormData(event.currentTarget);
+    const notes = String(form.get('review_notes') || '').trim();
     return runRowAction(`leave-${row.id}`, async () => {
       try {
         await api(`/leave-requests/${row.id}/review/`, {
@@ -875,6 +891,7 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
           body: JSON.stringify({ status: decision, review_notes: notes }),
         });
         notifyToast?.(`Leave ${decision.toLowerCase()}`, `Updated leave request #${row.id}.`);
+        setReviewTarget(null);
         await onRefresh?.();
       } catch (e) {
         notifyToast?.('Could not review', e.message, 'error');
@@ -922,8 +939,8 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
                 {row.review_notes && <small className="muted">Review note: {row.review_notes} ({row.reviewed_by_name})</small>}
                 {canDecide && (
                   <div className="dir-card-actions">
-                    <button type="button" className="btn btn-sm btn-outline-primary" disabled={isRowBusy(`leave-${row.id}`)} onClick={() => handleReview(row, 'APPROVED')}>Approve</button>
-                    <button type="button" className="btn btn-sm btn-outline-danger" disabled={isRowBusy(`leave-${row.id}`)} onClick={() => handleReview(row, 'REJECTED')}>Reject</button>
+                    <button type="button" className="btn btn-sm btn-outline-primary" disabled={isRowBusy(`leave-${row.id}`)} onClick={() => setReviewTarget({ row, decision: 'APPROVED' })}>Approve</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger" disabled={isRowBusy(`leave-${row.id}`)} onClick={() => setReviewTarget({ row, decision: 'REJECTED' })}>Reject</button>
                   </div>
                 )}
               </article>
@@ -934,25 +951,52 @@ export function LeaveRequestsView({ items = [], batches = [], userRole, onRefres
 
       {showModal && (
         <SwipeModalBackdrop onClose={() => setShowModal(false)}>
-          <form className="create-card" role="dialog" aria-modal="true" onSubmit={submitLeave}>
+          <form className="create-card" role="dialog" aria-modal="true" aria-labelledby="leave-modal-title" onSubmit={submitLeave}>
             <div className="d-flex justify-content-between align-items-start">
-              <div><p className="eyebrow">LEAVE APPLICATION</p><h2>Request leave</h2></div>
+              <div><p className="eyebrow">LEAVE APPLICATION</p><h2 id="leave-modal-title">Request leave</h2></div>
               <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setShowModal(false)}>Close</button>
             </div>
-            <label className="form-label mt-3">Batch (optional)</label>
-            <ThemedSelect name="batch" defaultValue="">
+            <label className="form-label mt-3" htmlFor="leave-batch">Batch (optional)</label>
+            <ThemedSelect id="leave-batch" name="batch" defaultValue="">
               <option value="">All my batches</option>
               {batches.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
             </ThemedSelect>
             <div className="row g-2">
-              <div className="col-sm-6"><label className="form-label mt-3">From date</label><input className="form-control" name="start_date" type="date" required /></div>
-              <div className="col-sm-6"><label className="form-label mt-3">To date</label><input className="form-control" name="end_date" type="date" required /></div>
+              <div className="col-sm-6"><label className="form-label mt-3" htmlFor="leave-start">From date</label><input id="leave-start" className="form-control" name="start_date" type="date" required /></div>
+              <div className="col-sm-6"><label className="form-label mt-3" htmlFor="leave-end">To date</label><input id="leave-end" className="form-control" name="end_date" type="date" required /></div>
             </div>
-            <label className="form-label mt-3">Reason</label>
-            <textarea className="form-control" name="reason" rows="3" required />
+            <label className="form-label mt-3" htmlFor="leave-reason">Reason</label>
+            <textarea id="leave-reason" className="form-control" name="reason" rows="3" required />
             <div className="d-flex justify-content-end gap-2 mt-4">
               <button type="button" className="btn btn-outline-secondary" onClick={() => setShowModal(false)}>Cancel</button>
               <button className="btn btn-primary" disabled={saving}>{saving ? 'Submitting...' : 'Submit request'}</button>
+            </div>
+          </form>
+        </SwipeModalBackdrop>
+      )}
+      {reviewTarget && (
+        <SwipeModalBackdrop onClose={() => setReviewTarget(null)}>
+          <form className="create-card confirm-modal-card" role="dialog" aria-modal="true" aria-labelledby="leave-review-title" onSubmit={handleReviewSubmit}>
+            <div className="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <p className="eyebrow">LEAVE REVIEW</p>
+                <h2 id="leave-review-title">
+                  {reviewTarget.decision === 'APPROVED' ? 'Approve leave' : 'Reject leave'} — {reviewTarget.row.requester_name}
+                </h2>
+              </div>
+              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setReviewTarget(null)}>Close</button>
+            </div>
+            <label className="form-label mt-3" htmlFor="leave-review-notes">Review note (optional)</label>
+            <textarea id="leave-review-notes" className="form-control" name="review_notes" rows="2" placeholder="Optional note for applicant..." />
+            <div className="d-flex justify-content-end gap-2 mt-4">
+              <button type="button" className="btn btn-outline-secondary" onClick={() => setReviewTarget(null)}>Cancel</button>
+              <button
+                type="submit"
+                className={`btn ${reviewTarget.decision === 'REJECTED' ? 'btn-danger' : 'btn-primary'}`}
+                disabled={isRowBusy(`leave-${reviewTarget.row.id}`)}
+              >
+                {reviewTarget.decision === 'APPROVED' ? 'Confirm approval' : 'Confirm rejection'}
+              </button>
             </div>
           </form>
         </SwipeModalBackdrop>

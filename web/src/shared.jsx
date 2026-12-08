@@ -316,6 +316,22 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
     };
   }, [value, tabs.map(t => `${t.value}:${t.count ?? ''}`).join('|')]);
 
+  function handleTabKeyDown(event, index) {
+    if (!tabs.length) return;
+    let nextIdx = -1;
+    if (event.key === 'ArrowRight') nextIdx = (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx < 0) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIdx];
+    if (nextTab) {
+      onChange(nextTab.value);
+      requestAnimationFrame(() => btnRefs.current[nextTab.value]?.focus());
+    }
+  }
+
   return (
     <div ref={wrapRef} className="ses-tabs" role="tablist" aria-label={ariaLabel}>
       {indicator.ready && (
@@ -329,7 +345,7 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
           }}
         />
       )}
-      {tabs.map(tab => {
+      {tabs.map((tab, index) => {
         const active = tab.value === value;
         return (
           <button
@@ -337,9 +353,11 @@ export const AnimatedTabs = React.memo(function AnimatedTabs({ ariaLabel, tabs, 
             ref={el => { if (el) btnRefs.current[tab.value] = el; else delete btnRefs.current[tab.value]; }}
             type="button"
             role="tab"
+            tabIndex={active ? 0 : -1}
             aria-selected={active}
             className={`ses-tab ${active ? 'active' : ''}`}
             onClick={() => onChange(tab.value)}
+            onKeyDown={event => handleTabKeyDown(event, index)}
           >
             {tab.icon && <AppIcon name={tab.icon} size={14} />}
             <span>{tab.label}</span>
@@ -929,13 +947,16 @@ export function useDismissOnOutsideClick(ref, open, onClose, extraRef = null) {
       onClose();
     };
     const handleKeyDown = event => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [open, ref, extraRef, onClose]);
 }
@@ -1453,10 +1474,96 @@ export function CalendarDateFilter({ value, onChange, dates = [], ariaLabel = 'F
 }
 
 
+const MODAL_OVERLAY_SELECTOR = '.modal-backdrop-custom, .crop-modal-backdrop, .camera-modal-backdrop, .offline-gate, .app-lock-backdrop';
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  const candidates = container.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  return Array.from(candidates).filter(el => {
+    if (el.closest('.form-dropdown-native')) return false;
+    const style = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    return true;
+  });
+}
+
+function useDialogFocusTrap(containerRef, active, onEscape) {
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
+
+  useEffect(() => {
+    if (!active || typeof document === 'undefined') return undefined;
+    const container = containerRef.current;
+    if (!container) return undefined;
+
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialogNode = container.querySelector('[role="dialog"], [role="alertdialog"]') || container.firstElementChild || container;
+
+    if (!container.contains(document.activeElement)) {
+      const focusable = getFocusableElements(container);
+      const initialTarget = focusable[0] || dialogNode;
+      if (initialTarget === dialogNode && !dialogNode.hasAttribute('tabindex')) {
+        dialogNode.setAttribute('tabindex', '-1');
+      }
+      requestAnimationFrame(() => {
+        if (container.isConnected && !container.contains(document.activeElement)) {
+          initialTarget?.focus?.({ preventScroll: true });
+        }
+      });
+    }
+
+    const handleKeyDown = event => {
+      if (event.key !== 'Escape' && event.key !== 'Tab') return;
+      const overlays = Array.from(document.querySelectorAll(MODAL_OVERLAY_SELECTOR));
+      if (overlays.length && overlays[overlays.length - 1] !== container) return;
+
+      if (event.key === 'Escape') {
+        if (event.defaultPrevented || !onEscapeRef.current) return;
+        event.preventDefault();
+        onEscapeRef.current();
+        return;
+      }
+
+      const focusable = getFocusableElements(container);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialogNode?.focus?.();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !container.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !container.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && previouslyFocused.isConnected && typeof previouslyFocused.focus === 'function') {
+        const remaining = document.querySelectorAll(MODAL_OVERLAY_SELECTOR);
+        if (remaining.length === 0) {
+          requestAnimationFrame(() => previouslyFocused.focus({ preventScroll: true }));
+        }
+      }
+    };
+  }, [active, containerRef]);
+}
+
 export function SwipeModalBackdrop({ className = 'modal-backdrop-custom', role, onClose, children }) {
   const backdropRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+
+  useDialogFocusTrap(backdropRef, true, () => closeRef.current?.());
 
   useEffect(() => {
     const backdrop = backdropRef.current;
@@ -1713,7 +1820,7 @@ export function useFloatingMenuStyle(open, triggerRef, menuRef) {
   });
 }
 
-export function ThemedSelect({ name, value, defaultValue, onChange, required = false, multiple = false, disabled = false, children }) {
+export function ThemedSelect({ id, name, value, defaultValue, onChange, required = false, multiple = false, disabled = false, children }) {
   const [open, setOpen] = useState(false);
   const [localValue, setLocalValue] = useState(() => multiple ? (Array.isArray(defaultValue) ? defaultValue.map(String) : []) : String(defaultValue ?? ''));
   const wrapperRef = useRef(null);
@@ -1822,6 +1929,7 @@ export function ThemedSelect({ name, value, defaultValue, onChange, required = f
     {name && <select className="form-dropdown-native" name={name} multiple={multiple} value={multiple ? selectedValues : selectedValues[0]} onChange={() => {}} aria-hidden="true" tabIndex={-1}>{options}</select>}
     <button
       ref={triggerRef}
+      id={id}
       type="button"
       className={`form-select form-dropdown-trigger ${hasSelection ? '' : 'placeholder'}`}
       aria-label={placeholderOption?.props.children || name || 'Select an option'}
@@ -1850,7 +1958,7 @@ export function validateFormDropdowns(form, setError) {
   return false;
 }
 
-export function DepartmentSelect({ value, options }) {
+export function DepartmentSelect({ id, value, options }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(value || '');
   const wrapperRef = useRef(null);
@@ -1902,7 +2010,7 @@ export function DepartmentSelect({ value, options }) {
     }}
   >
     <input type="hidden" name="department" value={selected} />
-    <button ref={triggerRef} type="button" className="crumb-select department-select" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>{selected || 'Select department'}</button>
+    <button ref={triggerRef} id={id} type="button" className="crumb-select department-select" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>{selected || 'Select department'}</button>
     {menuNode && typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode}
   </div>;
 }
@@ -1933,13 +2041,16 @@ export function cardActionProps(enabled, isSelected, onToggle, collapsedTitle = 
 
 /** Mobile-app-style full-screen offline prompt when internet connectivity drops. */
 export function OfflineAppGate({ pwa, canContinueOffline = false }) {
-  if (!pwa?.isOffline || pwa?.offlineDismissed) return null;
+  const gateRef = useRef(null);
+  const open = Boolean(pwa?.isOffline && !pwa?.offlineDismissed);
+  useDialogFocusTrap(gateRef, open);
+  if (!open) return null;
   const allowReadOnly = canContinueOffline || Boolean(pwa?.offlineSnapshotAt);
   const savedLabel = pwa?.offlineSnapshotAt
     ? new Date(pwa.offlineSnapshotAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
     : '';
   return (
-    <div className="offline-gate" role="dialog" aria-modal="true" aria-labelledby="offline-gate-title">
+    <div ref={gateRef} className="offline-gate" role="dialog" aria-modal="true" aria-labelledby="offline-gate-title">
       <section className="offline-gate-card">
         <div className="offline-pulse-badge" aria-hidden="true">
           <AppIcon name="wifiOff" size={30} />
@@ -2105,8 +2216,10 @@ export function AppLockOverlay({ user, open, onUnlocked, onLogout }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const lockRef = useRef(null);
   const cfg = open && user?.id ? readAppLockConfig(user.id) : null;
   const hasBiometric = Boolean(cfg?.biometricId);
+  useDialogFocusTrap(lockRef, Boolean(open && user?.id && cfg?.pinHash));
 
   useEffect(() => {
     if (!open) {
@@ -2191,10 +2304,10 @@ export function AppLockOverlay({ user, open, onUnlocked, onLogout }) {
   const initials = (user?.display_name || user?.username || 'U')[0]?.toUpperCase() || 'U';
 
   return (
-    <div className="app-lock-backdrop" role="dialog" aria-modal="true" aria-labelledby="app-lock-title">
+    <div ref={lockRef} className="app-lock-backdrop" role="dialog" aria-modal="true" aria-labelledby="app-lock-title">
       <section className="app-lock-card">
         <div className="app-lock-head">
-          <span className={`avatar avatar-${(user?.role || '').toLowerCase()}`} style={{ width: 50, height: 50, fontSize: 18 }}>
+          <span className={`avatar avatar-lock avatar-${(user?.role || '').toLowerCase()}`}>
             {user?.profile_picture ? <img src={user.profile_picture} alt="" /> : initials}
           </span>
           <p className="eyebrow mt-2 mb-1">MIT-ERP QUICK UNLOCK</p>
@@ -2845,6 +2958,138 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
+let confirmListener = null;
+
+/** Accessible in-app confirmation modal replacing native window.confirm() / window.prompt() dialogs. */
+export function ConfirmModal({
+  open,
+  title = 'Confirm action',
+  message = '',
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'danger',
+  promptLabel = '',
+  promptDefaultValue = '',
+  promptPlaceholder = '',
+  onConfirm,
+  onCancel,
+}) {
+  const [inputValue, setInputValue] = useState(promptDefaultValue);
+  useEffect(() => {
+    if (open) setInputValue(promptDefaultValue);
+  }, [open, promptDefaultValue]);
+
+  if (!open) return null;
+  const hasPrompt = Boolean(promptLabel);
+  return (
+    <SwipeModalBackdrop onClose={onCancel}>
+      <form
+        className="create-card confirm-modal-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-modal-title"
+        aria-describedby={message ? 'confirm-modal-desc' : undefined}
+        onSubmit={e => {
+          e.preventDefault();
+          onConfirm?.(hasPrompt ? inputValue : true);
+        }}
+      >
+        <div className="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <p className="eyebrow">{tone === 'danger' ? 'CONFIRMATION REQUIRED' : 'CONFIRM ACTION'}</p>
+            <h2 id="confirm-modal-title">{title}</h2>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon"
+            aria-label="Close"
+            title="Close"
+            onClick={onCancel}
+          >
+            <AppIcon name="close" size={15} />
+            <span className="mobile-btn-label">Close</span>
+          </button>
+        </div>
+        {message && <p id="confirm-modal-desc" className="confirm-modal-message">{message}</p>}
+        {hasPrompt && (
+          <>
+            <label className="form-label mt-3" htmlFor="confirm-modal-input">{promptLabel}</label>
+            <input
+              id="confirm-modal-input"
+              className="form-control"
+              value={inputValue}
+              placeholder={promptPlaceholder}
+              onChange={e => setInputValue(e.target.value)}
+            />
+          </>
+        )}
+        <div className="d-flex justify-content-end gap-2 mt-4 flex-wrap">
+          <button type="button" className="btn btn-outline-secondary" onClick={onCancel}>{cancelLabel}</button>
+          <button type="submit" className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}>{confirmLabel}</button>
+        </div>
+      </form>
+    </SwipeModalBackdrop>
+  );
+}
+
+/** Host mounted once in App.jsx to serve confirmDialog() requests across views. */
+export function ConfirmDialogHost() {
+  const [request, setRequest] = useState(null);
+
+  useEffect(() => {
+    confirmListener = next => setRequest(next);
+    return () => {
+      if (confirmListener) confirmListener = null;
+    };
+  }, []);
+
+  if (!request) return null;
+  const finish = value => {
+    const resolve = request.resolve;
+    setRequest(null);
+    resolve(value);
+  };
+  return (
+    <ConfirmModal
+      open
+      title={request.title}
+      message={request.message}
+      confirmLabel={request.confirmLabel}
+      cancelLabel={request.cancelLabel}
+      tone={request.tone}
+      promptLabel={request.promptLabel}
+      promptDefaultValue={request.promptDefaultValue}
+      promptPlaceholder={request.promptPlaceholder}
+      onConfirm={val => finish(request.promptLabel ? val : true)}
+      onCancel={() => finish(request.promptLabel ? null : false)}
+    />
+  );
+}
+
+/** Request user confirmation via an accessible in-app modal (with fallback outside mounted UI). */
+export function confirmDialog(options) {
+  const normalized = typeof options === 'string' ? { message: options } : (options || {});
+  if (confirmListener) {
+    return new Promise(resolve => {
+      confirmListener({
+        title: normalized.title || 'Confirm action',
+        message: normalized.message || '',
+        confirmLabel: normalized.confirmLabel || 'Confirm',
+        cancelLabel: normalized.cancelLabel || 'Cancel',
+        tone: normalized.tone || 'danger',
+        promptLabel: normalized.promptLabel || '',
+        promptDefaultValue: normalized.promptDefaultValue || '',
+        promptPlaceholder: normalized.promptPlaceholder || '',
+        resolve,
+      });
+    });
+  }
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    return Promise.resolve(window.confirm(normalized.message || normalized.title || 'Are you sure?'));
+  }
+  return Promise.resolve(false);
+}
+
 /** Open a clean printable document window for receipts or completion certificates. */
 export function openPrintDocument({ title, htmlBody }) {
   if (typeof window === 'undefined') return false;
@@ -2852,7 +3097,7 @@ export function openPrintDocument({ title, htmlBody }) {
   if (!win) return false;
   win.document.open();
   win.document.write(`<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(title)}</title><style>
-    body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;margin:0;padding:28px;color:#1d1e20;background:#fff}
+    body{font-family:'Inter','Manrope',system-ui,sans-serif;margin:0;padding:28px;color:#1d1e20;background:#fff}
     .doc-shell{max-width:740px;margin:0 auto;border:1px solid #e5e1da;border-radius:14px;padding:32px}
     .doc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:18px;border-bottom:2px solid #ec6502}
     .doc-brand{font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#c25202;font-weight:800;margin:0 0 6px}

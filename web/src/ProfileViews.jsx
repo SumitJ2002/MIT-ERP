@@ -444,8 +444,9 @@ function AppLockSettingsImpl({ user, notifyToast, onLockNow }) {
         <form onSubmit={savePin} className="credential-edit-form mt-3">
           <div className="row g-2">
             <div className="col-sm-6">
-              <label className="form-label">4-digit PIN</label>
+              <label className="form-label" htmlFor="quick-pin-input">4-digit PIN</label>
               <input
+                id="quick-pin-input"
                 className="form-control"
                 type="password"
                 inputMode="numeric"
@@ -458,8 +459,9 @@ function AppLockSettingsImpl({ user, notifyToast, onLockNow }) {
               />
             </div>
             <div className="col-sm-6">
-              <label className="form-label">Confirm 4-digit PIN</label>
+              <label className="form-label" htmlFor="quick-pin-confirm">Confirm 4-digit PIN</label>
               <input
+                id="quick-pin-confirm"
                 className="form-control"
                 type="password"
                 inputMode="numeric"
