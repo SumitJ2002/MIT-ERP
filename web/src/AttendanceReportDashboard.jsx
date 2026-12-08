@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   ATTENDANCE_META,
   AnimatedTabs,
@@ -383,6 +384,32 @@ function AttendanceReportDashboard({ items = [], batches = [], sessions = [], us
           </button>
         </div>
       </div>
+
+      <FilterChipsBar
+        chips={buildScopeFilterChips({
+          period,
+          setPeriod,
+          selectedDepartment,
+          setSelectedDepartment,
+          selectedFaculty,
+          setSelectedFaculty,
+          selectedBatch,
+          setSelectedBatch,
+          batchOptions: ctx.filteredBatchOptions,
+          selectedModule,
+          setSelectedModule,
+          selectedStudent,
+          setSelectedStudent,
+        })}
+        onClearAll={() => {
+          setPeriod('ALL');
+          setSelectedDepartment('ALL');
+          setSelectedFaculty('ALL');
+          setSelectedBatch('ALL');
+          setSelectedModule('ALL');
+          setSelectedStudent('ALL');
+        }}
+      />
 
       <div className="att-kpi-grid">
         <button

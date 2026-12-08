@@ -1515,7 +1515,7 @@ function getFocusableElements(container) {
   });
 }
 
-function useDialogFocusTrap(containerRef, active, onEscape) {
+export function useDialogFocusTrap(containerRef, active, onEscape) {
   const onEscapeRef = useRef(onEscape);
   onEscapeRef.current = onEscape;
 
@@ -1584,10 +1584,11 @@ function useDialogFocusTrap(containerRef, active, onEscape) {
   }, [active, containerRef]);
 }
 
-export function SwipeModalBackdrop({ className = 'modal-backdrop-custom', role, onClose, children }) {
+export function SwipeModalBackdrop({ className = 'modal-backdrop-custom', variant = 'modal', role, onClose, children }) {
   const backdropRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const resolvedClassName = `${className}${variant === 'drawer' ? ' is-drawer' : ''}`;
 
   useDialogFocusTrap(backdropRef, true, () => closeRef.current?.());
 
@@ -1758,7 +1759,7 @@ export function SwipeModalBackdrop({ className = 'modal-backdrop-custom', role, 
   return (
     <div
       ref={backdropRef}
-      className={className}
+      className={resolvedClassName}
       role={role}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose?.(); }}
     >

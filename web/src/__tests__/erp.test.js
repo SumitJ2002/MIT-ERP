@@ -8,6 +8,7 @@ import { urlBase64ToUint8Array } from '../pwa.js';
 import { api, clearOfflineStorageCache, createIdempotencyKey, invalidateApiCache, readApiCache, writeApiCache } from '../api.js';
 import { disableAppLock, enablePinLock, isAppLockEnabled, verifyPinLock } from '../appLock.js';
 import { rafSchedule, throttle } from '../timing.js';
+import { buildScopeFilterChips, filterCommandItems } from '../UiPatterns.jsx';
 import {
   THEME_OPTIONS,
   buildAutoBatchName,
@@ -336,5 +337,34 @@ describe('theme preference helpers', () => {
     expect(getNextRadioIndex(0, 'ArrowLeft', 3)).toBe(2);
     expect(getNextRadioIndex(1, 'Home', 3)).toBe(0);
     expect(getNextRadioIndex(1, 'End', 3)).toBe(2);
+  });
+});
+
+describe('UI pattern helpers (Command Palette & Filter Chips)', () => {
+  it('filters command palette entries across label, group, hint, and keywords', () => {
+    const sample = [
+      { id: '1', group: 'Navigation', label: 'Students', hint: 'Open workspace', keywords: 'admissions' },
+      { id: '2', group: 'Quick Actions', label: 'Add new student', hint: '3-step wizard', keywords: 'create enroll' },
+      { id: '3', group: 'Appearance', label: 'Theme: Dark', hint: 'Dark mode', keywords: 'color' },
+    ];
+    expect(filterCommandItems(sample, '')).toHaveLength(3);
+    expect(filterCommandItems(sample, 'dark theme').map(i => i.id)).toEqual(['3']);
+    expect(filterCommandItems(sample, 'student wizard').map(i => i.id)).toEqual(['2']);
+  });
+
+  it('builds uniform removable filter chips and triggers reset callbacks', () => {
+    let dept = 'Computer Science';
+    let search = 'riya';
+    const chips = buildScopeFilterChips({
+      search,
+      setSearch: val => { search = val; },
+      selectedDepartment: dept,
+      setSelectedDepartment: val => { dept = val; },
+    });
+    expect(chips.map(c => c.key)).toEqual(['search', 'dept']);
+    chips[0].onRemove();
+    chips[1].onRemove();
+    expect(search).toBe('');
+    expect(dept).toBe('ALL');
   });
 });

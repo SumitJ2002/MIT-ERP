@@ -24,7 +24,7 @@ export function BatchDetailModal({
   if (!selectedBatch) return null;
   const canEdit = ['ADMIN', 'STAFF', 'FACULTY'].includes(userRole);
   return (
-    <SwipeModalBackdrop onClose={onClose}>
+    <SwipeModalBackdrop variant="drawer" onClose={onClose}>
       <section className="create-card" role="dialog" aria-modal="true" aria-labelledby="batch-detail-title">
         <div className="d-flex justify-content-between align-items-start gap-2">
           <div>
@@ -145,7 +145,7 @@ export function StudentDetailModal({
   const aggregateStatusMeta = getFeeStatusMeta(aggregateStatus);
 
   return (
-    <SwipeModalBackdrop onClose={onClose}>
+    <SwipeModalBackdrop variant="drawer" onClose={onClose}>
       <section className="create-card create-card-scroll" role="dialog" aria-modal="true" aria-labelledby="student-detail-title">
         <div className="d-flex justify-content-between align-items-start gap-2">
           <div className="d-flex align-items-center gap-3">

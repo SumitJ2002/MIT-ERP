@@ -3,6 +3,7 @@ import { api, clearOfflineStorageCache, createIdempotencyKey, fetchPaginatedPage
 import { isAppLockEnabled } from './appLock';
 import { usePwa } from './pwa';
 import { throttle, useDebouncedCallback, useRafThrottle } from './timing';
+import { CommandPaletteModal, validateWizardStepFields } from './UiPatterns';
 import {
   ATTENDANCE_META,
   AnimatedTabs,
@@ -21,6 +22,7 @@ import {
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   SwipeModalBackdrop,
+  THEME_OPTIONS,
   ThemeMenuButton,
   ThemeSegmentedControl,
   ThemedSelect,
@@ -150,7 +152,8 @@ function detectRouteNotFound() {
 }
 
 export default function App() {
-  useThemePreference();
+  const { setPreference: setThemePreference } = useThemePreference();
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [authenticated, setAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
@@ -197,6 +200,10 @@ export default function App() {
   const [profileSaving, setProfileSaving] = useState(false);
   const [credentialSaving, setCredentialSaving] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [studentWizardStep, setStudentWizardStep] = useState(1);
+  const stuStep1Ref = useRef(null);
+  const stuStep2Ref = useRef(null);
+  const stuStep3Ref = useRef(null);
   const [editingStudent, setEditingStudent] = useState(null);
   const [editingStudentEnrollments, setEditingStudentEnrollments] = useState([]);
   const [studentFormTargetEnrollmentId, setStudentFormTargetEnrollmentId] = useState('');
@@ -361,6 +368,7 @@ export default function App() {
       || showFacultyForm
       || showStaffForm
       || showRecordForm
+      || commandPaletteOpen
       || mobileSidebarOpen
       || workspaceMenuOpen
     ),
@@ -391,6 +399,18 @@ export default function App() {
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [mobileSidebarOpen]);
+
+  useEffect(() => {
+    if (!authenticated || appLocked) return undefined;
+    const onKeyDown = event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandPaletteOpen(open => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authenticated, appLocked]);
 
   function rememberCredentials(credentials) {
     const entry = { ...credentials, id: randomId() };
@@ -1345,6 +1365,7 @@ export default function App() {
       syncStudentFeeFromEnrollment({ id: student?.fee_summary?.enrollment_id || '', fee_summary: student?.fee_summary });
     }
     setError('');
+    setStudentWizardStep(1);
     setShowCreate(true);
     try {
       const requests = [fetchAllPages('/departments/'), fetchAllPages('/courses/'), fetchAllPages('/modules/'), fetchAllPages('/module-packages/')];
@@ -1379,6 +1400,25 @@ export default function App() {
   async function saveStudent(event) {
     event.preventDefault(); setError('');
     const formEl = event.currentTarget;
+    for (const [stepNum, stepRef] of [[1, stuStep1Ref], [2, stuStep2Ref], [3, stuStep3Ref]]) {
+      const node = stepRef.current;
+      if (!node) continue;
+      const controls = Array.from(node.querySelectorAll('input, select, textarea'));
+      const invalidCtrl = controls.find(ctrl => !ctrl.disabled && ctrl.type !== 'hidden' && typeof ctrl.checkValidity === 'function' && !ctrl.checkValidity());
+      if (invalidCtrl) {
+        if (studentWizardStep !== stepNum) {
+          setStudentWizardStep(stepNum);
+          setTimeout(() => {
+            invalidCtrl.reportValidity?.();
+            invalidCtrl.focus?.();
+          }, 0);
+        } else {
+          invalidCtrl.reportValidity?.();
+          invalidCtrl.focus?.();
+        }
+        return;
+      }
+    }
     if (!validateFormDropdowns(formEl, setError)) return;
     await runLockedAction(async () => {
       const data = Object.fromEntries(new FormData(formEl));
@@ -1714,10 +1754,39 @@ export default function App() {
     });
   }
 
+  async function bulkArchiveStudents(studentRows = [], onDone) {
+    if (!Array.isArray(studentRows) || studentRows.length === 0) return;
+    const confirmed = await confirmDialog({
+      title: `Archive ${studentRows.length} student${studentRows.length === 1 ? '' : 's'}`,
+      message: `Move ${studentRows.length} selected student profile${studentRows.length === 1 ? '' : 's'} to the archive? Their admission numbers stay reserved.`,
+      confirmLabel: `Archive (${studentRows.length})`,
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setError('');
+    await runLockedAction(async () => {
+      try {
+        await Promise.all(studentRows.map(s => api(`/students/${s.id}/`, { method: 'DELETE' })));
+        const [result, enrResult, feeResult, payResult] = await Promise.all([
+          fetchAllPages('/students/', { force: true }),
+          fetchAllPages('/enrollments/', { force: true }),
+          fetchAllPages('/fee-records/', { force: true }),
+          fetchAllPages('/payments/', { force: true }),
+        ]);
+        setItems(visibleStudentRecords(result, false));
+        setStudentEnrollments(enrResult);
+        setPaymentsItems(payResult);
+        setLookups(current => ({ ...current, 'fee-records': feeResult }));
+        onDone?.();
+        notifyToast('Students archived', `${studentRows.length} student${studentRows.length === 1 ? '' : 's'} moved to the archive.`);
+      } catch (e) { setError(e.message); }
+    });
+  }
+
   async function openRecordForm(kindOverride = null, presetBatchId = '') {
-    const targetKind = section === 'Batches & Sessions'
-      ? (typeof kindOverride === 'string' ? kindOverride : (batchesViewMode === 'sessions' ? 'session' : 'batch'))
-      : (kindOverride === 'payment' ? 'payment' : null);
+    const targetKind = typeof kindOverride === 'string'
+      ? kindOverride
+      : (section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'session' : 'batch') : null);
     const formSection = section === 'Batches & Sessions'
       ? (targetKind === 'session' ? 'Sessions' : 'Batches')
       : (targetKind === 'payment' ? 'Payments' : section);
@@ -2363,6 +2432,17 @@ export default function App() {
             <span className="header-cred-count">{issuedCredentials.length}</span>
           </button>
         )}
+        <button
+          type="button"
+          className="header-cmd-btn"
+          onClick={() => setCommandPaletteOpen(true)}
+          aria-label="Open quick command palette"
+          title="Quick jump & actions (Ctrl+K)"
+        >
+          <AppIcon name="search" size={15} />
+          <span className="header-cmd-label">Quick jump</span>
+          <kbd className="header-cmd-kbd">⌘K</kbd>
+        </button>
         <ThemeMenuButton />
         <button type="button" className="account-profile-button" aria-label="Open account profile" onClick={() => navigateToSection('My Profile')}><span className={`avatar avatar-${(user?.role || '').toLowerCase()}`}>{user?.profile_picture ? <img src={user.profile_picture} alt="" loading="lazy" decoding="async" /> : (user?.display_name || user?.username || user?.email || 'U')[0]?.toUpperCase() || 'U'}</span><span className="account-profile-copy"><span className="d-flex align-items-center gap-2"><strong>{user?.display_name || user?.username || 'Account'}</strong>{user?.role && <RoleBadge role={user.role} />}</span><small>{user?.email || ''}</small></span></button>
       </div>
@@ -2400,7 +2480,7 @@ export default function App() {
     </div>
     {section === 'My Profile' ? <Suspense fallback={<RecordsSkeleton />}><ProfilePage user={user} onSave={saveProfile} saving={profileSaving} onLogout={logout} /><AppearanceSettings /><PushNotificationSettings pwa={pwa} user={user} notifyToast={notifyToast} /><AppLockSettings user={user} notifyToast={notifyToast} onLockNow={() => setAppLocked(true)} />{['STUDENT', 'FACULTY', 'STAFF'].includes(user?.role) && <CredentialsSettings user={user} onSave={saveCredentials} saving={credentialSaving} />}</Suspense> : section === 'Overview' ? <Suspense fallback={<RecordsSkeleton />}><OverviewDashboard user={user} data={overviewData} visibleSections={visibleSections} pwa={pwa} onNavigate={navigateToSection} onAddStudent={() => openStudentForm()} onSelectSession={openSessionModal} /></Suspense>
       : section === 'Account Credentials' && isManager ? <Suspense fallback={<RecordsSkeleton />}><CredentialsPage credentials={issuedCredentials} onClear={clearCredentials} /></Suspense>
-      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Notices & Events' ? 'Institute notices & events' : section === 'Courses' ? (coursesViewMode === 'syllabus' ? 'Course syllabus tracker' : coursesViewMode === 'assessments' ? 'Exams, assessments & grading' : 'Courses directory') : section === 'Faculty' ? (facultyViewMode === 'operations' ? 'Faculty tasks & reports' : 'Faculty directory') : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Audit Logs' ? 'System audit & access logs' : section === 'Managing Staff' ? 'Managing staff directory' : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : studentsViewMode === 'enquiries' ? 'Pre-admission enquiries & leads' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'leave' ? 'Student & faculty leave requests' : effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Audit Logs' ? 'Your activity separated from managing staff, faculty, student, and system access logs' : section === 'Notices & Events' ? 'Broadcast announcements, exam schedules, workshops, and institute holidays' : section === 'Courses' && coursesViewMode === 'syllabus' ? 'Track module syllabus topics and batch completion progress' : section === 'Courses' && coursesViewMode === 'assessments' ? 'Schedule exams, record student marks, and check certificate eligibility' : section === 'Faculty' && facultyViewMode === 'operations' ? 'Assign faculty operational tasks and review weekly / monthly reports' : section === 'Managing Staff' ? 'Operational staff with full admission, batch, fee & directory access (no Audit Logs)' : section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Students' && studentsViewMode === 'enquiries' ? 'Track counselling leads, schedule follow-ups, and admit into student records' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Print receipts or reverse entries' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'leave' ? 'Submit and review absence or leave requests with automatic attendance sync' : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={isManager ? [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }, { value: 'enquiries', label: `Enquiries (${enquiriesItems.length})`, icon: 'mail' }] : [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Faculty' && <AnimatedTabs ariaLabel="Faculty view" value={facultyViewMode} onChange={v => { setFacultyViewMode(v); pushNavHistory({ facultyViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Faculty' }, { value: 'operations', label: 'Tasks & Reports', icon: 'calendar' }]} />}{section === 'Courses' && <AnimatedTabs ariaLabel="Courses view" value={coursesViewMode} onChange={v => { setCoursesViewMode(v); pushNavHistory({ coursesViewMode: v }); }} tabs={[{ value: 'courses', label: 'Courses', icon: 'Courses' }, { value: 'syllabus', label: 'Syllabus tracker', icon: 'Modules' }, { value: 'assessments', label: 'Exams & Marks', icon: 'award' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }, { value: 'leave', label: 'Leave requests', icon: 'mail' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' ? `${enquiriesItems.length} LEAD${enquiriesItems.length === 1 ? '' : 'S'}` : section === 'Faculty' && facultyViewMode === 'operations' ? `${facultyTasks.length + facultyReports.length} ITEMS` : section === 'Courses' && coursesViewMode === 'syllabus' ? `${syllabusTopics.length} TOPICS` : section === 'Courses' && coursesViewMode === 'assessments' ? `${courseAssessments.length} EXAMS` : section === 'Attendance' && effectiveAttendanceView === 'leave' ? `${leaveRequests.length} REQUEST${leaveRequests.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : section === 'Audit Logs' && auditPager.count ? `${auditPager.count} LOGS` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : <Suspense fallback={<RecordsSkeleton />}>{section === 'Audit Logs' ? <AuditLogsView items={items} onRefresh={() => loadAuditPage(auditPager.page, { force: true })} serverPagination={{ page: auditPager.page, count: auditPager.count, pageSize: 50, loading: auditPager.loading, onPageChange: p => loadAuditPage(p) }} /> : section === 'Notices & Events' ? <AnnouncementsView items={items} batches={announcementsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/announcements/', { force: true }); setItems(fresh); }} /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={isManager} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' && isManager ? <div key="stu-enq-mode" className="ses-tab-panel"><EnquiriesView items={enquiriesItems} departments={lookups.departments} courses={lookups.courses} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/enquiries/', { force: true }); setEnquiriesItems(fresh); }} onConvertToStudent={enq => openStudentForm(null, { enquiry: enq })} /></div> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Faculty' && facultyViewMode === 'operations' ? <div key="fac-ops-mode" className="ses-tab-panel"><FacultyOpsView tasks={facultyTasks} reports={facultyReports} facultyList={items} batches={facultyOpsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [t, r] = await Promise.all([fetchAllPages('/faculty-tasks/', { force: true }), fetchAllPages('/faculty-reports/', { force: true })]); setFacultyTasks(t); setFacultyReports(r); }} /></div> : section === 'Courses' && coursesViewMode === 'syllabus' ? <div key="crs-syl-mode" className="ses-tab-panel"><CourseSyllabusView courses={items} topics={syllabusTopics} progress={syllabusProgress} batches={courseBatches} canEditProgress={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} isManager={isManager} notifyToast={notifyToast} onRefresh={async () => { const [t, p] = await Promise.all([fetchAllPages('/syllabus-topics/', { force: true }), fetchAllPages('/syllabus-progress/', { force: true })]); setSyllabusTopics(t); setSyllabusProgress(p); }} /></div> : section === 'Courses' && coursesViewMode === 'assessments' ? <div key="crs-exam-mode" className="ses-tab-panel"><ExamsAssessmentsView courses={items} modules={courseModulesLookup} batches={courseBatches} students={courseStudentsLookup} assessments={courseAssessments} scores={courseScores} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} notifyToast={notifyToast} onRefresh={async () => { const [a, s] = await Promise.all([fetchAllPages('/assessments/', { force: true }), fetchAllPages('/assessment-scores/', { force: true })]); setCourseAssessments(a); setCourseScores(s); }} /></div> : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onReversePayment={reversePaymentRecord} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && effectiveAttendanceView === 'leave' ? <div key="att-leave" className="ses-tab-panel"><LeaveRequestsView items={leaveRequests} batches={attendanceBatches} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [l, a] = await Promise.all([fetchAllPages('/leave-requests/', { force: true }), fetchAllPages('/attendance/', { force: true })]); setLeaveRequests(l); setItems(a); }} /></div> : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small></div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={isManager} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Managing Staff' ? <ManagingStaffView items={items} onIssueCredentials={row => issueCredentials('Managing Staff', row)} onEditStaff={openStaffForm} onToggleActive={setStaffActive} onDeleteStaff={row => deleteRecord('Managing Staff', row)} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={isManager} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={isManager} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={isManager} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} canDelete={isManager} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} {...cardActionProps(section === 'Batches' || section === 'Students', false, section === 'Batches' ? () => setSelectedBatch(row) : () => setSelectedStudentDetail(row), section === 'Batches' ? 'Click to view batch details' : 'Click to view student details')}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-xs avatar-faculty">{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-xs avatar-student">{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</Suspense>}</section>}
+      : <section className="panel records-panel"><div className="table-toolbar"><div><h3>{section === 'Modules' ? 'Course modules & packages' : section === 'Notices & Events' ? 'Institute notices & events' : section === 'Courses' ? (coursesViewMode === 'syllabus' ? 'Course syllabus tracker' : coursesViewMode === 'assessments' ? 'Exams, assessments & grading' : 'Courses directory') : section === 'Faculty' ? (facultyViewMode === 'operations' ? 'Faculty tasks & reports' : 'Faculty directory') : section === 'Fees' ? (feesViewMode === 'transactions' ? 'Payment transactions' : 'Fees by department & student') : section === 'Audit Logs' ? 'System audit & access logs' : section === 'Managing Staff' ? 'Managing staff directory' : section === 'Students' ? (studentStatusFilter === 'ARCHIVED' ? 'Archived students' : studentsViewMode === 'enrollments' ? 'Enrollments by department' : studentsViewMode === 'enquiries' ? 'Pre-admission enquiries & leads' : 'Students directory') : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Sessions by department & batch' : 'Batches by department') : section === 'Attendance' ? (effectiveAttendanceView === 'leave' ? 'Student & faculty leave requests' : effectiveAttendanceView === 'calendar' ? 'Attendance calendar by batch' : 'Batch attendance registers') : `${section} directory`}</h3><p>{section === 'Audit Logs' ? 'Your activity separated from managing staff, faculty, student, and system access logs' : section === 'Notices & Events' ? 'Broadcast announcements, exam schedules, workshops, and institute holidays' : section === 'Courses' && coursesViewMode === 'syllabus' ? 'Track module syllabus topics and batch completion progress' : section === 'Courses' && coursesViewMode === 'assessments' ? 'Schedule exams, record student marks, and check certificate eligibility' : section === 'Faculty' && facultyViewMode === 'operations' ? 'Assign faculty operational tasks and review weekly / monthly reports' : section === 'Managing Staff' ? 'Operational staff with full admission, batch, fee & directory access (no Audit Logs)' : section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived profiles and reserved admission numbers' : section === 'Students' && studentsViewMode === 'enquiries' ? 'Track counselling leads, schedule follow-ups, and admit into student records' : section === 'Fees' && feesViewMode === 'transactions' ? 'Chronological receipt ledger grouped by date · Print receipts or reverse entries' : section === 'Fees' ? 'Grouped department-wise, student-wise, and course-wise · Syncs automatically with student fees and payments' : section === 'Students' && studentsViewMode === 'enrollments' ? (user?.role === 'STUDENT' ? 'Your course enrollments · Inform your admin to enroll in a new course' : 'Student course enrollments grouped department-wise') : section === 'Attendance' && effectiveAttendanceView === 'leave' ? 'Submit and review absence or leave requests with automatic attendance sync' : section === 'Attendance' && effectiveAttendanceView === 'calendar' ? 'Monthly calendar showing batches and student attendance on session dates' : section === 'Attendance' ? 'Grouped department-wise and batch-wise with each student’s attendance' : section === 'Modules' ? 'Courses with their included modules and fixed packages' : section === 'Batches & Sessions' ? (batchesViewMode === 'sessions' ? 'Grouped department-wise and batch-wise' : 'Grouped department-wise (expand sessions or click any batch for details)') : 'Records visible to your role'}</p></div><div className="table-toolbar-controls d-flex align-items-center gap-2 flex-wrap">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && <AnimatedTabs ariaLabel="Students view" value={studentsViewMode} onChange={v => { setStudentsViewMode(v); pushNavHistory({ studentsViewMode: v }); }} tabs={isManager ? [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }, { value: 'enquiries', label: `Enquiries (${enquiriesItems.length})`, icon: 'mail' }] : [{ value: 'directory', label: 'Directory', icon: 'Students' }, { value: 'enrollments', label: 'By enrollment', icon: 'Enrollments' }]} />}{section === 'Faculty' && <AnimatedTabs ariaLabel="Faculty view" value={facultyViewMode} onChange={v => { setFacultyViewMode(v); pushNavHistory({ facultyViewMode: v }); }} tabs={[{ value: 'directory', label: 'Directory', icon: 'Faculty' }, { value: 'operations', label: 'Tasks & Reports', icon: 'calendar' }]} />}{section === 'Courses' && <AnimatedTabs ariaLabel="Courses view" value={coursesViewMode} onChange={v => { setCoursesViewMode(v); pushNavHistory({ coursesViewMode: v }); }} tabs={[{ value: 'courses', label: 'Courses', icon: 'Courses' }, { value: 'syllabus', label: 'Syllabus tracker', icon: 'Modules' }, { value: 'assessments', label: 'Exams & Marks', icon: 'award' }]} />}{section === 'Batches & Sessions' && <AnimatedTabs ariaLabel="Batches and sessions view" value={batchesViewMode} onChange={v => { setBatchesViewMode(v); pushNavHistory({ batchesViewMode: v }); }} tabs={[{ value: 'batches', label: 'By batch', icon: 'Batches' }, { value: 'sessions', label: 'All sessions', icon: 'Sessions' }]} />}{section === 'Attendance' && <AnimatedTabs ariaLabel="Attendance view" value={effectiveAttendanceView} onChange={v => { setAttendanceView(v); pushNavHistory({ attendanceView: v }); }} tabs={[{ value: 'calendar', label: 'Calendar', icon: 'calendar' }, { value: 'table', label: 'Table', icon: 'table' }, { value: 'leave', label: 'Leave requests', icon: 'mail' }]} />}{section === 'Fees' && <AnimatedTabs ariaLabel="Fees view" value={feesViewMode} onChange={v => { setFeesViewMode(v); pushNavHistory({ feesViewMode: v }); }} tabs={[{ value: 'fees', label: 'By student', icon: 'Fees' }, { value: 'transactions', label: 'All transactions', icon: 'receipt' }]} />}<span className="panel-badge">{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? `${studentEnrollments.length} RECORD${studentEnrollments.length === 1 ? '' : 'S'}` : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' ? `${enquiriesItems.length} LEAD${enquiriesItems.length === 1 ? '' : 'S'}` : section === 'Faculty' && facultyViewMode === 'operations' ? `${facultyTasks.length + facultyReports.length} ITEMS` : section === 'Courses' && coursesViewMode === 'syllabus' ? `${syllabusTopics.length} TOPICS` : section === 'Courses' && coursesViewMode === 'assessments' ? `${courseAssessments.length} EXAMS` : section === 'Attendance' && effectiveAttendanceView === 'leave' ? `${leaveRequests.length} REQUEST${leaveRequests.length === 1 ? '' : 'S'}` : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? `${sessionsItems.length} RECORD${sessionsItems.length === 1 ? '' : 'S'}` : section === 'Fees' && feesViewMode === 'transactions' ? `${paymentsItems.length} RECORD${paymentsItems.length === 1 ? '' : 'S'}` : section === 'Audit Logs' && auditPager.count ? `${auditPager.count} LOGS` : `${items.length} RECORD${items.length === 1 ? '' : 'S'}`}</span></div></div>{loading ? <RecordsSkeleton /> : <Suspense fallback={<RecordsSkeleton />}>{section === 'Audit Logs' ? <AuditLogsView items={items} onRefresh={() => loadAuditPage(auditPager.page, { force: true })} serverPagination={{ page: auditPager.page, count: auditPager.count, pageSize: 50, loading: auditPager.loading, onPageChange: p => loadAuditPage(p) }} /> : section === 'Notices & Events' ? <AnnouncementsView items={items} batches={announcementsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/announcements/', { force: true }); setItems(fresh); }} /> : section === 'Modules' ? <CourseModulesView modules={items} packages={lookups['module-packages']} courses={lookups.courses} isAdmin={isManager} onEditModule={editModule} onDeleteModule={row => deleteRecord('Modules', row)} onEditPackage={editPackage} onDeletePackage={deleteModulePackage} /> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enquiries' && isManager ? <div key="stu-enq-mode" className="ses-tab-panel"><EnquiriesView items={enquiriesItems} departments={lookups.departments} courses={lookups.courses} notifyToast={notifyToast} onRefresh={async () => { const fresh = await fetchAllPages('/enquiries/', { force: true }); setEnquiriesItems(fresh); }} onConvertToStudent={enq => openStudentForm(null, { enquiry: enq })} /></div> : section === 'Students' && studentStatusFilter !== 'ARCHIVED' && studentsViewMode === 'enrollments' ? (studentEnrollments.length === 0 ? <div key="stu-enr-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Enrollments" size={22} /></span><strong>No enrollments yet</strong><small>{user?.role === 'STUDENT' ? 'Inform your admin when you want to enroll in a course.' : 'Add a student with a course or enroll an existing student to see enrollments here.'}</small></div> : <div key="stu-enr-mode" className="ses-tab-panel"><EnrollmentsView items={studentEnrollments} canViewFees={canViewFees} onSelectEnrollment={enr => openStudentModal({ enrollment: enr })} /></div>) : section === 'Faculty' && facultyViewMode === 'operations' ? <div key="fac-ops-mode" className="ses-tab-panel"><FacultyOpsView tasks={facultyTasks} reports={facultyReports} facultyList={items} batches={facultyOpsBatches} isManager={isManager} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [t, r] = await Promise.all([fetchAllPages('/faculty-tasks/', { force: true }), fetchAllPages('/faculty-reports/', { force: true })]); setFacultyTasks(t); setFacultyReports(r); }} /></div> : section === 'Courses' && coursesViewMode === 'syllabus' ? <div key="crs-syl-mode" className="ses-tab-panel"><CourseSyllabusView courses={items} topics={syllabusTopics} progress={syllabusProgress} batches={courseBatches} canEditProgress={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} isManager={isManager} notifyToast={notifyToast} onRefresh={async () => { const [t, p] = await Promise.all([fetchAllPages('/syllabus-topics/', { force: true }), fetchAllPages('/syllabus-progress/', { force: true })]); setSyllabusTopics(t); setSyllabusProgress(p); }} /></div> : section === 'Courses' && coursesViewMode === 'assessments' ? <div key="crs-exam-mode" className="ses-tab-panel"><ExamsAssessmentsView courses={items} modules={courseModulesLookup} batches={courseBatches} students={courseStudentsLookup} assessments={courseAssessments} scores={courseScores} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} notifyToast={notifyToast} onRefresh={async () => { const [a, s] = await Promise.all([fetchAllPages('/assessments/', { force: true }), fetchAllPages('/assessment-scores/', { force: true })]); setCourseAssessments(a); setCourseScores(s); }} /></div> : section === 'Fees' ? (feesViewMode === 'transactions' ? <div key="fees-tx-mode" className="ses-tab-panel"><TransactionsView items={paymentsItems} feeRecords={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onReversePayment={reversePaymentRecord} /></div> : <div key="fees-hier-mode" className="ses-tab-panel"><FeesView items={items} enrollments={feeEnrollments} batches={feeBatches} isAdmin={isManager} onEditFee={editFeeRecord} onEditPayment={editPaymentRecord} onDeletePayment={tx => deleteRecord('Payments', tx)} onSelectStudent={stu => openStudentModal({ student: stu.studentId ? { id: stu.studentId, name: stu.name, department_name: stu.departmentName } : null, studentName: stu.name })} /></div>) : section === 'Batches & Sessions' && batchesViewMode === 'sessions' ? (sessionsItems.length === 0 ? <div key="sessions-empty" className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="Sessions" size={22} /></span><strong>No sessions yet</strong><small>Schedule a class session for any batch to see it here.</small></div> : <div key="sessions-mode" className="ses-tab-panel"><SessionsView items={sessionsItems} canManage={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} batchFilter={sessionBatchFilter} onBatchFilterChange={setSessionBatchFilter} /></div>) : section === 'Attendance' && effectiveAttendanceView === 'leave' ? <div key="att-leave" className="ses-tab-panel"><LeaveRequestsView items={leaveRequests} batches={attendanceBatches} userRole={user?.role} notifyToast={notifyToast} onRefresh={async () => { const [l, a] = await Promise.all([fetchAllPages('/leave-requests/', { force: true }), fetchAllPages('/attendance/', { force: true })]); setLeaveRequests(l); setItems(a); }} /></div> : section === 'Attendance' && (items.length > 0 || attendanceBatches.length > 0 || attendanceSessions.length > 0) ? (effectiveAttendanceView === 'calendar' ? <div key="att-cal" className="ses-tab-panel"><AttendanceCalendar items={items} batches={attendanceBatches} sessions={attendanceSessions} userRole={user?.role} updatingId={updatingAttendanceId} onUpdateStatus={updateAttendanceStatus} onEditSession={editSession} onSelectSession={openSessionModal} selectedSessionDetail={selectedSessionDetail} savingSessionFaculty={savingSessionFaculty} onSaveFacultyStatus={saveSessionFacultyStatus} onClearSessionDetail={() => { setSelectedSessionDetail(null); setSessionFocusTarget(null); }} sessionFocusTarget={sessionFocusTarget} /></div> : <div key="att-tbl" className="ses-tab-panel"><AttendanceTableView items={items} batches={attendanceBatches} userRole={user?.role} onSelectSession={openSessionModal} /></div>) : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><AppIcon name="inbox" size={22} /></span><strong>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'No archived students' : 'No records to show yet'}</strong><small>{section === 'Students' && studentStatusFilter === 'ARCHIVED' ? 'Archived student profiles will appear here, and their admission numbers remain reserved.' : 'Records will appear here when they are added.'}</small>{section === 'Students' && studentStatusFilter !== 'ARCHIVED' && isManager ? <button type="button" className="btn btn-sm btn-primary button-icon mt-2" onClick={() => openStudentForm()}><AppIcon name="plus" size={14} />Add student</button> : section === 'Faculty' && isManager ? <button type="button" className="btn btn-sm btn-primary button-icon mt-2" onClick={() => openFacultyForm()}><AppIcon name="plus" size={14} />Add faculty</button> : section === 'Managing Staff' && isAdmin ? <button type="button" className="btn btn-sm btn-primary button-icon mt-2" onClick={() => openStaffForm()}><AppIcon name="plus" size={14} />Add staff member</button> : ['Courses', 'Departments', 'Modules'].includes(section) && isManager ? <button type="button" className="btn btn-sm btn-primary button-icon mt-2" onClick={() => openRecordForm()}><AppIcon name="plus" size={14} />Add {recordLabel}</button> : section === 'Batches & Sessions' && ['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) ? <button type="button" className="btn btn-sm btn-primary button-icon mt-2" onClick={() => openRecordForm('batch')}><AppIcon name="plus" size={14} />Add batch</button> : null}</div> : section === 'Departments' ? <DepartmentsView items={items} isAdmin={isManager} onEdit={row => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }} onToggleActive={setDepartmentActive} onDelete={row => deleteRecord('Departments', row)} /> : section === 'Managing Staff' ? <ManagingStaffView items={items} onIssueCredentials={row => issueCredentials('Managing Staff', row)} onEditStaff={openStaffForm} onToggleActive={setStaffActive} onDeleteStaff={row => deleteRecord('Managing Staff', row)} onAddStaff={isAdmin ? () => openStaffForm() : undefined} /> : section === 'Students' ? <div key="stu-dir-mode" className="ses-tab-panel"><StudentsView items={items} isAdmin={isManager} isArchivedView={studentStatusFilter === 'ARCHIVED'} onSelectStudent={row => openStudentModal({ student: row })} onIssueCredentials={row => issueCredentials('Students', row)} onEditStudent={openStudentForm} onDeleteStudent={row => deleteRecord('Students', row)} onRestoreStudent={restoreStudent} onAddStudent={isManager ? () => openStudentForm() : undefined} onBulkArchive={isManager ? bulkArchiveStudents : undefined} /></div> : section === 'Faculty' ? <FacultyView items={items} isAdmin={isManager} onIssueCredentials={row => issueCredentials('Faculty', row)} onEditFaculty={openFacultyForm} onToggleActive={setFacultyActive} onDeleteFaculty={row => deleteRecord('Faculty', row)} onAddFaculty={isManager ? () => openFacultyForm() : undefined} /> : section === 'Courses' ? <CoursesView items={items} isAdmin={isManager} onEditCourse={editCourse} onDeleteCourse={row => deleteRecord('Courses', row)} /> : section === 'Batches & Sessions' ? <div key="batches-mode" className="ses-tab-panel"><BatchesView items={items} allSessions={sessionsItems} batchSessionsMap={batchSessionsMap} onToggleBatchSessions={loadBatchSessions} onAddSessionForBatch={batchId => openRecordForm('session', batchId)} onSelectSession={openSessionModal} onEditSession={editSession} onDeleteSession={row => deleteRecord('Sessions', row)} canManageSessions={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} onSelectBatch={setSelectedBatch} canEdit={['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role)} canDelete={isManager} onEditBatch={editBatch} onDeleteBatch={row => deleteRecord('Batches', row)} /></div> : <div className="table-responsive"><table className="table align-middle"><thead><tr>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'] : Object.keys(items[0]).filter(k => !['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in items[0]) && !(k === 'module' && 'module_name' in items[0])).slice(0,5)).map(k => <th key={k}>{k.replaceAll('_',' ')}</th>)}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <th>Actions</th>}</tr></thead><tbody>{items.map((row,i)=><tr key={row.id || i} className={section === 'Batches' || section === 'Students' ? 'batch-clickable-row' : undefined} {...cardActionProps(section === 'Batches' || section === 'Students', false, section === 'Batches' ? () => setSelectedBatch(row) : () => setSelectedStudentDetail(row), section === 'Batches' ? 'Click to view batch details' : 'Click to view student details')}>{(section === 'Fees' ? ['student_name','course_name','base_fee','discount_amount','discount_reason','total_fee','total_paid','balance','status','due_date'].map(k => [k, row[k]]) : Object.entries(row).filter(([k])=>!['id','user','schedule','course','package','department','faculty','faculty_names','students'].includes(k) && !(k === 'student' && 'student_name' in row) && !(k === 'module' && 'module_name' in row)).slice(0,5)).map(([k,v])=>{ if (section === 'Fees' && ['base_fee','discount_amount','total_fee','total_paid','balance'].includes(k)) { return <td key={k}>{k === 'discount_amount' && Number(v || 0) > 0 ? <span className="text-success fw-semibold">-{formatINR(v)}</span> : formatINR(v)}</td>; } if (section === 'Faculty' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-xs avatar-faculty">{String(v)[0]?.toUpperCase() || 'F'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="FACULTY" /></div></td>; } if (section === 'Students' && k === 'name') { return <td key={k}><div className="d-inline-flex align-items-center gap-2"><span className="avatar avatar-xs avatar-student">{String(v)[0]?.toUpperCase() || 'S'}</span><strong>{formatRecordValue(k, v)}</strong><RoleBadge role="STUDENT" /></div></td>; } if (section === 'Batches' && k === 'name') { return <td key={k}><strong className="text-primary">{formatRecordValue(k, v)}</strong></td>; } if (k === 'modules' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((m, idx) => <span key={m.id || idx} className={`mod-assign-pill ${m.batch_name ? 'is-assigned' : 'is-unassigned'}`} title={m.batch_name ? `Assigned to batch: ${m.batch_name}` : 'Not assigned to any batch yet'}>{m.batch_name ? <><b>&#10003;</b> {m.module_name || m.name || m} <small>· Batch: {m.batch_name}</small></> : <>{m.module_name || m.name || m} <small>· Unassigned</small></>}</span>)}</div> : '-'}</td>; } if (k === 'students' && Array.isArray(v)) { return <td key={k}>{v.length ? <div className="d-flex flex-wrap gap-1">{v.map((name, idx) => <span key={idx} className="badge text-bg-light border text-dark">{name}</span>)}</div> : <small className="muted">No students yet</small>}</td>; } return <td key={k}>{v == null || v === '' ? '-' : Array.isArray(v) ? (v.length ? v.map(x => x?.name || x?.module_name || x).join(', ') : '-') : typeof v === 'object' ? (v.name || v.label || JSON.stringify(v)) : formatRecordValue(k,v)}</td>; })}{['Faculty','Students','Departments','Courses','Modules','Fees','Payments'].includes(section) && isManager && <td className="faculty-actions" onClick={e => e.stopPropagation()}>{section === 'Fees' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editFeeRecord(row)}><AppIcon name="edit" size={14} />Edit / Discount</button>}{section === 'Payments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editPaymentRecord(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openFacultyForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setFacultyActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Courses' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => editCourse(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Modules' && <button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button>}{section === 'Departments' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => { setEditingDepartment(row); setError(''); setShowRecordForm(true); }}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-secondary button-icon" onClick={() => setDepartmentActive(row)}><AppIcon name="power" size={14} />{row.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="trash" size={14} />Delete</button></>}{section === 'Faculty' && <button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button>}{section === 'Students' && row.status === 'ARCHIVED' && <button className="btn btn-sm btn-outline-primary" onClick={() => restoreStudent(row)}>Return to main list</button>}{section === 'Students' && row.status !== 'ARCHIVED' && <><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => issueCredentials(section, row)}><AppIcon name="key" size={14} />Issue login</button><button className="btn btn-sm btn-outline-primary button-icon" onClick={() => openStudentForm(row)}><AppIcon name="edit" size={14} />Edit</button><button className="btn btn-sm btn-outline-danger button-icon" onClick={() => deleteRecord(section, row)}><AppIcon name="archive" size={14} />Archive</button></>}</td>}</tr>)}</tbody></table></div>}</Suspense>}</section>}
     </div>)}</div>
     {showFacultyForm && <SwipeModalBackdrop onClose={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><form className="create-card" role="dialog" aria-modal="true" aria-labelledby="faculty-form-title" onSubmit={saveFaculty}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">FACULTY DIRECTORY</p><h2 id="faculty-form-title">{editingFaculty ? 'Edit faculty profile' : 'Add faculty'}</h2><p className="muted">Manage faculty contact and department details.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3" htmlFor="faculty-name">Faculty name</label><input id="faculty-name" className="form-control" name="name" defaultValue={editingFaculty?.name || ''} required/><label className="form-label mt-3" htmlFor="faculty-email">Email</label><input id="faculty-email" className="form-control" name="email" type="email" defaultValue={editingFaculty?.email || ''}/><label className="form-label mt-3" htmlFor="faculty-mobile">Mobile</label><input id="faculty-mobile" className="form-control" name="mobile" defaultValue={editingFaculty?.mobile || ''}/><label className="form-label mt-3" htmlFor="faculty-dept">Department</label><DepartmentSelect id="faculty-dept" value={editingFaculty?.department} options={lookups.departments.map(item => item.name)}/><label className="form-label mt-3" htmlFor="faculty-active">Profile status</label><ThemedSelect id="faculty-active" className="form-select" name="is_active" defaultValue={editingFaculty?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowFacultyForm(false); setEditingFaculty(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingFaculty ? 'Save changes' : 'Create faculty profile'}</button></div></form></SwipeModalBackdrop>}
     {showStaffForm && <SwipeModalBackdrop onClose={() => { setShowStaffForm(false); setEditingStaff(null); }}><form key={editingStaff?.id || 'new-staff'} className="create-card" role="dialog" aria-modal="true" aria-labelledby="staff-form-title" onSubmit={saveStaff}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">MANAGING STAFF DIRECTORY</p><h2 id="staff-form-title">{editingStaff ? 'Edit managing staff' : 'Add managing staff'}</h2><p className="muted">Managing staff get full operational permissions (admissions, events, discounts, batches &amp; fees) without Audit Logs access.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3" htmlFor="staff-name">Full name</label><input id="staff-name" className="form-control" name="name" defaultValue={editingStaff?.name || ''} required/><label className="form-label mt-3" htmlFor="staff-designations">Responsibility / designation</label><ThemedSelect id="staff-designations" className="form-select" name="designations" multiple required value={staffDesignations} onChange={e => setStaffDesignations(Array.from(e.target.selectedOptions || [], opt => opt.value))}>{Array.from(new Set(['Admissions Manager', 'Fees & Discounts', 'Student Support', 'Operations Coordinator', 'Events & News', ...staffDesignations])).map(preset => <option key={preset} value={preset}>{preset}</option>)}</ThemedSelect>{staffDesignations.length > 0 && <div className="d-flex flex-wrap gap-1 mt-2">{staffDesignations.map(preset => <span key={preset} className="cm-subpill">{preset}</span>)}</div>}<div className="row g-2"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="staff-email">Email</label><input id="staff-email" className="form-control" name="email" type="email" defaultValue={editingStaff?.email || ''}/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="staff-mobile">Mobile</label><input id="staff-mobile" className="form-control" name="mobile" defaultValue={editingStaff?.mobile || ''}/></div></div><label className="form-label mt-3" htmlFor="staff-active">Profile status</label><ThemedSelect id="staff-active" className="form-select" name="is_active" defaultValue={editingStaff?.is_active === false ? 'false' : 'true'}><option value="true">Active</option><option value="false">Inactive</option></ThemedSelect><div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowStaffForm(false); setEditingStaff(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStaff ? 'Save changes' : 'Create staff profile'}</button></div></form></SwipeModalBackdrop>}
@@ -2702,8 +2782,44 @@ export default function App() {
         syncStudentFeeFromEnrollment(fallbackEnr);
       };
       const activeDueDate = !isAddingNewCourse ? (activeExistingEnrollment?.fee_summary?.due_date || '') : '';
-      return <SwipeModalBackdrop onClose={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><form key={`${editingStudent?.id || 'new-student'}-${convertingEnquiry?.id || 'direct'}`} className="create-card create-card-scroll" role="dialog" aria-modal="true" aria-labelledby="student-form-title" onSubmit={saveStudent}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">{convertingEnquiry ? `ADMIT ENQUIRY #${convertingEnquiry.id}` : 'ADMISSIONS'}</p><h2 id="student-form-title">{editingStudent ? 'Edit student profile' : 'Add student'}</h2><p className="muted">Enter student details, course enrollments, and fee summary.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div><label className="form-label mt-3" htmlFor="stu-adm-no">Admission number</label><input id="stu-adm-no" className="form-control" name="admission_number" required defaultValue={editingStudent?.admission_number || ''} readOnly={Boolean(editingStudent)}/><label className="form-label mt-3" htmlFor="stu-name">Student name</label><input id="stu-name" className="form-control" name="name" required defaultValue={editingStudent?.name || convertingEnquiry?.name || ''}/><label className="form-label mt-3" htmlFor="stu-dept">Home department</label><ThemedSelect id="stu-dept" className="form-select" name="department" required defaultValue={editingStudent?.department || convertingEnquiry?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.filter(item => item.is_active || String(item.id) === String(editingStudent?.department)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><div className="row"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="stu-mobile">Mobile</label><input id="stu-mobile" className="form-control" name="mobile" defaultValue={editingStudent?.mobile || convertingEnquiry?.phone || ''}/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="stu-email">Email</label><input id="stu-email" className="form-control" name="email" type="email" defaultValue={editingStudent?.email || convertingEnquiry?.email || ''}/></div></div><label className="form-label mt-3" htmlFor="stu-adm-date">Admission date</label><input id="stu-adm-date" className="form-control" name="admission_date" type="date" lang="en-IN" required defaultValue={editingStudent?.admission_date || indiaTodayIso()}/><small className="muted">Defaults to today in India. The exact admission record time is captured automatically.</small>
+      return <SwipeModalBackdrop onClose={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><form key={`${editingStudent?.id || 'new-student'}-${convertingEnquiry?.id || 'direct'}`} className="create-card create-card-scroll" role="dialog" aria-modal="true" aria-labelledby="student-form-title" noValidate onSubmit={saveStudent}><div className="d-flex justify-content-between align-items-start"><div><p className="eyebrow">{convertingEnquiry ? `ADMIT ENQUIRY #${convertingEnquiry.id}` : 'ADMISSIONS'}</p><h2 id="student-form-title">{editingStudent ? 'Edit student profile' : 'Add student'}</h2><p className="muted">Enter student details, course enrollments, and fee summary.</p></div><button type="button" className="btn btn-sm btn-outline-secondary button-icon btn-mobile-icon" aria-label="Close" title="Close" onClick={() => { setShowCreate(false); setEditingStudent(null); setConvertingEnquiry(null); }}><AppIcon name="close" size={15} /><span className="mobile-btn-label">Close</span></button></div>
+      <div className="wizard-stepper" role="tablist" aria-label="Student admission steps">
+        {[
+          { step: 1, label: 'Student Profile' },
+          { step: 2, label: 'Course & Modules' },
+          { step: 3, label: 'Fees & Payment' },
+        ].map(item => {
+          const isActive = studentWizardStep === item.step;
+          const isDone = studentWizardStep > item.step;
+          return (
+            <button
+              key={item.step}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={`wizard-step-btn ${isActive ? 'is-active' : ''} ${isDone ? 'is-done' : ''}`}
+              onClick={() => {
+                if (item.step <= studentWizardStep || editingStudent) {
+                  setStudentWizardStep(item.step);
+                  return;
+                }
+                const currentRef = studentWizardStep === 1 ? stuStep1Ref : stuStep2Ref;
+                if (validateWizardStepFields(currentRef.current)) {
+                  setStudentWizardStep(item.step);
+                }
+              }}
+            >
+              <span className="wizard-step-num">{isDone ? '✓' : item.step}</span>
+              <span className="wizard-step-label">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div ref={stuStep1Ref} className={studentWizardStep === 1 ? '' : 'd-none'}>
+        <label className="form-label mt-3" htmlFor="stu-adm-no">Admission number</label><input id="stu-adm-no" className="form-control" name="admission_number" required defaultValue={editingStudent?.admission_number || ''} readOnly={Boolean(editingStudent)}/><label className="form-label mt-3" htmlFor="stu-name">Student name</label><input id="stu-name" className="form-control" name="name" required defaultValue={editingStudent?.name || convertingEnquiry?.name || ''}/><label className="form-label mt-3" htmlFor="stu-dept">Home department</label><ThemedSelect id="stu-dept" className="form-select" name="department" required defaultValue={editingStudent?.department || convertingEnquiry?.department || ''}><option value="" disabled>Select a department</option>{lookups.departments.filter(item => item.is_active || String(item.id) === String(editingStudent?.department)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</ThemedSelect><div className="row"><div className="col-sm-6"><label className="form-label mt-3" htmlFor="stu-mobile">Mobile</label><input id="stu-mobile" className="form-control" name="mobile" defaultValue={editingStudent?.mobile || convertingEnquiry?.phone || ''}/></div><div className="col-sm-6"><label className="form-label mt-3" htmlFor="stu-email">Email</label><input id="stu-email" className="form-control" name="email" type="email" defaultValue={editingStudent?.email || convertingEnquiry?.email || ''}/></div></div><label className="form-label mt-3" htmlFor="stu-adm-date">Admission date</label><input id="stu-adm-date" className="form-control" name="admission_date" type="date" lang="en-IN" required defaultValue={editingStudent?.admission_date || indiaTodayIso()}/><small className="muted">Defaults to today in India. The exact admission record time is captured automatically.</small>
+      </div>
 
+      <div ref={stuStep2Ref} className={studentWizardStep === 2 ? '' : 'd-none'}>
       {editingStudent && (
         <div className="mt-3 pt-3 border-top">
           <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
@@ -2744,7 +2860,7 @@ export default function App() {
         </div>
       )}
 
-      {isAddingNewCourse && (
+      {isAddingNewCourse ? (
         <div className="mt-3 pt-3 border-top">
           <div className="cm-label mb-1">{editingStudent ? 'Enroll in new course' : 'Course & module enrollment'}</div>
           <div className="row">
@@ -2831,8 +2947,12 @@ export default function App() {
             </>}
           </>}
         </div>
-      )}
+      ) : !editingStudent ? (
+        <div className="alert alert-secondary py-2 px-3 mt-3 mb-0">Choose a course above or continue to finish creating the student profile.</div>
+      ) : null}
+      </div>
 
+      <div ref={stuStep3Ref} className={studentWizardStep === 3 ? '' : 'd-none'}>
       {showFeeSection ? (
         <div className="mt-3 pt-3 border-top">
           <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
@@ -2866,10 +2986,56 @@ export default function App() {
           </div>
         </div>
       ) : editingStudent && !studentFormEnrolling ? (
-        <div className="alert alert-secondary py-2 px-3 mt-3 mb-0">No active course enrollment yet — click <strong>+ Enroll in a course</strong> above to enroll this student and manage fees.</div>
-      ) : null}
+        <div className="alert alert-secondary py-2 px-3 mt-3 mb-0">No active course enrollment yet — switch to step 2 to enroll this student in a course, or save profile updates below.</div>
+      ) : (
+        <div className="alert alert-secondary py-2 px-3 mt-3 mb-0">No course selected yet — saving now will create the student profile without an initial course fee ledger. You can enroll them anytime later.</div>
+      )}
+      </div>
 
-      <div className="d-flex justify-content-end gap-2 mt-4"><button type="button" className="btn btn-outline-secondary" onClick={() => { setShowCreate(false); setEditingStudent(null); }} disabled={submitting}>Cancel</button><button className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : editingStudent ? (studentFormEnrolling ? 'Save & enroll in course' : 'Save student') : 'Create student'}</button></div></form></SwipeModalBackdrop>;
+      <div className="d-flex justify-content-between align-items-center gap-2 mt-4 flex-wrap">
+        <button
+          type="button"
+          className="btn btn-outline-secondary"
+          onClick={() => {
+            if (studentWizardStep > 1) {
+              setStudentWizardStep(step => step - 1);
+            } else {
+              setShowCreate(false);
+              setEditingStudent(null);
+              setConvertingEnquiry(null);
+            }
+          }}
+          disabled={submitting}
+        >
+          {studentWizardStep > 1 ? '← Back' : 'Cancel'}
+        </button>
+        <div className="d-flex gap-2 align-items-center flex-wrap ms-auto">
+          {editingStudent && studentWizardStep < 3 && (
+            <button type="submit" className="btn btn-outline-primary" disabled={submitting}>
+              {submitting ? 'Saving...' : 'Save changes'}
+            </button>
+          )}
+          {studentWizardStep < 3 ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const currentRef = studentWizardStep === 1 ? stuStep1Ref : stuStep2Ref;
+                if (validateWizardStepFields(currentRef.current)) {
+                  setStudentWizardStep(step => Math.min(3, step + 1));
+                }
+              }}
+              disabled={submitting}
+            >
+              Continue →
+            </button>
+          ) : (
+            <button type="submit" className="btn btn-primary" disabled={submitting}>
+              {submitting ? 'Saving...' : editingStudent ? (studentFormEnrolling ? 'Save & enroll in course' : 'Save student') : 'Create student'}
+            </button>
+          )}
+        </div>
+      </div></form></SwipeModalBackdrop>;
     })()}
     <Suspense fallback={null}>
       <BatchDetailModal
@@ -2911,6 +3077,138 @@ export default function App() {
     <datalist id="discount-occasion-list">
       {DISCOUNT_OCCASIONS.map(occasion => <option key={occasion} value={occasion} />)}
     </datalist>
+    <CommandPaletteModal
+      open={commandPaletteOpen}
+      onClose={() => setCommandPaletteOpen(false)}
+      activeSection={section}
+      commands={[
+        ...visibleSections.map(name => ({
+          id: `nav-${name}`,
+          group: 'Navigation',
+          label: name,
+          sectionName: name,
+          hint: 'Open workspace section',
+          icon: name,
+          keywords: name.toLowerCase(),
+          onSelect: () => navigateToSection(name),
+        })),
+        {
+          id: 'nav-profile',
+          group: 'Navigation',
+          label: 'My Profile & Settings',
+          sectionName: 'My Profile',
+          hint: 'Account, theme, push alerts & quick PIN',
+          icon: 'user',
+          keywords: 'profile settings account password pin lock',
+          onSelect: () => navigateToSection('My Profile'),
+        },
+        ...(visibleSections.includes('Attendance') ? [
+          {
+            id: 'sub-att-leave',
+            group: 'Sub-views',
+            label: 'Attendance · Leave requests',
+            subLabel: 'Leave requests',
+            hint: 'Review or submit leave requests',
+            icon: 'mail',
+            keywords: 'leave absence request attendance',
+            onSelect: () => { setAttendanceView('leave'); navigateToSection('Attendance', { attendanceView: 'leave' }); },
+          },
+          {
+            id: 'sub-att-table',
+            group: 'Sub-views',
+            label: 'Attendance · Table view',
+            subLabel: 'Table view',
+            hint: 'Batch attendance register matrix',
+            icon: 'table',
+            keywords: 'attendance table matrix register',
+            onSelect: () => { setAttendanceView('table'); navigateToSection('Attendance', { attendanceView: 'table' }); },
+          },
+        ] : []),
+        ...(visibleSections.includes('Courses') ? [
+          {
+            id: 'sub-crs-syllabus',
+            group: 'Sub-views',
+            label: 'Courses · Syllabus tracker',
+            subLabel: 'Syllabus tracker',
+            hint: 'Track module topics & progress',
+            icon: 'Modules',
+            keywords: 'syllabus tracker curriculum topics',
+            onSelect: () => { setCoursesViewMode('syllabus'); navigateToSection('Courses', { coursesViewMode: 'syllabus' }); },
+          },
+          {
+            id: 'sub-crs-exams',
+            group: 'Sub-views',
+            label: 'Courses · Exams & Marks',
+            subLabel: 'Exams & Marks',
+            hint: 'Assessments and certificate eligibility',
+            icon: 'award',
+            keywords: 'exams marks grading certificates assessment',
+            onSelect: () => { setCoursesViewMode('assessments'); navigateToSection('Courses', { coursesViewMode: 'assessments' }); },
+          },
+        ] : []),
+        ...(isManager && visibleSections.includes('Students') ? [
+          {
+            id: 'sub-stu-enquiries',
+            group: 'Sub-views',
+            label: 'Students · Enquiries & leads',
+            subLabel: 'Enquiries',
+            hint: 'Pre-admission counselling leads',
+            icon: 'mail',
+            keywords: 'enquiries leads admission prospects',
+            onSelect: () => { setStudentsViewMode('enquiries'); navigateToSection('Students', { studentsViewMode: 'enquiries' }); },
+          },
+          {
+            id: 'act-add-student',
+            group: 'Quick Actions',
+            label: 'Add new student',
+            hint: 'Open 3-step admission & enrollment wizard',
+            icon: 'userPlus',
+            keywords: 'create admit enroll student',
+            onSelect: () => openStudentForm(),
+          },
+        ] : []),
+        ...(isManager ? [
+          {
+            id: 'act-add-faculty',
+            group: 'Quick Actions',
+            label: 'Add faculty member',
+            hint: 'Create faculty instructor profile',
+            icon: 'Faculty',
+            keywords: 'create teacher instructor faculty',
+            onSelect: () => openFacultyForm(),
+          },
+          {
+            id: 'act-add-payment',
+            group: 'Quick Actions',
+            label: 'Record fee payment',
+            hint: 'Log tuition payment receipt',
+            icon: 'wallet',
+            keywords: 'payment fee receipt fees collect',
+            onSelect: () => { navigateToSection('Fees', { feesViewMode: 'transactions' }); openRecordForm('payment'); },
+          },
+        ] : []),
+        ...(['ADMIN', 'STAFF', 'FACULTY'].includes(user?.role) ? [
+          {
+            id: 'act-add-session',
+            group: 'Quick Actions',
+            label: 'Schedule class session',
+            hint: 'Add a new session to any batch',
+            icon: 'calendarPlus',
+            keywords: 'session schedule class batch',
+            onSelect: () => { navigateToSection('Batches & Sessions'); openRecordForm('session'); },
+          },
+        ] : []),
+        ...THEME_OPTIONS.map(opt => ({
+          id: `theme-${opt.value}`,
+          group: 'Appearance',
+          label: `Theme: ${opt.label}`,
+          hint: opt.value === 'system' ? 'Follow device dark/light preference' : `Switch interface to ${opt.label} mode`,
+          icon: opt.icon,
+          keywords: `theme color mode dark light system appearance`,
+          onSelect: () => setThemePreference(opt.value),
+        })),
+      ]}
+    />
     </main>
     {(() => {
       const preferredOrder = ['Overview', 'Students', 'Attendance', 'Fees', 'Batches & Sessions'];

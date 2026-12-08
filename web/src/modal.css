@@ -92,3 +92,40 @@
     transform: none;
   }
 }
+
+@keyframes ui-drawer-enter {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 769px) {
+  .modal-backdrop-custom.is-drawer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .modal-backdrop-custom.is-drawer > .create-card,
+  .modal-backdrop-custom.is-drawer > .create-card-scroll {
+    width: min(560px, 92vw);
+    max-width: min(560px, 92vw);
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    margin: 0 0 0 auto;
+    border-radius: 18px 0 0 18px;
+    border-right: 0;
+    border-top: 0;
+    border-bottom: 0;
+    padding: 26px 28px;
+    animation: ui-drawer-enter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}

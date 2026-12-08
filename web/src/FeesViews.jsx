@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from './timing';
+import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   AnimatedTabs,
   AppIcon,
@@ -266,32 +267,72 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
         </div>
       </div>
 
-      <div className="fees-summary-strip">
-        <div className="fees-summary-pill">
-          <small>Total payable</small>
-          <strong>{formatINR(totals.totalFee)}</strong>
-        </div>
-        <div className="fees-summary-pill is-paid">
-          <small>Collected</small>
-          <strong>{formatINR(totals.totalPaid)}</strong>
-        </div>
-        <div className={`fees-summary-pill ${totals.balance > 0 ? 'is-due' : 'is-paid'}`}>
-          <small>Pending balance</small>
-          <strong>{formatINR(totals.balance)}</strong>
-        </div>
-        <div className="fees-summary-pill">
-          <small>Records</small>
-          <strong>{totals.paidCount} paid · {totals.openCount} pending</strong>
-        </div>
-      </div>
+      {(() => {
+        const feeChips = buildScopeFilterChips({
+          search,
+          setSearch,
+          statusFilter,
+          setStatusFilter,
+          statusLabels: { OPEN: 'Pending', OVERDUE: 'Overdue', PAID: 'Paid', WAIVED: 'Waived' },
+          selectedDepartment,
+          setSelectedDepartment,
+          selectedFaculty,
+          setSelectedFaculty,
+          selectedBatch,
+          setSelectedBatch,
+          batchOptions: filterCtx.filteredBatchOptions,
+          selectedModule,
+          setSelectedModule,
+          selectedStudent,
+          setSelectedStudent,
+          extraChips: dateFilter && dateFilter.mode !== 'ALL'
+            ? [{ key: 'date', label: `Due date: ${dateFilter.date || dateFilter.mode}`, onRemove: () => setDateFilter({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' }) }]
+            : [],
+        });
+        const resetFeeFilters = () => {
+          setSearch('');
+          setStatusFilter('ALL');
+          setDateFilter({ mode: 'ALL', year: new Date().getFullYear(), month: new Date().getMonth() + 1, date: '' });
+          setSelectedDepartment('ALL');
+          setSelectedFaculty('ALL');
+          setSelectedBatch('ALL');
+          setSelectedModule('ALL');
+          setSelectedStudent('ALL');
+        };
+        return (
+          <>
+            <FilterChipsBar chips={feeChips} onClearAll={resetFeeFilters} />
+            <div className="fees-summary-strip">
+              <div className="fees-summary-pill">
+                <small>Total payable</small>
+                <strong>{formatINR(totals.totalFee)}</strong>
+              </div>
+              <div className="fees-summary-pill is-paid">
+                <small>Collected</small>
+                <strong>{formatINR(totals.totalPaid)}</strong>
+              </div>
+              <div className={`fees-summary-pill ${totals.balance > 0 ? 'is-due' : 'is-paid'}`}>
+                <small>Pending balance</small>
+                <strong>{formatINR(totals.balance)}</strong>
+              </div>
+              <div className="fees-summary-pill">
+                <small>Records</small>
+                <strong>{totals.paidCount} paid · {totals.openCount} pending</strong>
+              </div>
+            </div>
 
-      {deptList.length === 0 ? (
-        <div className="empty-state">
-          <span className="empty-state-icon"><AppIcon name="Fees" size={22} /></span>
-          <strong>No fee records match this filter</strong>
-          <small>Adjust the search, department, or status filter above.</small>
-        </div>
-      ) : (
+            {deptList.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon"><AppIcon name="Fees" size={22} /></span>
+                <strong>No fee records match this filter</strong>
+                <small>Adjust the search, department, or status filter above.</small>
+                {feeChips.length > 0 && (
+                  <button type="button" className="btn btn-sm btn-outline-primary mt-2" onClick={resetFeeFilters}>
+                    Clear all filters
+                  </button>
+                )}
+              </div>
+            ) : (
         <div className="fees-dept-list">
           {deptList.map(dept => {
             const deptCollapsed = Boolean(collapsed[dept.name]);
@@ -523,7 +564,10 @@ function FeesViewImpl({ items = [], enrollments = [], batches = [], isAdmin, onE
             );
           })}
         </div>
-      )}
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }

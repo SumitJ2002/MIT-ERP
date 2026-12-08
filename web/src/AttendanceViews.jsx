@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from './timing';
+import { FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   ATTENDANCE_META,
   AnimatedTabs,
@@ -275,6 +276,29 @@ function AttendanceCalendarImpl({
         activeFilterCount={activeFilterCount}
       />
     </div>
+
+    <FilterChipsBar
+      chips={buildScopeFilterChips({
+        selectedDepartment,
+        setSelectedDepartment,
+        selectedFaculty,
+        setSelectedFaculty,
+        selectedBatch,
+        setSelectedBatch,
+        batchOptions: filteredBatchOptions,
+        selectedModule,
+        setSelectedModule,
+        selectedStudent,
+        setSelectedStudent,
+      })}
+      onClearAll={() => {
+        setSelectedDepartment('ALL');
+        setSelectedFaculty('ALL');
+        setSelectedBatch('ALL');
+        setSelectedModule('ALL');
+        setSelectedStudent('ALL');
+      }}
+    />
 
     <div className="att-summary-strip">
       <span className="att-stat att-present"><i className="att-stat-dot" aria-hidden="true" />Present <b>{counts.PRESENT}</b></span>
@@ -977,9 +1001,52 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
       </div>
     </div>
 
-    {visibleDepts.length === 0 ? (
-      <div key={statusFilter} className="empty-state ses-tab-panel"><span className="empty-state-icon"><AppIcon name="search" size={22} /></span><strong>No matching batch attendance</strong><small>Try a different search or filter.</small></div>
-    ) : (
+    {(() => {
+      const tableChips = buildScopeFilterChips({
+        search,
+        setSearch,
+        statusFilter,
+        setStatusFilter,
+        statusLabels: { PRESENT: 'Present', ABSENT: 'Absent', LATE: 'Late', LEAVE: 'Leave' },
+        selectedDepartment: deptFilter,
+        setSelectedDepartment: setDeptFilter,
+        selectedFaculty: facultyFilter,
+        setSelectedFaculty: setFacultyFilter,
+        selectedBatch: batchFilter,
+        setSelectedBatch: setBatchFilter,
+        selectedModule: moduleFilter,
+        setSelectedModule: setModuleFilter,
+        selectedStudent: studentFilter,
+        setSelectedStudent: setStudentFilter,
+        extraChips: sortOrder !== 'desc'
+          ? [{ key: 'sort', label: 'Sort: Oldest first', onRemove: () => setSortOrder('desc') }]
+          : [],
+      });
+      const resetTableFilters = () => {
+        setSearch('');
+        setStatusFilter('ALL');
+        setDeptFilter('ALL');
+        setFacultyFilter('ALL');
+        setBatchFilter('ALL');
+        setModuleFilter('ALL');
+        setStudentFilter('ALL');
+        setSortOrder('desc');
+      };
+      return (
+        <>
+          <FilterChipsBar chips={tableChips} onClearAll={resetTableFilters} />
+          {visibleDepts.length === 0 ? (
+            <div key={statusFilter} className="empty-state ses-tab-panel">
+              <span className="empty-state-icon"><AppIcon name="search" size={22} /></span>
+              <strong>No matching batch attendance</strong>
+              <small>Try a different search or filter.</small>
+              {(tableChips.length > 0) && (
+                <button type="button" className="btn btn-sm btn-outline-primary mt-2" onClick={resetTableFilters}>
+                  Clear filters
+                </button>
+              )}
+            </div>
+          ) : (
       <div key={statusFilter} className="ses-faculty-list ses-tab-panel">
         {visibleDepts.map(deptName => {
           const deptBatches = deptGroups.get(deptName);
@@ -1176,6 +1243,9 @@ function AttendanceTableViewImpl({ items, batches = [], userRole, onSelectSessio
         })}
       </div>
     )}
+        </>
+      );
+    })()}
   </div>;
 }
 

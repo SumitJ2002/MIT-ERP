@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from './timing';
+import { BulkActionBar, FilterChipsBar, buildScopeFilterChips } from './UiPatterns';
 import {
   AppIcon,
   RoleBadge,
@@ -232,10 +233,11 @@ export function CredentialsPage({ credentials, onClear }) {
   );
 }
 
-export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentials, onEditStudent, onDeleteStudent, onRestoreStudent }) {
+export function StudentsView({ items, isAdmin, isArchivedView = false, onSelectStudent, onIssueCredentials, onEditStudent, onDeleteStudent, onRestoreStudent, onAddStudent, onBulkArchive }) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [selectedStudentId, setSelectedStudentId] = useState(null);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState(() => new Set());
   const debouncedSearch = useDebouncedValue(search, 220);
   const depts = useMemo(() => Array.from(new Set(items.map(s => s.department_name).filter(Boolean))).sort(), [items]);
   const q = debouncedSearch.trim().toLowerCase();
@@ -245,6 +247,39 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
     return [s.name, s.admission_number, s.email, s.mobile, s.department_name].some(v => String(v || '').toLowerCase().includes(q));
   }), [items, deptFilter, q]);
   const stuWindow = useWindowedItems(filtered, 50);
+
+  useEffect(() => {
+    const validIds = new Set(items.map(item => item.id));
+    setBulkSelectedIds(prev => {
+      if (prev.size === 0) return prev;
+      const next = new Set(Array.from(prev).filter(id => validIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items]);
+
+  const toggleBulkRow = (id, checked) => {
+    setBulkSelectedIds(prev => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const selectedRows = useMemo(() => filtered.filter(row => bulkSelectedIds.has(row.id)), [filtered, bulkSelectedIds]);
+  const allFilteredSelected = filtered.length > 0 && filtered.every(row => bulkSelectedIds.has(row.id));
+  const chips = buildScopeFilterChips({
+    search,
+    setSearch,
+    selectedDepartment: deptFilter,
+    setSelectedDepartment: setDeptFilter,
+  });
+
+  const exportStudents = rows => downloadCsv(
+    'mit-erp-students.csv',
+    ['Admission #', 'Name', 'Department', 'Email', 'Mobile', 'Status', 'Admission Date', 'Latest Course', 'Balance'],
+    rows.map(s => [s.admission_number, s.name, s.department_name || '', s.email || '', s.mobile || '', s.status, s.admission_date || '', s.fee_summary?.course_name || '', s.fee_summary?.balance || '0.00'])
+  );
 
   return (
     <div className="ses-wrap">
@@ -260,14 +295,26 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
               {depts.map(d => <option key={d} value={d}>{d}</option>)}
             </ThemedSelect>
           )}
+          {filtered.length > 0 && (
+            <button
+              type="button"
+              className={`btn btn-sm button-icon ${allFilteredSelected ? 'btn-outline-primary' : 'btn-outline-secondary'}`}
+              onClick={() => {
+                if (allFilteredSelected) {
+                  setBulkSelectedIds(new Set());
+                } else {
+                  setBulkSelectedIds(new Set(filtered.map(r => r.id)));
+                }
+              }}
+            >
+              <AppIcon name="checkCircle" size={13} />
+              {allFilteredSelected ? 'Deselect all' : `Select all (${filtered.length})`}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary button-icon"
-            onClick={() => downloadCsv(
-              'mit-erp-students.csv',
-              ['Admission #', 'Name', 'Department', 'Email', 'Mobile', 'Status', 'Admission Date', 'Latest Course', 'Balance'],
-              filtered.map(s => [s.admission_number, s.name, s.department_name || '', s.email || '', s.mobile || '', s.status, s.admission_date || '', s.fee_summary?.course_name || '', s.fee_summary?.balance || '0.00'])
-            )}
+            onClick={() => exportStudents(filtered)}
             title="Export filtered students as CSV"
           >
             <AppIcon name="download" size={13} />
@@ -275,20 +322,53 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
           </button>
         </div>
       </div>
+      <FilterChipsBar
+        chips={chips}
+        onClearAll={() => {
+          setSearch('');
+          setDeptFilter('ALL');
+        }}
+      />
       {filtered.length === 0 ? (
-        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Students" size={22} /></span><strong>No matching students</strong><small>Try a different search term or department filter.</small></div>
+        <div className="empty-state">
+          <span className="empty-state-icon"><AppIcon name="Students" size={22} /></span>
+          <strong>{chips.length > 0 ? 'No matching students' : isArchivedView ? 'No archived students' : 'No students yet'}</strong>
+          <small>{chips.length > 0 ? 'Try adjusting your search term or department filter.' : 'Admit a student to start managing enrollments, attendance, and fees.'}</small>
+          <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
+            {chips.length > 0 && (
+              <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setDeptFilter('ALL'); }}>
+                Clear filters
+              </button>
+            )}
+            {chips.length === 0 && isAdmin && !isArchivedView && onAddStudent && (
+              <button type="button" className="btn btn-sm btn-primary button-icon" onClick={onAddStudent}>
+                <AppIcon name="plus" size={14} />Add student
+              </button>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="ses-items">
           {stuWindow.visibleItems.map(row => {
             const isSelected = Boolean(isAdmin && selectedStudentId === row.id);
+            const isBulkChecked = bulkSelectedIds.has(row.id);
             const toggleCard = () => setSelectedStudentId(curr => (curr === row.id ? null : row.id));
             return (
               <div
                 key={row.id}
-                className={`ses-item batch-clickable-row ${isSelected ? 'is-selected' : ''}`}
+                className={`ses-item batch-clickable-row ${isSelected || isBulkChecked ? 'is-selected' : ''}`}
                 {...cardActionProps(true, isSelected, toggleCard, 'Click for details, login, edit, and archive actions')}
               >
                 <div className="d-flex align-items-start gap-3 ses-item-main" style={{ minWidth: 0, flex: '1 1 240px' }}>
+                  <input
+                    type="checkbox"
+                    className="dir-select-check"
+                    aria-label={`Select ${row.name || row.admission_number || 'student'}`}
+                    checked={isBulkChecked}
+                    onClick={e => e.stopPropagation()}
+                    onKeyDown={e => e.stopPropagation()}
+                    onChange={e => toggleBulkRow(row.id, e.target.checked)}
+                  />
                   <span className="avatar avatar-lg avatar-student">{(row.name || 'S')[0]?.toUpperCase()}</span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="d-flex align-items-center justify-content-between gap-2">
@@ -333,11 +413,33 @@ export function StudentsView({ items, isAdmin, onSelectStudent, onIssueCredentia
           <WindowSentinel hasMore={stuWindow.hasMore} remainingCount={stuWindow.remainingCount} batchSize={50} onShowMore={stuWindow.showMore} sentinelRef={stuWindow.sentinelRef} />
         </div>
       )}
+      <BulkActionBar
+        count={selectedRows.length}
+        itemLabel={selectedRows.length === 1 ? 'student selected' : 'students selected'}
+        onClear={() => setBulkSelectedIds(new Set())}
+        actions={[
+          {
+            key: 'export',
+            label: 'Export CSV',
+            icon: 'download',
+            onClick: () => exportStudents(selectedRows),
+          },
+          ...(isAdmin && !isArchivedView && onBulkArchive
+            ? [{
+                key: 'archive',
+                label: 'Archive',
+                icon: 'archive',
+                tone: 'danger',
+                onClick: () => onBulkArchive(selectedRows, () => setBulkSelectedIds(new Set())),
+              }]
+            : []),
+        ]}
+      />
     </div>
   );
 }
 
-export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty, onToggleActive, onDeleteFaculty }) {
+export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty, onToggleActive, onDeleteFaculty, onAddFaculty }) {
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [selectedFacultyId, setSelectedFacultyId] = useState(null);
@@ -349,6 +451,12 @@ export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty,
     if (!q) return true;
     return [f.name, f.email, f.mobile, f.department].some(v => String(v || '').toLowerCase().includes(q));
   }), [items, deptFilter, q]);
+  const chips = buildScopeFilterChips({
+    search,
+    setSearch,
+    selectedDepartment: deptFilter,
+    setSelectedDepartment: setDeptFilter,
+  });
 
   return (
     <div className="ses-wrap">
@@ -364,8 +472,25 @@ export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty,
           </ThemedSelect>
         )}
       </div>
+      <FilterChipsBar chips={chips} onClearAll={() => { setSearch(''); setDeptFilter('ALL'); }} />
       {filtered.length === 0 ? (
-        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Faculty" size={22} /></span><strong>No matching faculty</strong><small>Try a different search term or department filter.</small></div>
+        <div className="empty-state">
+          <span className="empty-state-icon"><AppIcon name="Faculty" size={22} /></span>
+          <strong>{chips.length > 0 ? 'No matching faculty' : 'No faculty added yet'}</strong>
+          <small>{chips.length > 0 ? 'Try a different search term or department filter.' : 'Add faculty profiles to assign batches and teaching schedules.'}</small>
+          <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
+            {chips.length > 0 && (
+              <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setDeptFilter('ALL'); }}>
+                Clear filters
+              </button>
+            )}
+            {chips.length === 0 && isAdmin && onAddFaculty && (
+              <button type="button" className="btn btn-sm btn-primary button-icon" onClick={onAddFaculty}>
+                <AppIcon name="plus" size={14} />Add faculty
+              </button>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="dir-grid">
           {filtered.map(row => {
@@ -418,7 +543,7 @@ export function FacultyView({ items, isAdmin, onIssueCredentials, onEditFaculty,
 
 const parseStaffDesignations = val => String(val || '').split(',').map(s => s.trim()).filter(Boolean);
 
-export function ManagingStaffView({ items, onIssueCredentials, onEditStaff, onToggleActive, onDeleteStaff }) {
+export function ManagingStaffView({ items, onIssueCredentials, onEditStaff, onToggleActive, onDeleteStaff, onAddStaff }) {
   const [search, setSearch] = useState('');
   const [designationFilter, setDesignationFilter] = useState('ALL');
   const [selectedStaffId, setSelectedStaffId] = useState(null);
@@ -430,6 +555,13 @@ export function ManagingStaffView({ items, onIssueCredentials, onEditStaff, onTo
     if (!q) return true;
     return [row.name, row.email, row.mobile, row.designation, row.username].some(v => String(v || '').toLowerCase().includes(q));
   }), [items, designationFilter, q]);
+  const chips = buildScopeFilterChips({
+    search,
+    setSearch,
+    extraChips: designationFilter !== 'ALL'
+      ? [{ key: 'designation', label: `Role: ${designationFilter}`, onRemove: () => setDesignationFilter('ALL') }]
+      : [],
+  });
 
   return (
     <div className="ses-wrap">
@@ -445,8 +577,25 @@ export function ManagingStaffView({ items, onIssueCredentials, onEditStaff, onTo
           </ThemedSelect>
         )}
       </div>
+      <FilterChipsBar chips={chips} onClearAll={() => { setSearch(''); setDesignationFilter('ALL'); }} />
       {filtered.length === 0 ? (
-        <div className="empty-state"><span className="empty-state-icon"><AppIcon name="Managing Staff" size={22} /></span><strong>No matching managing staff</strong><small>Add admissions, events, or operations staff to grant full management access (excluding Audit Logs).</small></div>
+        <div className="empty-state">
+          <span className="empty-state-icon"><AppIcon name="Managing Staff" size={22} /></span>
+          <strong>{chips.length > 0 ? 'No matching managing staff' : 'No managing staff added yet'}</strong>
+          <small>{chips.length > 0 ? 'Try clearing search or responsibility filters.' : 'Add admissions, events, or operations staff to grant full management access (excluding Audit Logs).'}</small>
+          <div className="d-flex gap-2 flex-wrap justify-content-center mt-2">
+            {chips.length > 0 && (
+              <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { setSearch(''); setDesignationFilter('ALL'); }}>
+                Clear filters
+              </button>
+            )}
+            {chips.length === 0 && onAddStaff && (
+              <button type="button" className="btn btn-sm btn-primary button-icon" onClick={onAddStaff}>
+                <AppIcon name="plus" size={14} />Add staff member
+              </button>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="dir-grid">
           {filtered.map(row => {
