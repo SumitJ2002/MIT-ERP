@@ -2,6 +2,7 @@ package com.milestoneinstitute.miterp.ui.auth
 
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,18 +10,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backspace
 import androidx.compose.material.icons.outlined.Fingerprint
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.milestoneinstitute.miterp.R
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
+import com.milestoneinstitute.miterp.ui.components.EyebrowText
 
 @Composable
 fun AppLockOverlay(
@@ -80,17 +83,15 @@ fun AppLockOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(colors.brandSoftBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.brand, modifier = Modifier.size(28.dp))
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text("App Locked", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
+            Image(
+                painter = painterResource(id = R.drawable.mit_mark_logo),
+                contentDescription = "MIT-ERP",
+                modifier = Modifier.size(64.dp),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            EyebrowText("MILESTONE INSTITUTE OF TECHNOLOGY")
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Unlock MIT-ERP", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
             Text(
                 text = if (userName.isNotBlank()) "Signed in as $userName" else "Enter your 4-digit Quick PIN",
                 style = MaterialTheme.typography.bodySmall,

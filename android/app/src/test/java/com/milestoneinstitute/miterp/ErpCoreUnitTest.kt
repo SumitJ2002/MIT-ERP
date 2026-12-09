@@ -1,6 +1,7 @@
 package com.milestoneinstitute.miterp
 
 import com.milestoneinstitute.miterp.core.network.ApiErrorParser
+import com.milestoneinstitute.miterp.core.update.GitHubUpdater
 import com.milestoneinstitute.miterp.ui.navigation.ErpSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,5 +42,13 @@ class ErpCoreUnitTest {
     fun connectExceptionProducesHelpfulServerMessage() {
         val msg = ApiErrorParser.parse(ConnectException("Failed to connect"))
         assertTrue(msg.contains("Server URL"))
+    }
+
+    @Test
+    fun versionComparisonDetectsNewerGitHubReleases() {
+        assertTrue(GitHubUpdater.isNewerVersion("v1.2.1", "1.2.0"))
+        assertTrue(GitHubUpdater.isNewerVersion("v2.0.0", "1.9.9"))
+        assertFalse(GitHubUpdater.isNewerVersion("v1.2.0", "1.2.0-debug"))
+        assertFalse(GitHubUpdater.isNewerVersion("v1.1.1", "1.2.0"))
     }
 }

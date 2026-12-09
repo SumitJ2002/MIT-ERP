@@ -23,7 +23,7 @@ Native Android client for Milestone Institute of Technology ERP (`com.milestonei
 
 ## Prebuilt Android APK
 Download and install the signed APK directly on Android 8.0+ (`minSdk 26`):
-- [mit-erp-v1.1.1-debug.apk](./releases/mit-erp-v1.1.1-debug.apk)
+- [mit-erp-v1.2.0-debug.apk](./releases/mit-erp-v1.2.0-debug.apk)
 
 ## Running with the Django Backend
 1. Open the `android/` folder in **Android Studio** (AGP 8.7+, JDK 17+, Android SDK 35).

@@ -1,10 +1,9 @@
 package com.milestoneinstitute.miterp.ui.auth
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -14,24 +13,31 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.milestoneinstitute.miterp.BuildConfig
+import com.milestoneinstitute.miterp.R
 import com.milestoneinstitute.miterp.core.storage.AppPreferences
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
-import com.milestoneinstitute.miterp.ui.components.ErrorBanner
-import com.milestoneinstitute.miterp.ui.components.MitCard
+import com.milestoneinstitute.miterp.core.theme.ThemePreference
+import com.milestoneinstitute.miterp.core.update.AppUpdateInfo
+import com.milestoneinstitute.miterp.ui.components.*
 
 @Composable
 fun AuthScreen(
     serverUrl: String,
+    themePreference: ThemePreference,
+    updateInfo: AppUpdateInfo?,
     isSigningIn: Boolean,
     authError: String?,
     healthMessage: String?,
+    onThemeChange: (ThemePreference) -> Unit,
+    onOpenUpdate: () -> Unit,
     onServerUrlChange: (String) -> Unit,
     onTestConnection: () -> Unit,
     onSignIn: (username: String, password: String) -> Unit,
@@ -60,44 +66,34 @@ fun AuthScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 28.dp),
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.brand),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "MIT",
-                    color = colors.onBrand,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                )
+            if (updateInfo?.isUpdateAvailable == true) {
+                Box(modifier = Modifier.widthIn(max = 440.dp).padding(bottom = 14.dp)) {
+                    UpdateAvailableBanner(updateInfo = updateInfo, onClick = onOpenUpdate)
+                }
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "MIT-ERP",
-                style = MaterialTheme.typography.displaySmall,
-                color = colors.ink,
-            )
-            Text(
-                text = "Milestone Institute of Technology",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.muted,
-            )
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            MitCard(modifier = Modifier.widthIn(max = 440.dp), contentPadding = PaddingValues(20.dp)) {
-                Text("Sign in", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
-                Spacer(modifier = Modifier.height(4.dp))
+            MitCard(modifier = Modifier.widthIn(max = 440.dp), contentPadding = PaddingValues(24.dp)) {
+                Image(
+                    painter = painterResource(
+                        id = if (colors.isDark) R.drawable.mit_footer_logo else R.drawable.mit_header_logo,
+                    ),
+                    contentDescription = "Milestone Institute of Technology",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .height(44.dp)
+                        .fillMaxWidth(0.75f),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                EyebrowText("STUDENT MANAGEMENT PORTAL")
+                Spacer(modifier = Modifier.height(2.dp))
+                Text("MIT-ERP", style = MaterialTheme.typography.displaySmall, color = colors.ink)
                 Text(
-                    "Use your institute username or student admission number.",
-                    style = MaterialTheme.typography.bodySmall,
+                    "Sign in to continue to your workspace.",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = colors.muted,
                 )
 
@@ -106,7 +102,7 @@ fun AuthScreen(
                     ErrorBanner(message = authError)
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 OutlinedTextField(
                     value = username,
@@ -142,6 +138,7 @@ fun AuthScreen(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             if (username.isNotBlank() && password.isNotBlank() && !isSigningIn) {
+                                onServerUrlChange(editableUrl)
                                 onSignIn(username.trim(), password)
                             }
                         },
@@ -256,14 +253,33 @@ fun AuthScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text("Signing in...")
                     } else {
-                        Text("Sign in to MIT-ERP")
+                        Text("Sign in")
                     }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = colors.line)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Appearance", style = MaterialTheme.typography.labelLarge, color = colors.muted)
+                    ThemeSegmentedControl(
+                        selected = themePreference,
+                        onSelect = onThemeChange,
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "Connected to: $serverUrl",
+                text = "Milestone Institute of Technology · v${BuildConfig.VERSION_NAME.substringBefore('-')}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.muted,
+            )
+            Text(
+                text = "Server: $serverUrl",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.muted,
             )
@@ -322,22 +338,8 @@ private fun PasswordResetDialog(
                 } else {
                     OutlinedTextField(value = uid, onValueChange = { uid = it }, label = { Text("UID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = token, onValueChange = { token = it }, label = { Text("Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
-                        value = newPass,
-                        onValueChange = { newPass = it },
-                        label = { Text("New Password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = confirmPass,
-                        onValueChange = { confirmPass = it },
-                        label = { Text("Confirm Password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    OutlinedTextField(value = newPass, onValueChange = { newPass = it }, label = { Text("New Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = confirmPass, onValueChange = { confirmPass = it }, label = { Text("Confirm Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 }
             }
         },
@@ -351,14 +353,8 @@ private fun PasswordResetDialog(
                             busy = true
                             onRequestReset(identifier.trim()) { res ->
                                 busy = false
-                                res.onSuccess { msg ->
-                                    isError = false
-                                    feedback = msg
-                                    step = 1
-                                }.onFailure { err ->
-                                    isError = true
-                                    feedback = err.message
-                                }
+                                res.onSuccess { msg -> isError = false; feedback = msg; step = 1 }
+                                    .onFailure { err -> isError = true; feedback = err.message }
                             }
                         },
                     ) { Text(if (busy) "Sending..." else "Send") }
@@ -370,14 +366,8 @@ private fun PasswordResetDialog(
                         busy = true
                         onConfirmReset(uid.trim(), token.trim(), newPass, confirmPass) { res ->
                             busy = false
-                            res.onSuccess { msg ->
-                                isError = false
-                                feedback = msg
-                                onDismiss()
-                            }.onFailure { err ->
-                                isError = true
-                                feedback = err.message
-                            }
+                            res.onSuccess { msg -> isError = false; feedback = msg; onDismiss() }
+                                .onFailure { err -> isError = true; feedback = err.message }
                         }
                     },
                 ) { Text(if (busy) "Saving..." else "Reset Password") }

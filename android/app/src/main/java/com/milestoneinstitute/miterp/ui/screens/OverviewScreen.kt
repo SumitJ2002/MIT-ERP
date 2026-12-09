@@ -29,6 +29,7 @@ import com.milestoneinstitute.miterp.AppContainer
 import com.milestoneinstitute.miterp.core.network.ApiErrorParser
 import com.milestoneinstitute.miterp.core.network.dto.*
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
+import com.milestoneinstitute.miterp.core.update.AppUpdateInfo
 import com.milestoneinstitute.miterp.ui.components.*
 import com.milestoneinstitute.miterp.ui.navigation.ErpSection
 import kotlinx.coroutines.async
@@ -40,6 +41,8 @@ import java.time.LocalDate
 fun OverviewScreen(
     container: AppContainer,
     user: UserProfileDto,
+    updateInfo: AppUpdateInfo? = null,
+    onOpenUpdate: () -> Unit = {},
     onNavigate: (ErpSection) -> Unit,
 ) {
     val colors = LocalMitColors.current
@@ -146,36 +149,21 @@ fun OverviewScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (fromCache) item { OfflineBanner() }
+            if (updateInfo?.isUpdateAvailable == true) {
+                item { UpdateAvailableBanner(updateInfo = updateInfo, onClick = onOpenUpdate) }
+            }
             if (errorMsg != null) item { ErrorBanner(message = errorMsg.orEmpty(), onRetry = { loadDashboard() }) }
 
-            // Welcome Hero Card
+            // PWA Page Title Header
             item {
-                MitCard(backgroundColor = colors.brandSoftBg) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            RoleBadge(role = role)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Welcome back, ${user.displayName.ifBlank { user.username }}",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = colors.ink,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (user.department.isNotBlank()) "${user.department} · Milestone Institute ERP" else "Milestone Institute of Technology · Campus ERP",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted,
-                            )
-                        }
-                        IconButton(onClick = { loadDashboard(true) }) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = colors.brand)
-                        }
-                    }
-                }
+                PageTitleCard(
+                    eyebrow = "YOUR INSTITUTE AT A GLANCE",
+                    title = "Overview",
+                    subtitle = "Welcome back, ${user.displayName.ifBlank { user.username }} · ${user.role.lowercase().replaceFirstChar { it.uppercase() }}",
+                    icon = Icons.Outlined.Dashboard,
+                    actionLabel = if (isManager) "Admit" else null,
+                    onAction = if (isManager) { { onNavigate(ErpSection.STUDENTS) } } else null,
+                )
             }
 
             if (isLoading && batches.isEmpty() && courses.isEmpty()) {

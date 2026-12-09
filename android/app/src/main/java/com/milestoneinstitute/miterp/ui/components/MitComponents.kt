@@ -31,9 +31,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.milestoneinstitute.miterp.core.network.dto.PaymentDto
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
+import com.milestoneinstitute.miterp.core.theme.ThemePreference
+import com.milestoneinstitute.miterp.core.update.AppUpdateInfo
+import com.milestoneinstitute.miterp.core.update.GitHubUpdater
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -530,6 +534,214 @@ fun uriToMultipartPart(
     val reqBody = bytes.toRequestBody(mime.toMediaTypeOrNull())
     val fileName = "${fallbackFileName.substringBeforeLast('.')}.$ext"
     return MultipartBody.Part.createFormData(partName, fileName, reqBody)
+}
+
+@Composable
+fun EyebrowText(
+    text: String,
+    color: Color = LocalMitColors.current.brand,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text.uppercase(),
+        color = color,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun PageTitleCard(
+    eyebrow: String,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = LocalMitColors.current
+    MitCard(contentPadding = PaddingValues(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.brandSoftBg,
+                border = BorderStroke(1.dp, colors.brand.copy(alpha = 0.25f)),
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = colors.brand, modifier = Modifier.size(22.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                EyebrowText(eyebrow)
+                Text(title, style = MaterialTheme.typography.headlineSmall, color = colors.ink)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+            }
+            if (actionLabel != null && onAction != null) {
+                Button(
+                    onClick = onAction,
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(actionLabel, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ThemeSegmentedControl(
+    selected: ThemePreference,
+    onSelect: (ThemePreference) -> Unit,
+) {
+    val colors = LocalMitColors.current
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = colors.surfaceAlt,
+        border = BorderStroke(1.dp, colors.line),
+    ) {
+        Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            ThemePreference.entries.forEach { pref ->
+                val active = pref == selected
+                val label = when (pref) {
+                    ThemePreference.SYSTEM -> "Auto"
+                    ThemePreference.LIGHT -> "Light"
+                    ThemePreference.DARK -> "Dark"
+                }
+                Surface(
+                    onClick = { onSelect(pref) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (active) colors.brand else Color.Transparent,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) colors.onBrand else colors.muted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UpdateAvailableBanner(
+    updateInfo: AppUpdateInfo,
+    onClick: () -> Unit,
+) {
+    val colors = LocalMitColors.current
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = colors.brandSoftBg,
+        border = BorderStroke(1.dp, colors.brand.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = colors.brand, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Update Available · ${updateInfo.latestTag}", style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                Text("Tap to download & install from GitHub", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+            }
+            Text("Update", style = MaterialTheme.typography.labelLarge, color = colors.brand)
+        }
+    }
+}
+
+@Composable
+fun UpdatePromptDialog(
+    context: Context,
+    updateInfo: AppUpdateInfo?,
+    isChecking: Boolean,
+    isDownloading: Boolean,
+    progress: Float,
+    statusMessage: String?,
+    onCheckNow: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalMitColors.current
+    AlertDialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = colors.brand)
+                Text(if (updateInfo?.isUpdateAvailable == true) "Update Available (${updateInfo.latestTag})" else "MIT-ERP App Updates")
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (updateInfo != null) {
+                    DetailRow("Installed", "v${updateInfo.currentVersion}")
+                    DetailRow("Latest GitHub", updateInfo.latestTag)
+                    if (updateInfo.apkSizeBytes > 0L) {
+                        val sizeMb = String.format(Locale.US, "%.2f MB", updateInfo.apkSizeBytes / (1024.0 * 1024.0))
+                        DetailRow("APK Size", sizeMb)
+                    }
+                    if (updateInfo.releaseNotes.isNotBlank()) {
+                        HorizontalDivider()
+                        Text(
+                            text = updateInfo.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink,
+                        )
+                    }
+                } else {
+                    Text("Check GitHub Releases (SumitJ2002/MIT-ERP) for newer APK versions.", style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = colors.brand,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("${(progress * 100).toInt()}% downloaded", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                }
+
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = colors.brand)
+                }
+            }
+        },
+        confirmButton = {
+            if (updateInfo?.isUpdateAvailable == true) {
+                Button(enabled = !isDownloading, onClick = onDownloadAndInstall) {
+                    Text(if (isDownloading) "Downloading..." else "Download & Install")
+                }
+            } else {
+                Button(enabled = !isChecking && !isDownloading, onClick = onCheckNow) {
+                    Text(if (isChecking) "Checking..." else "Check Now")
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (updateInfo != null) {
+                    TextButton(enabled = !isDownloading, onClick = { GitHubUpdater.openReleasePage(context, updateInfo.releasePageUrl) }) {
+                        Text("GitHub")
+                    }
+                }
+                TextButton(enabled = !isDownloading, onClick = onDismiss) { Text("Close") }
+            }
+        },
+    )
 }
 
 fun formatInr(amountRaw: String?): String {

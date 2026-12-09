@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.milestoneinstitute.miterp.AppContainer
+import com.milestoneinstitute.miterp.BuildConfig
 import com.milestoneinstitute.miterp.core.network.ApiErrorParser
 import com.milestoneinstitute.miterp.core.network.dto.*
 import com.milestoneinstitute.miterp.core.storage.AppPreferences
@@ -232,6 +233,9 @@ fun ProfileScreen(
     onSetQuickPin: (String?) -> Unit,
     onSetBiometric: (Boolean) -> Unit,
     onLockNow: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdate: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val user = appState.user ?: return
@@ -293,6 +297,15 @@ fun ProfileScreen(
         }
         if (errorMsg != null) {
             item { ErrorBanner(errorMsg.orEmpty()) }
+        }
+
+        item {
+            PageTitleCard(
+                eyebrow = "YOUR ACCOUNT",
+                title = "My Profile",
+                subtitle = "View your account, security & app update settings.",
+                icon = Icons.Outlined.Person,
+            )
         }
 
         // Identity Summary + Photo Controls
@@ -486,6 +499,53 @@ fun ProfileScreen(
                 }
                 if (!appState.healthMessage.isNullOrBlank()) {
                     Text(appState.healthMessage, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                }
+            }
+        }
+
+        // GitHub App Updates Card
+        item {
+            MitCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        EyebrowText("GITHUB RELEASES")
+                        Text("App Updates", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME.substringBefore('-')}" +
+                                (appState.updateInfo?.let { " · Latest: ${it.latestTag}" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.muted,
+                        )
+                    }
+                    if (appState.updateInfo?.isUpdateAvailable == true) {
+                        StatusBadge(text = "UPDATE ${appState.updateInfo.latestTag}", tone = BadgeTone.BRAND)
+                    }
+                }
+                if (appState.isDownloadingUpdate) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LinearProgressIndicator(progress = { appState.updateProgress }, color = colors.brand, modifier = Modifier.fillMaxWidth())
+                    Text("${(appState.updateProgress * 100).toInt()}% downloaded", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                }
+                if (!appState.updateMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(appState.updateMessage, style = MaterialTheme.typography.bodySmall, color = colors.brand)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !appState.isCheckingUpdate && !appState.isDownloadingUpdate, onClick = onCheckUpdates) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (appState.isCheckingUpdate) "Checking..." else "Check GitHub")
+                    }
+                    if (appState.updateInfo?.isUpdateAvailable == true) {
+                        Button(enabled = !appState.isDownloadingUpdate, onClick = onDownloadAndInstall) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (appState.isDownloadingUpdate) "Downloading..." else "Download & Install")
+                        }
+                    } else if (appState.updateInfo != null) {
+                        TextButton(onClick = onOpenUpdate) { Text("Details") }
+                    }
                 }
             }
         }

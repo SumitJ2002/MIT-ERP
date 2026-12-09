@@ -1,10 +1,13 @@
 package com.milestoneinstitute.miterp.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -13,20 +16,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.milestoneinstitute.miterp.AppContainer
+import com.milestoneinstitute.miterp.BuildConfig
+import com.milestoneinstitute.miterp.R
 import com.milestoneinstitute.miterp.core.network.dto.*
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
 import com.milestoneinstitute.miterp.core.theme.MitErpTheme
+import com.milestoneinstitute.miterp.core.theme.ThemePreference
 import com.milestoneinstitute.miterp.ui.auth.AppLockOverlay
 import com.milestoneinstitute.miterp.ui.auth.AuthScreen
-import com.milestoneinstitute.miterp.ui.components.AvatarCircle
-import com.milestoneinstitute.miterp.ui.components.LoadingScreen
-import com.milestoneinstitute.miterp.ui.components.MitSearchField
-import com.milestoneinstitute.miterp.ui.components.RoleBadge
+import com.milestoneinstitute.miterp.ui.components.*
 import com.milestoneinstitute.miterp.ui.navigation.ErpSection
 import com.milestoneinstitute.miterp.ui.screens.*
 import kotlinx.coroutines.delay
@@ -37,6 +43,7 @@ import kotlinx.coroutines.launch
 fun MitErpApp(container: AppContainer) {
     val vm: AppViewModel = viewModel(factory = AppViewModel.Factory(container))
     val state by vm.uiState.collectAsState()
+    val context = LocalContext.current
 
     MitErpTheme(themePreference = state.themePreference) {
         val colors = LocalMitColors.current
@@ -45,7 +52,15 @@ fun MitErpApp(container: AppContainer) {
             state.isBootstrapping -> {
                 Surface(modifier = Modifier.fillMaxSize(), color = colors.canvas) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        LoadingScreen("Starting MIT-ERP...")
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Image(
+                                painter = painterResource(id = R.drawable.mit_mark_logo),
+                                contentDescription = "MIT-ERP",
+                                modifier = Modifier.size(64.dp),
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            LoadingScreen("Starting MIT-ERP...")
+                        }
                     }
                 }
             }
@@ -53,9 +68,13 @@ fun MitErpApp(container: AppContainer) {
             state.user == null -> {
                 AuthScreen(
                     serverUrl = state.serverUrl,
+                    themePreference = state.themePreference,
+                    updateInfo = state.updateInfo,
                     isSigningIn = state.isSigningIn,
                     authError = state.authError,
                     healthMessage = state.healthMessage,
+                    onThemeChange = vm::setTheme,
+                    onOpenUpdate = vm::openUpdateDialog,
                     onServerUrlChange = vm::updateServerUrl,
                     onTestConnection = vm::testServerConnection,
                     onSignIn = vm::signIn,
@@ -84,6 +103,20 @@ fun MitErpApp(container: AppContainer) {
                 )
             }
         }
+
+        if (state.showUpdateDialog) {
+            UpdatePromptDialog(
+                context = context,
+                updateInfo = state.updateInfo,
+                isChecking = state.isCheckingUpdate,
+                isDownloading = state.isDownloadingUpdate,
+                progress = state.updateProgress,
+                statusMessage = state.updateMessage,
+                onCheckNow = { vm.checkForUpdates(silent = false) },
+                onDownloadAndInstall = { vm.downloadAndInstallUpdate(context) },
+                onDismiss = vm::dismissUpdateDialog,
+            )
+        }
     }
 }
 
@@ -96,6 +129,7 @@ private fun AuthenticatedShell(
     vm: AppViewModel,
 ) {
     val colors = LocalMitColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
@@ -121,63 +155,69 @@ private fun AuthenticatedShell(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = colors.sidebarBg,
-                modifier = Modifier.width(300.dp),
+                modifier = Modifier.width(304.dp),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(vertical = 16.dp),
+                        .padding(vertical = 14.dp),
                 ) {
+                    // Official MIT Brand Sidebar Header matching PWA .side-brand
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.brand),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("MIT", color = colors.onBrand, fontWeight = FontWeight.ExtraBold)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("MIT-ERP", style = MaterialTheme.typography.titleMedium, color = colors.sidebarInk)
-                            Text("Milestone Institute", style = MaterialTheme.typography.labelSmall, color = colors.sidebarMuted)
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp)
-                            .clickable {
-                                currentSection = ErpSection.PROFILE
-                                scope.launch { drawerState.close() }
-                            },
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AvatarCircle(
-                            name = user.displayName.ifBlank { user.username },
-                            imageUrl = avatarUrl,
-                            size = 36.dp,
+                        Image(
+                            painter = painterResource(id = R.drawable.mit_mark_logo),
+                            contentDescription = "MIT",
+                            modifier = Modifier.size(36.dp),
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(user.displayName.ifBlank { user.username }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("@${user.username}", style = MaterialTheme.typography.labelSmall, color = colors.sidebarMuted)
+                            Text("MIT-ERP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.sidebarInk)
+                            Text("Institute workspace", style = MaterialTheme.typography.labelSmall, color = colors.sidebarMuted)
                         }
-                        RoleBadge(role = user.role)
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = colors.line)
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Surface(
+                        onClick = {
+                            currentSection = ErpSection.PROFILE
+                            scope.launch { drawerState.close() }
+                        },
+                        color = colors.surfaceAlt,
+                        border = BorderStroke(1.dp, colors.line),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AvatarCircle(
+                                name = user.displayName.ifBlank { user.username },
+                                imageUrl = avatarUrl,
+                                size = 34.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(user.displayName.ifBlank { user.username }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("@${user.username}", style = MaterialTheme.typography.labelSmall, color = colors.sidebarMuted)
+                            }
+                            RoleBadge(role = user.role)
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.line)
 
                     LazyColumn(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val grouped = allowedSections.groupBy { it.group }
@@ -200,6 +240,7 @@ private fun AuthenticatedShell(
                                         currentSection = sec
                                         scope.launch { drawerState.close() }
                                     },
+                                    shape = MaterialTheme.shapes.small,
                                     colors = NavigationDrawerItemDefaults.colors(
                                         selectedContainerColor = colors.brandSoftBg,
                                         selectedIconColor = colors.brand,
@@ -211,6 +252,51 @@ private fun AuthenticatedShell(
                             }
                         }
                     }
+
+                    HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = colors.line)
+
+                    // PWA Sidebar Footer + Live Update Link
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                scope.launch { drawerState.close() }
+                                vm.openUpdateDialog()
+                            }
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (appState.isOfflineBannerVisible) colors.warn else colors.success),
+                            )
+                            Text(
+                                text = if (appState.isOfflineBannerVisible) "Offline mode" else "Online workspace",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.sidebarMuted,
+                            )
+                        }
+                        Surface(
+                            color = if (appState.updateInfo?.isUpdateAvailable == true) colors.brandSoftBg else colors.surfaceMuted,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = if (appState.updateInfo?.isUpdateAvailable == true) {
+                                    "Update ${appState.updateInfo.latestTag}"
+                                } else {
+                                    "v${BuildConfig.VERSION_NAME.substringBefore('-')}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (appState.updateInfo?.isUpdateAvailable == true) colors.brand else colors.sidebarMuted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -218,54 +304,94 @@ private fun AuthenticatedShell(
         Scaffold(
             containerColor = colors.canvas,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = colors.surface,
-                        titleContentColor = colors.ink,
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Outlined.Menu, contentDescription = "Open navigation menu")
-                        }
-                    },
-                    title = {
-                        Column {
-                            Text(currentSection.label, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (appState.isOfflineBannerVisible) {
-                                Text("Offline Cache", style = MaterialTheme.typography.labelSmall, color = colors.warn)
+                Surface(
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.line),
+                ) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = colors.surface,
+                            titleContentColor = colors.ink,
+                        ),
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Outlined.Menu, contentDescription = "Open navigation menu")
                             }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showCommandPalette = true }) {
-                            Icon(Icons.Outlined.Search, contentDescription = "Quick jump")
-                        }
-                        IconButton(onClick = { currentSection = ErpSection.NOTICES }) {
-                            Icon(Icons.Outlined.Notifications, contentDescription = "Notices & Events")
-                        }
-                    },
-                )
+                        },
+                        title = {
+                            Column {
+                                EyebrowText("MILESTONE INSTITUTE OF TECHNOLOGY")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Workspace / ",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.muted,
+                                    )
+                                    Text(
+                                        text = currentSection.label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            if (appState.updateInfo?.isUpdateAvailable == true) {
+                                IconButton(onClick = vm::openUpdateDialog) {
+                                    Icon(Icons.Outlined.SystemUpdate, contentDescription = "Update available", tint = colors.brand)
+                                }
+                            }
+                            IconButton(onClick = { showCommandPalette = true }) {
+                                Icon(Icons.Outlined.Search, contentDescription = "Quick jump")
+                            }
+                            IconButton(onClick = {
+                                val next = if (colors.isDark) ThemePreference.LIGHT else ThemePreference.DARK
+                                vm.setTheme(next)
+                            }) {
+                                Icon(
+                                    imageVector = if (colors.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                    contentDescription = "Toggle theme",
+                                )
+                            }
+                            Box(modifier = Modifier.padding(end = 8.dp)) {
+                                AvatarCircle(
+                                    name = user.displayName.ifBlank { user.username },
+                                    imageUrl = avatarUrl,
+                                    size = 32.dp,
+                                    modifier = Modifier.clickable { currentSection = ErpSection.PROFILE },
+                                )
+                            }
+                        },
+                    )
+                }
             },
             bottomBar = {
-                NavigationBar(
-                    containerColor = colors.surface,
-                    tonalElevation = 0.dp,
+                Surface(
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.line),
                 ) {
-                    bottomTabs.forEach { sec ->
-                        val selected = currentSection == sec
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { currentSection = sec },
-                            icon = { Icon(sec.icon, contentDescription = sec.label) },
-                            label = { Text(sec.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = colors.brand,
-                                selectedTextColor = colors.brand,
-                                indicatorColor = colors.brandSoftBg,
-                                unselectedIconColor = colors.muted,
-                                unselectedTextColor = colors.muted,
-                            ),
-                        )
+                    NavigationBar(
+                        containerColor = colors.surface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        bottomTabs.forEach { sec ->
+                            val selected = currentSection == sec
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentSection = sec },
+                                icon = { Icon(sec.icon, contentDescription = sec.label) },
+                                label = { Text(sec.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = colors.brand,
+                                    selectedTextColor = colors.brand,
+                                    indicatorColor = colors.brandSoftBg,
+                                    unselectedIconColor = colors.muted,
+                                    unselectedTextColor = colors.muted,
+                                ),
+                            )
+                        }
                     }
                 }
             },
@@ -276,7 +402,13 @@ private fun AuthenticatedShell(
                     .padding(innerPadding),
             ) {
                 when (currentSection) {
-                    ErpSection.OVERVIEW -> OverviewScreen(container, user) { currentSection = it }
+                    ErpSection.OVERVIEW -> OverviewScreen(
+                        container = container,
+                        user = user,
+                        updateInfo = appState.updateInfo,
+                        onOpenUpdate = vm::openUpdateDialog,
+                        onNavigate = { currentSection = it },
+                    )
                     ErpSection.ATTENDANCE -> AttendanceScreen(container, user)
                     ErpSection.BATCHES_SESSIONS -> BatchesSessionsScreen(container, user)
                     ErpSection.STUDENTS -> StudentsScreen(container, user)
@@ -298,6 +430,9 @@ private fun AuthenticatedShell(
                         onSetQuickPin = vm::setQuickPin,
                         onSetBiometric = vm::setBiometricEnabled,
                         onLockNow = vm::lockNow,
+                        onCheckUpdates = { vm.checkForUpdates(silent = false) },
+                        onOpenUpdate = vm::openUpdateDialog,
+                        onDownloadAndInstall = { vm.downloadAndInstallUpdate(context) },
                         onSignOut = vm::signOut,
                     )
                 }
@@ -373,9 +508,7 @@ private fun CommandPaletteDialog(
                 )
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (matchingSections.isNotEmpty()) {
-                        item {
-                            Text("SECTIONS", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                        }
+                        item { Text("SECTIONS", style = MaterialTheme.typography.labelSmall, color = colors.muted) }
                         items(matchingSections, key = { "sec-${it.route}" }) { sec ->
                             Surface(
                                 modifier = Modifier
@@ -446,8 +579,6 @@ private fun CommandPaletteDialog(
                 }
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

@@ -1,5 +1,6 @@
 package com.milestoneinstitute.miterp.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -7,6 +8,8 @@ import com.milestoneinstitute.miterp.AppContainer
 import com.milestoneinstitute.miterp.core.network.ApiErrorParser
 import com.milestoneinstitute.miterp.core.network.dto.*
 import com.milestoneinstitute.miterp.core.theme.ThemePreference
+import com.milestoneinstitute.miterp.core.update.AppUpdateInfo
+import com.milestoneinstitute.miterp.core.update.GitHubUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +29,12 @@ data class AppUiState(
     val authError: String? = null,
     val healthMessage: String? = null,
     val isOfflineBannerVisible: Boolean = false,
+    val updateInfo: AppUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateProgress: Float = 0f,
+    val updateMessage: String? = null,
+    val showUpdateDialog: Boolean = false,
 )
 
 class AppViewModel(private val container: AppContainer) : ViewModel() {
@@ -67,6 +76,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             bootstrapSession()
+            checkForUpdates(silent = true)
         }
     }
 
@@ -215,6 +225,89 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
 
     fun lockNow() {
         _uiState.update { it.copy(isLocked = true) }
+    }
+
+    fun openUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = true) }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingUpdate = true,
+                    updateMessage = if (silent) it.updateMessage else "Checking GitHub Releases...",
+                )
+            }
+            try {
+                val info = GitHubUpdater.checkLatestRelease()
+                _uiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        updateInfo = info,
+                        showUpdateDialog = if (!silent && info.isUpdateAvailable) true else it.showUpdateDialog,
+                        updateMessage = if (info.isUpdateAvailable) {
+                            "Update available: ${info.latestTag}"
+                        } else if (silent) {
+                            null
+                        } else {
+                            "You are on the latest version (v${info.currentVersion})."
+                        },
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        updateMessage = if (silent) null else (t.message ?: "Could not check GitHub updates."),
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context) {
+        val info = _uiState.value.updateInfo ?: return
+        if (info.apkDownloadUrl.isBlank()) {
+            GitHubUpdater.openReleasePage(context, info.releasePageUrl)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    updateProgress = 0f,
+                    updateMessage = "Downloading ${info.latestTag} APK...",
+                )
+            }
+            try {
+                val file = GitHubUpdater.downloadApk(context, info.apkDownloadUrl) { pct ->
+                    _uiState.update { it.copy(updateProgress = pct) }
+                }
+                val started = GitHubUpdater.installApkOrRequestPermission(context, file)
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateMessage = if (started) {
+                            "Installer opened for ${info.latestTag}."
+                        } else {
+                            "Allow 'Install unknown apps' in Android Settings, then tap Download & Install again."
+                        },
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateMessage = t.message ?: "Failed to download APK update.",
+                    )
+                }
+            }
+        }
     }
 
     fun requestPasswordReset(identifier: String, onDone: (Result<String>) -> Unit) {
