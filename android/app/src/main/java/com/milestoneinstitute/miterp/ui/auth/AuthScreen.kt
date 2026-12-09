@@ -311,11 +311,16 @@ private fun PasswordResetDialog(
     var feedback by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = { Text(if (step == 0) "Reset Password" else "Enter Reset Code") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (feedback != null) {
                     Text(
                         text = feedback.orEmpty(),

@@ -69,6 +69,11 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             launch {
+                container.apiClient.isOfflineFlow.collect { offline ->
+                    _uiState.update { it.copy(isOfflineBannerVisible = offline) }
+                }
+            }
+            launch {
                 container.authExpiredEvents.collect {
                     _uiState.update {
                         it.copy(
@@ -120,6 +125,9 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.preferences.setServerUrl(url)
             _uiState.update { it.copy(healthMessage = null) }
+            if (_uiState.value.user != null) {
+                refreshProfile()
+            }
         }
     }
 
@@ -128,8 +136,12 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(healthMessage = "Testing connection...") }
             try {
                 val health = container.api.health()
+                container.apiClient.setOffline(false)
                 _uiState.update {
-                    it.copy(healthMessage = "Connected (${health.service.ifBlank { "MIT-ERP API" }}: ${health.status})")
+                    it.copy(
+                        healthMessage = "Connected (${health.service.ifBlank { "MIT-ERP API" }}: ${health.status})",
+                        isOfflineBannerVisible = false,
+                    )
                 }
             } catch (t: Throwable) {
                 _uiState.update { it.copy(healthMessage = ApiErrorParser.parse(t)) }

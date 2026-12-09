@@ -1,10 +1,16 @@
 package com.milestoneinstitute.miterp.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -12,9 +18,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milestoneinstitute.miterp.AppContainer
 import com.milestoneinstitute.miterp.core.network.ApiErrorParser
@@ -29,7 +38,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
+private fun formatMonthTitle(monthKey: String): String {
+    val parts = monthKey.split("-")
+    if (parts.size != 2) return monthKey
+    val y = parts[0].toIntOrNull() ?: return monthKey
+    val m = parts[1].toIntOrNull() ?: return monthKey
+    return runCatching {
+        YearMonth.of(y, m).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
+    }.getOrDefault(monthKey)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudentsScreen(
     container: AppContainer,
@@ -58,12 +81,16 @@ fun StudentsScreen(
 
     // Directory Filters & Multi-select
     var searchQuery by remember { mutableStateOf("") }
-    var statusFilter by remember { mutableStateOf("ALL") }
+    var showArchived by remember { mutableStateOf(false) }
     var deptFilter by remember { mutableStateOf<Int?>(null) }
-    var sortKey by remember { mutableStateOf("NEWEST") } // NEWEST, NAME, ADMISSION, BALANCE
-    var multiSelectMode by remember { mutableStateOf(false) }
+    var sortKey by remember { mutableStateOf("NAME") } // NAME, NEWEST, BALANCE, ADMISSION (PWA defaults Name A-Z)
+    var expandedStudentCardId by remember { mutableStateOf<Int?>(null) }
     var selectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showBulkArchiveConfirm by remember { mutableStateOf(false) }
+
+    // Enrollments Filters & Collapse tree
+    var enrDeptFilter by remember { mutableStateOf("ALL") }
+    var selectedEnrollmentDetail by remember { mutableStateOf<EnrollmentDto?>(null) }
 
     // Enquiry Filters
     var enquirySearch by remember { mutableStateOf("") }
@@ -88,15 +115,15 @@ fun StudentsScreen(
                 coroutineScope {
                     val sDef = async {
                         container.api.getStudents(
-                            pageSize = 200,
-                            status = if (statusFilter == "ARCHIVED") "ARCHIVED" else null,
+                            pageSize = 250,
+                            status = if (showArchived) "ARCHIVED" else null,
                         ).results
                     }
                     val dDef = async { container.api.getDepartments(pageSize = 100).results }
                     val cDef = async { container.api.getCourses(pageSize = 100).results }
                     val pDef = async { container.api.getModulePackages(pageSize = 200).results }
                     val mDef = async { container.api.getModules(pageSize = 300).results }
-                    val eDef = async { container.api.getEnrollments(pageSize = 200).results }
+                    val eDef = async { container.api.getEnrollments(pageSize = 250).results }
                     val qDef = async {
                         if (canManage) runCatching { container.api.getEnquiries(pageSize = 200).results }.getOrDefault(emptyList())
                         else emptyList()
@@ -118,12 +145,12 @@ fun StudentsScreen(
         }
     }
 
-    LaunchedEffect(user.id, statusFilter) { loadAll() }
+    LaunchedEffect(user.id, showArchived) { loadAll() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = activeTab, containerColor = colors.surface, contentColor = colors.brand) {
             Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Directory (${students.size})") })
-            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Enrollments") })
+            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Enrollments (${enrollments.size})") })
             if (canManage) {
                 Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Enquiries (${enquiries.size})") })
             }
@@ -132,27 +159,31 @@ fun StudentsScreen(
         if (!feedback.isNullOrBlank()) FeedbackBanner(feedback.orEmpty()) { feedback = null }
         if (errorMsg != null) Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(errorMsg.orEmpty(), onRetry = { loadAll() }) }
 
-        if (loading && students.isEmpty()) {
+        if (loading && students.isEmpty() && enrollments.isEmpty()) {
             LoadingScreen("Loading student records...")
         } else {
             MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
                 when (activeTab) {
                     0 -> {
                         val q = searchQuery.trim().lowercase()
-                        val filtered = students.filter { s ->
-                            (statusFilter == "ALL" || s.status == statusFilter) &&
-                                (deptFilter == null || s.department == deptFilter) &&
-                                (q.isEmpty() || s.name.lowercase().contains(q) || s.admissionNumber.lowercase().contains(q) || s.mobile.contains(q) || s.departmentName.lowercase().contains(q))
+                        val visibleSource = students.filter { s ->
+                            if (showArchived) s.status == "ARCHIVED" else s.status != "ARCHIVED"
+                        }
+                        val filtered = visibleSource.filter { s ->
+                            (deptFilter == null || s.department == deptFilter) &&
+                                (q.isEmpty() || s.name.lowercase().contains(q) || s.admissionNumber.lowercase().contains(q) || s.email.lowercase().contains(q) || s.mobile.contains(q) || s.departmentName.lowercase().contains(q))
                         }.let { list ->
                             when (sortKey) {
-                                "NAME" -> list.sortedBy { it.name.lowercase() }
+                                "NEWEST" -> list.sortedByDescending { it.admissionDate.ifBlank { it.createdAt } }
                                 "ADMISSION" -> list.sortedBy { it.admissionNumber.lowercase() }
                                 "BALANCE" -> list.sortedByDescending { it.feeSummary?.balance?.toDoubleOrNull() ?: 0.0 }
-                                else -> list
+                                else -> list.sortedBy { it.name.lowercase() }
                             }
                         }
 
+                        val allFilteredSelected = filtered.isNotEmpty() && filtered.all { it.id in selectedIds }
                         val dirListState = rememberLazyListState()
+
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
                                 state = dirListState,
@@ -162,123 +193,539 @@ fun StudentsScreen(
                             ) {
                                 item {
                                     PageTitleCard(
-                                        eyebrow = "Student Directory",
-                                        title = "Students & Admissions",
-                                        subtitle = "${filtered.size} matching profiles",
+                                        eyebrow = if (showArchived) "ARCHIVE VAULT" else "DIRECTORY",
+                                        title = if (showArchived) "Archived students" else "Students directory",
+                                        subtitle = if (showArchived) "Archived profiles and reserved admission numbers" else "${filtered.size} student${if (filtered.size == 1) "" else "s"} matching filters",
                                         icon = Icons.Outlined.School,
-                                        actionLabel = if (canManage) "Admit Student" else null,
+                                        actionLabel = if (canManage && !showArchived) "Add student" else null,
                                         onAction = { prefillEnquiryForAdmission = null; showAdmissionWizard = true },
                                     )
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    MitSearchField(searchQuery, { searchQuery = it }, "Search name, admission no., email...")
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
+
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
+                                        if (canManage) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    showArchived = !showArchived
+                                                    selectedIds = emptySet()
+                                                    expandedStudentCardId = null
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(32.dp),
+                                                shape = MaterialTheme.shapes.small,
+                                                colors = if (showArchived) ButtonDefaults.outlinedButtonColors(containerColor = colors.brandSoftBg, contentColor = colors.brand) else ButtonDefaults.outlinedButtonColors(),
+                                            ) {
+                                                Icon(if (showArchived) Icons.Outlined.School else Icons.Outlined.Inventory2, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(if (showArchived) "View all students" else "View archived", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        if (filtered.isNotEmpty()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    selectedIds = if (allFilteredSelected) emptySet() else filtered.map { it.id }.toSet()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(32.dp),
+                                                shape = MaterialTheme.shapes.small,
+                                                colors = if (allFilteredSelected) ButtonDefaults.outlinedButtonColors(containerColor = colors.brandSoftBg, contentColor = colors.brand) else ButtonDefaults.outlinedButtonColors(),
+                                            ) {
+                                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(if (allFilteredSelected) "Deselect all" else "Select all (${filtered.size})", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
                                         OutlinedButton(
                                             onClick = {
+                                                val exportList = if (selectedIds.isNotEmpty()) filtered.filter { it.id in selectedIds } else filtered
                                                 shareCsvFile(
                                                     context = context,
-                                                    fileName = "mit-students.csv",
-                                                    headers = listOf("Admission #", "Name", "Mobile", "Email", "Department", "Status", "Balance"),
-                                                    rows = filtered.map { s ->
-                                                        listOf(s.admissionNumber, s.name, s.mobile, s.email, s.departmentName, s.status, s.feeSummary?.balance ?: "0")
+                                                    fileName = "mit-erp-students.csv",
+                                                    headers = listOf("Admission #", "Name", "Department", "Email", "Mobile", "Status", "Admission Date", "Latest Course", "Balance"),
+                                                    rows = exportList.map { s ->
+                                                        listOf(s.admissionNumber, s.name, s.departmentName, s.email, s.mobile, s.status, s.admissionDate, s.feeSummary?.courseName ?: "", s.feeSummary?.balance ?: "0.00")
                                                     },
                                                 )
                                             },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp),
+                                            shape = MaterialTheme.shapes.small,
                                         ) {
-                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Export CSV (${filtered.size})")
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Export CSV", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    MitSearchField(searchQuery, { searchQuery = it }, "Search name, admission #, mobile...")
-                                Spacer(modifier = Modifier.height(8.dp))
-                                FilterChipRow(
-                                    options = listOf("ALL" to "Active List", "ACTIVE" to "Active", "INACTIVE" to "Inactive", "ARCHIVED" to "Archived"),
-                                    selectedKey = statusFilter,
-                                    onSelect = { statusFilter = it; selectedIds = emptySet() },
-                                )
-                                if (departments.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    FilterChipRow(
-                                        options = listOf("ALL" to "All Depts") + departments.map { "${it.id}" to it.name },
-                                        selectedKey = deptFilter?.toString() ?: "ALL",
-                                        onSelect = { deptFilter = if (it == "ALL") null else it.toIntOrNull() },
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(modifier = Modifier.weight(1f)) {
+
+                                    if (departments.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(8.dp))
                                         FilterChipRow(
-                                            options = listOf("NEWEST" to "Newest", "NAME" to "A–Z", "ADMISSION" to "Adm #", "BALANCE" to "Due"),
-                                            selectedKey = sortKey,
-                                            onSelect = { sortKey = it },
+                                            options = listOf("ALL" to "All Depts") + departments.map { "${it.id}" to it.name },
+                                            selectedKey = deptFilter?.toString() ?: "ALL",
+                                            onSelect = { deptFilter = if (it == "ALL") null else it.toIntOrNull() },
                                         )
                                     }
-                                    if (canManage && statusFilter != "ARCHIVED") {
-                                        TextButton(onClick = {
-                                            multiSelectMode = !multiSelectMode
-                                            if (!multiSelectMode) selectedIds = emptySet()
-                                        }) {
-                                            Text(if (multiSelectMode) "Cancel Select" else "Select")
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    FilterChipRow(
+                                        options = listOf("NAME" to "Sort: Name (A–Z)", "NEWEST" to "Newest admitted", "BALANCE" to "Highest balance", "ADMISSION" to "Admission #"),
+                                        selectedKey = sortKey,
+                                        onSelect = { sortKey = it },
+                                    )
+                                }
+
+                                if (filtered.isEmpty()) {
+                                    item {
+                                        EmptyState(
+                                            icon = Icons.Outlined.School,
+                                            title = if (showArchived) "No archived students" else "No matching students",
+                                            message = "Adjust search or department filters, or admit a new student.",
+                                        )
+                                    }
+                                } else {
+                                    items(filtered, key = { it.id }) { st ->
+                                        val isExpanded = expandedStudentCardId == st.id
+                                        val isChecked = st.id in selectedIds
+                                        val discAmt = st.feeSummary?.discountAmount?.toDoubleOrNull() ?: 0.0
+
+                                        MitCard(
+                                            onClick = { expandedStudentCardId = if (isExpanded) null else st.id },
+                                            backgroundColor = if (isExpanded || isChecked) colors.surfaceAlt else colors.surface,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Checkbox(
+                                                    checked = isChecked,
+                                                    onCheckedChange = { c ->
+                                                        selectedIds = if (c) selectedIds + st.id else selectedIds - st.id
+                                                    },
+                                                    modifier = Modifier.size(22.dp).padding(top = 6.dp),
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFFFF7ED))
+                                                        .border(1.5.dp, Color(0xFFEA580C), CircleShape),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = st.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFC25000),
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Text(
+                                                            text = st.name,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = colors.ink,
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                        Icon(
+                                                            if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                                            contentDescription = null,
+                                                            tint = colors.muted,
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                    ) {
+                                                        RoleBadge(role = "STUDENT")
+                                                        if (st.admissionNumber.isNotBlank()) StatusBadge("#${st.admissionNumber}", tone = BadgeTone.INFO)
+                                                        if (st.departmentName.isNotBlank()) StatusBadge(st.departmentName, tone = BadgeTone.NEUTRAL)
+                                                        if (discAmt > 0.0) {
+                                                            StatusBadge(
+                                                                text = "Discount ${formatInr(discAmt)}" +
+                                                                    if (!st.feeSummary?.discountReason.isNullOrBlank()) " · ${st.feeSummary?.discountReason}" else "",
+                                                                tone = BadgeTone.SUCCESS,
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = "${st.email.ifBlank { "No email" }} · ${st.mobile.ifBlank { "No mobile" }}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.muted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    st.feeSummary?.let { fee ->
+                                                        Text(
+                                                            text = "${fee.courseName ?: "Course"} Fee: ${formatInr(fee.totalFee)} (Bal ${formatInr(fee.balance)})",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if ((fee.balance.toDoubleOrNull() ?: 0.0) > 0) colors.brand else colors.success,
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (isExpanded) {
+                                                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.line)
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = { selectedStudent = st },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(32.dp),
+                                                        shape = MaterialTheme.shapes.small,
+                                                    ) {
+                                                        Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text("Details", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                    if (st.status == "ARCHIVED" && canManage) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    try {
+                                                                        container.api.restoreStudent(st.id)
+                                                                        feedback = "Restored ${st.name}."
+                                                                        loadAll(true)
+                                                                    } catch (t: Throwable) {
+                                                                        errorMsg = ApiErrorParser.parse(t)
+                                                                    }
+                                                                }
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                            modifier = Modifier.height(32.dp),
+                                                            shape = MaterialTheme.shapes.small,
+                                                        ) { Text("Return to main list", style = MaterialTheme.typography.labelSmall) }
+                                                    } else if (canManage) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    try {
+                                                                        val creds = container.api.resetStudentCredentials(st.id)
+                                                                        issuedCreds = creds
+                                                                        onRecordCredential(creds.person, "STUDENT", creds.username, creds.password)
+                                                                    } catch (t: Throwable) {
+                                                                        errorMsg = ApiErrorParser.parse(t)
+                                                                    }
+                                                                }
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                            modifier = Modifier.height(32.dp),
+                                                            shape = MaterialTheme.shapes.small,
+                                                        ) {
+                                                            Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("Issue login", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = { editingStudent = st },
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                            modifier = Modifier.height(32.dp),
+                                                            shape = MaterialTheme.shapes.small,
+                                                        ) {
+                                                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    try {
+                                                                        container.api.archiveStudent(st.id)
+                                                                        feedback = "Archived ${st.name}."
+                                                                        loadAll(true)
+                                                                    } catch (t: Throwable) {
+                                                                        errorMsg = ApiErrorParser.parse(t)
+                                                                    }
+                                                                }
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                            modifier = Modifier.height(32.dp),
+                                                            shape = MaterialTheme.shapes.small,
+                                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                                                            border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.5f)),
+                                                        ) {
+                                                            Icon(Icons.Outlined.Inventory2, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("Archive", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                                if (multiSelectMode && selectedIds.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Button(
-                                        onClick = { showBulkArchiveConfirm = true },
-                                        colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onBrand),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text("Archive ${selectedIds.size} Selected Students")
-                                    }
+
+                                if (selectedIds.isNotEmpty()) {
+                                    item { Spacer(modifier = Modifier.height(64.dp)) }
                                 }
                             }
 
-                            if (filtered.isEmpty()) {
-                                item { EmptyState(title = "No matching students", message = "Adjust filters or admit a new student.") }
+                            if (selectedIds.isNotEmpty()) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    color = colors.surface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, colors.brand.copy(alpha = 0.5f)),
+                                    shadowElevation = 6.dp,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("${selectedIds.size} selected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.ink)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val selRows = filtered.filter { it.id in selectedIds }
+                                                    shareCsvFile(
+                                                        context = context,
+                                                        fileName = "mit-students-selected.csv",
+                                                        headers = listOf("Admission #", "Name", "Department", "Email", "Mobile", "Status", "Balance"),
+                                                        rows = selRows.map { s -> listOf(s.admissionNumber, s.name, s.departmentName, s.email, s.mobile, s.status, s.feeSummary?.balance ?: "0.00") },
+                                                    )
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(30.dp),
+                                            ) { Text("CSV", style = MaterialTheme.typography.labelSmall) }
+                                            if (canManage && !showArchived) {
+                                                Button(
+                                                    onClick = { showBulkArchiveConfirm = true },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onBrand),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(30.dp),
+                                                ) { Text("Archive", style = MaterialTheme.typography.labelSmall) }
+                                            }
+                                            TextButton(
+                                                onClick = { selectedIds = emptySet() },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(30.dp),
+                                            ) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                    }
+                                }
                             } else {
-                                items(filtered, key = { it.id }) { st ->
-                                    MitCard(onClick = {
-                                        if (multiSelectMode) {
-                                            selectedIds = if (st.id in selectedIds) selectedIds - st.id else selectedIds + st.id
-                                        } else {
-                                            selectedStudent = st
-                                        }
-                                    }) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            if (multiSelectMode) {
-                                                Checkbox(
-                                                    checked = st.id in selectedIds,
-                                                    onCheckedChange = { c -> selectedIds = if (c) selectedIds + st.id else selectedIds - st.id },
-                                                )
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(st.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                                Text("${st.admissionNumber} · ${st.departmentName}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                            }
-                                            StatusBadge(text = st.status)
-                                        }
-                                        st.feeSummary?.let { fee ->
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(fee.courseName ?: "Enrollment", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                                                Text(
-                                                    text = "Bal: ${formatInr(fee.balance)}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = if ((fee.balance.toDoubleOrNull() ?: 0.0) > 0) colors.warn else colors.success,
-                                                )
+                                ScrollToTopFab(
+                                    listState = dirListState,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(16.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // 1. PWA Enrollments Tab: Department -> Year -> Month -> Student Enrollment Cards
+                    1 -> {
+                        val enrDepts = enrollments.map { it.departmentName.ifBlank { "Unassigned" } }.distinct().sorted()
+                        val filteredEnr = enrollments.filter { enrDeptFilter == "ALL" || it.departmentName.ifBlank { "Unassigned" } == enrDeptFilter }
+                        val deptTree = filteredEnr.groupBy { it.departmentName.ifBlank { "Unassigned" } }.entries.sortedBy { it.key }
+                        val collapsedMap = remember { mutableStateMapOf<String, Boolean>() }
+                        val enrListState = rememberLazyListState()
+
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = enrListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                item {
+                                    PageTitleCard(
+                                        eyebrow = "ACADEMIC",
+                                        title = "Enrollments by department",
+                                        subtitle = "Student course enrollments grouped department-wise",
+                                        icon = Icons.Outlined.AccountTree,
+                                    )
+                                    if (enrDepts.size > 1) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        FilterChipRow(
+                                            options = listOf("ALL" to "All Depts (${enrDepts.size})") + enrDepts.map { it to it },
+                                            selectedKey = enrDeptFilter,
+                                            onSelect = { enrDeptFilter = it },
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        StatusBadge("✓ Completed", tone = BadgeTone.SUCCESS)
+                                        StatusBadge("● Ongoing", tone = BadgeTone.INFO)
+                                        StatusBadge("◷ Planned", tone = BadgeTone.BRAND)
+                                        StatusBadge("○ Unassigned", tone = BadgeTone.NEUTRAL)
+                                    }
+                                }
+
+                                if (deptTree.isEmpty()) {
+                                    item { EmptyState(title = "No enrollments found", message = "Enrolled students appear here grouped by department.") }
+                                } else {
+                                    deptTree.forEach { (deptName, deptEnrs) ->
+                                        val yearMap = deptEnrs.groupBy { enr ->
+                                            val raw = enr.enrolledOn.trim()
+                                            if (raw.length >= 4) raw.take(4) else "Unknown"
+                                        }.entries.sortedByDescending { it.key }
+                                        val deptKey = "enrdept:$deptName"
+                                        val isDeptCollapsed = collapsedMap[deptKey] == true
+
+                                        item(key = deptKey) {
+                                            MitCard {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { collapsedMap[deptKey] = !isDeptCollapsed },
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(deptName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.ink)
+                                                        Text("${yearMap.size} year${if (yearMap.size == 1) "" else "s"} · ${deptEnrs.size} enrollments", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                                    }
+                                                    Icon(if (isDeptCollapsed) Icons.Outlined.KeyboardArrowRight else Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = colors.muted)
+                                                }
+
+                                                if (!isDeptCollapsed) {
+                                                    Spacer(modifier = Modifier.height(10.dp))
+                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                        yearMap.forEachIndexed { yIdx, (year, yearEnrs) ->
+                                                            val yearKey = "enryear:$deptName:$year"
+                                                            val isYearCollapsed = collapsedMap[yearKey] ?: (yIdx > 0)
+                                                            val monthMap = yearEnrs.groupBy { enr ->
+                                                                val raw = enr.enrolledOn.trim()
+                                                                if (raw.length >= 7) raw.take(7) else "Unknown"
+                                                            }.entries.sortedByDescending { it.key }
+
+                                                            Surface(
+                                                                color = colors.surfaceAlt,
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                border = BorderStroke(1.dp, colors.line),
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                            ) {
+                                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                                    Row(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .clickable { collapsedMap[yearKey] = !isYearCollapsed },
+                                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                    ) {
+                                                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                            StatusBadge(year, tone = BadgeTone.BRAND)
+                                                                            Text("${yearEnrs.size} student${if (yearEnrs.size == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                                                                        }
+                                                                        Icon(if (isYearCollapsed) Icons.Outlined.KeyboardArrowRight else Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = colors.muted)
+                                                                    }
+
+                                                                    if (!isYearCollapsed) {
+                                                                        Spacer(modifier = Modifier.height(8.dp))
+                                                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                            monthMap.forEachIndexed { mIdx, (monthKey, monthEnrs) ->
+                                                                                val mKey = "enrmon:$deptName:$year:$monthKey"
+                                                                                val isMonthCollapsed = collapsedMap[mKey] ?: (yIdx > 0 || mIdx > 0)
+                                                                                Column {
+                                                                                    Row(
+                                                                                        modifier = Modifier
+                                                                                            .fillMaxWidth()
+                                                                                            .clip(RoundedCornerShape(8.dp))
+                                                                                            .clickable { collapsedMap[mKey] = !isMonthCollapsed }
+                                                                                            .padding(vertical = 4.dp),
+                                                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                                    ) {
+                                                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                                            Text(formatMonthTitle(monthKey), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.ink)
+                                                                                            StatusBadge("${monthEnrs.size}", tone = BadgeTone.INFO)
+                                                                                        }
+                                                                                        Icon(if (isMonthCollapsed) Icons.Outlined.KeyboardArrowRight else Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
+                                                                                    }
+
+                                                                                    if (!isMonthCollapsed) {
+                                                                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                                                                            monthEnrs.sortedByDescending { it.enrolledOn }.forEach { enr ->
+                                                                                                val discAmt = enr.feeSummary?.discountAmount?.toDoubleOrNull() ?: 0.0
+                                                                                                Surface(
+                                                                                                    onClick = { selectedEnrollmentDetail = enr },
+                                                                                                    color = colors.surface,
+                                                                                                    shape = RoundedCornerShape(10.dp),
+                                                                                                    border = BorderStroke(1.dp, colors.line),
+                                                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                                                ) {
+                                                                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                                                                        Row(
+                                                                                                            modifier = Modifier.fillMaxWidth(),
+                                                                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                                                        ) {
+                                                                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                                                                Text(enr.studentName.ifBlank { "Student #${enr.student}" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colors.ink)
+                                                                                                                val metaLine = buildString {
+                                                                                                                    append("${enr.courseName} · ${enr.packageName.ifBlank { enr.selectionType }}")
+                                                                                                                    val feeVal = enr.feeSummary?.totalFee ?: enr.agreedFee
+                                                                                                                    if (!feeVal.isNullOrBlank()) append(" · Fee ${formatInr(feeVal)}")
+                                                                                                                    if (discAmt > 0.0) append(" (Saved ${formatInr(discAmt)})")
+                                                                                                                }
+                                                                                                                Text(metaLine, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                                                                                            }
+                                                                                                            StatusBadge(text = enr.status)
+                                                                                                        }
+                                                                                                        if (enr.modules.isNotEmpty()) {
+                                                                                                            Spacer(modifier = Modifier.height(6.dp))
+                                                                                                            FlowRow(
+                                                                                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                                                                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                                                                            ) {
+                                                                                                                enr.modules.forEach { m ->
+                                                                                                                    val (iconPrefix, tone) = when (m.batchStatus?.uppercase()) {
+                                                                                                                        "COMPLETED" -> "✓ " to BadgeTone.SUCCESS
+                                                                                                                        "ACTIVE" -> "● " to BadgeTone.INFO
+                                                                                                                        "PLANNED" -> "◷ " to BadgeTone.BRAND
+                                                                                                                        else -> "○ " to BadgeTone.NEUTRAL
+                                                                                                                    }
+                                                                                                                    StatusBadge(text = "$iconPrefix${m.moduleName}", tone = tone)
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
                             ScrollToTopFab(
-                                listState = dirListState,
+                                listState = enrListState,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(16.dp),
@@ -286,62 +733,12 @@ fun StudentsScreen(
                         }
                     }
 
-                    1 -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            item {
-                                SectionHeader(title = "Enrollments", subtitle = "${enrollments.size} course enrollments")
-                            }
-                            items(enrollments, key = { it.id }) { enr ->
-                                MitCard {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(enr.studentName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                            Text("${enr.courseName} · ${enr.packageName} · ${enr.enrolledOn}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                        }
-                                        StatusBadge(text = enr.status)
-                                    }
-                                    if (enr.modules.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        enr.modules.forEach { m ->
-                                            Text(
-                                                "• ${m.moduleName}" + (m.batchName?.let { " → Batch: $it" } ?: " (Unassigned batch)"),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.muted,
-                                            )
-                                        }
-                                    }
-                                    if (canManage) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        FilterChipRow(
-                                            options = listOf("ACTIVE" to "Active", "PAUSED" to "Paused", "COMPLETED" to "Completed", "CANCELLED" to "Cancelled"),
-                                            selectedKey = enr.status,
-                                            onSelect = { nextStatus ->
-                                                if (nextStatus != enr.status) {
-                                                    scope.launch {
-                                                        runCatching {
-                                                            container.api.updateEnrollment(enr.id, buildJsonObject { put("status", nextStatus) })
-                                                            feedback = "Enrollment marked $nextStatus."
-                                                            loadAll(true)
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
+                    // 2. PWA Enquiries Tab: Pre-admission enquiries & leads
                     2 -> {
                         val eq = enquirySearch.trim().lowercase()
                         val filteredEnq = enquiries.filter { e ->
                             (enquiryStatusFilter == "ALL" || e.status == enquiryStatusFilter) &&
-                                (eq.isEmpty() || e.name.lowercase().contains(eq) || e.phone.contains(eq) || (e.courseName ?: "").lowercase().contains(eq) || e.notes.lowercase().contains(eq))
+                                (eq.isEmpty() || e.name.lowercase().contains(eq) || e.phone.contains(eq) || e.email.lowercase().contains(eq) || (e.courseName ?: "").lowercase().contains(eq) || e.notes.lowercase().contains(eq))
                         }
 
                         LazyColumn(
@@ -350,62 +747,114 @@ fun StudentsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item {
-                                SectionHeader(
-                                    title = "Admissions Enquiries",
-                                    subtitle = "${filteredEnq.size} leads",
-                                    actionLabel = "Log Lead",
+                                PageTitleCard(
+                                    eyebrow = "COUNSELING PIPELINE",
+                                    title = "Pre-admission enquiries & leads",
+                                    subtitle = "Track counselling leads, schedule follow-ups, and admit into student records",
+                                    icon = Icons.Outlined.ContactPhone,
+                                    actionLabel = "Add enquiry",
                                     onAction = { editingEnquiry = null; showEnquiryModal = true },
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                MitSearchField(enquirySearch, { enquirySearch = it }, "Search lead, phone, course, notes...")
+                                Spacer(modifier = Modifier.height(10.dp))
+                                MitSearchField(enquirySearch, { enquirySearch = it }, "Search lead name, phone, course...")
                                 Spacer(modifier = Modifier.height(8.dp))
                                 FilterChipRow(
                                     options = listOf(
-                                        "ALL" to "All",
-                                        "NEW" to "New",
-                                        "CONTACTED" to "Contacted",
-                                        "DEMO_SCHEDULED" to "Demo",
-                                        "FOLLOW_UP" to "Follow Up",
-                                        "CONVERTED" to "Converted",
-                                        "CLOSED" to "Closed",
+                                        "ALL" to "All (${enquiries.size})",
+                                        "NEW" to "New (${enquiries.count { it.status == "NEW" }})",
+                                        "CONTACTED" to "Contacted (${enquiries.count { it.status == "CONTACTED" }})",
+                                        "DEMO_SCHEDULED" to "Demo (${enquiries.count { it.status == "DEMO_SCHEDULED" }})",
+                                        "FOLLOW_UP" to "Follow Up (${enquiries.count { it.status == "FOLLOW_UP" }})",
+                                        "CONVERTED" to "Converted (${enquiries.count { it.status == "CONVERTED" }})",
+                                        "CLOSED" to "Closed (${enquiries.count { it.status == "CLOSED" }})",
                                     ),
                                     selectedKey = enquiryStatusFilter,
                                     onSelect = { enquiryStatusFilter = it },
                                 )
                             }
                             if (filteredEnq.isEmpty()) {
-                                item { EmptyState(title = "No enquiries found", message = "Tap Log Lead to capture a walk-in or phone enquiry.") }
+                                item {
+                                    EmptyState(
+                                        icon = Icons.Outlined.ContactPhone,
+                                        title = "No enquiries matching filter",
+                                        message = "Tap Add enquiry to capture walk-in, phone, or online leads.",
+                                    )
+                                }
                             } else {
                                 items(filteredEnq, key = { it.id }) { enq ->
                                     MitCard {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(enq.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                                Text(enq.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.ink)
                                                 Text(
-                                                    listOfNotNull(enq.phone.ifBlank { null }, enq.courseName, enq.source.ifBlank { null }).joinToString(" · "),
+                                                    "${enq.courseName ?: enq.departmentName ?: "General enquiry"} · ${enq.source.ifBlank { "Walk-in" }}",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = colors.muted,
                                                 )
-                                                if (!enq.followUpDate.isNullOrBlank()) {
-                                                    Text("Follow-up: ${enq.followUpDate}", style = MaterialTheme.typography.labelSmall, color = colors.brand)
-                                                }
                                             }
                                             StatusBadge(text = enq.status)
                                         }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            if (enq.phone.isNotBlank()) Text("Phone: ${enq.phone}", style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                            if (enq.email.isNotBlank()) Text("Email: ${enq.email}", style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                            if (!enq.followUpDate.isNullOrBlank()) Text("Follow up: ${enq.followUpDate}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = colors.brand)
+                                        }
                                         if (enq.notes.isNotBlank()) {
                                             Spacer(modifier = Modifier.height(6.dp))
-                                            Text(enq.notes, style = MaterialTheme.typography.bodySmall, color = colors.ink)
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = { editingEnquiry = enq; showEnquiryModal = true }) { Text("Edit") }
-                                            if (enq.status != "CONVERTED") {
-                                                Button(onClick = {
-                                                    prefillEnquiryForAdmission = enq
-                                                    showAdmissionWizard = true
-                                                }) { Text("Convert") }
+                                            Surface(
+                                                color = colors.surfaceAlt,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, colors.line),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(enq.notes, style = MaterialTheme.typography.bodySmall, color = colors.ink, modifier = Modifier.padding(8.dp))
                                             }
-                                            TextButton(onClick = { deleteEnquiryTarget = enq }) { Text("Delete", color = colors.danger) }
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (enq.status != "CONVERTED") {
+                                                Button(
+                                                    onClick = {
+                                                        prefillEnquiryForAdmission = enq
+                                                        showAdmissionWizard = true
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(32.dp),
+                                                    shape = MaterialTheme.shapes.small,
+                                                ) {
+                                                    Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text("Admit student", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { editingEnquiry = enq; showEnquiryModal = true },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(32.dp),
+                                                shape = MaterialTheme.shapes.small,
+                                            ) {
+                                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { deleteEnquiryTarget = enq },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(32.dp),
+                                                shape = MaterialTheme.shapes.small,
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                                                border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.5f)),
+                                            ) {
+                                                Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -415,6 +864,61 @@ fun StudentsScreen(
                 }
             }
         }
+    }
+
+    selectedEnrollmentDetail?.let { enr ->
+        MitModalSheet(
+            onDismissRequest = { selectedEnrollmentDetail = null },
+            title = {
+                Column {
+                    EyebrowText("ENROLLMENT DETAILS")
+                    Text(enr.studentName.ifBlank { "Student #${enr.student}" })
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DetailRow("Course", enr.courseName)
+                    DetailRow("Package", enr.packageName.ifBlank { enr.selectionType })
+                    DetailRow("Department", enr.departmentName)
+                    DetailRow("Enrolled On", enr.enrolledOn)
+                    DetailRow("Status", enr.status)
+                    enr.feeSummary?.let { f ->
+                        HorizontalDivider()
+                        DetailRow("Total Fee", formatInr(f.totalFee))
+                        DetailRow("Paid", formatInr(f.totalPaid))
+                        DetailRow("Balance", formatInr(f.balance))
+                    }
+                    if (enr.modules.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text("Modules (${enr.modules.size})", style = MaterialTheme.typography.titleSmall)
+                        enr.modules.forEach { m ->
+                            Text("• ${m.moduleName}" + (m.batchName?.let { " → $it (${m.batchStatus ?: ""})" } ?: " · Unassigned"), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (canManage) {
+                        HorizontalDivider()
+                        Text("Update Status", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                        FilterChipRow(
+                            options = listOf("ACTIVE" to "Active", "PAUSED" to "Paused", "COMPLETED" to "Completed", "CANCELLED" to "Cancelled"),
+                            selectedKey = enr.status,
+                            onSelect = { nextStatus ->
+                                if (nextStatus != enr.status) {
+                                    scope.launch {
+                                        runCatching {
+                                            container.api.updateEnrollment(enr.id, buildJsonObject { put("status", nextStatus) })
+                                            selectedEnrollmentDetail = null
+                                            feedback = "Enrollment marked $nextStatus."
+                                            loadAll(true)
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedEnrollmentDetail = null }) { Text("Close") } },
+        )
     }
 
     if (showBulkArchiveConfirm) {
@@ -429,7 +933,6 @@ fun StudentsScreen(
                         selectedIds.forEach { id -> container.api.archiveStudent(id) }
                         feedback = "Archived ${selectedIds.size} students."
                         selectedIds = emptySet()
-                        multiSelectMode = false
                         showBulkArchiveConfirm = false
                         loadAll(true)
                     } catch (t: Throwable) {
@@ -576,7 +1079,7 @@ fun StudentsScreen(
     }
 
     issuedCreds?.let { creds ->
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { issuedCreds = null },
             title = { Text("Credentials Issued") },
             text = {
@@ -614,7 +1117,7 @@ private fun StudentDetailDialog(
         runCatching { history = container.api.getStatusHistory(student = student.id).results }
     }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = {
             Column {
@@ -715,7 +1218,7 @@ private fun EditStudentDialog(
     var deptId by remember { mutableStateOf(student.department ?: departments.firstOrNull()?.id ?: 0) }
     var err by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = { Text("Edit ${student.name}") },
         text = {
@@ -770,7 +1273,7 @@ private fun AddEnrollmentDialog(
     val coursePackages = remember(courseId, packages) { packages.filter { it.course == courseId || courseId in it.courses } }
     val courseModules = remember(courseId, modules) { modules.filter { it.course == courseId } }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = { Text("Enroll ${student.name}") },
         text = {
@@ -871,7 +1374,7 @@ private fun AdmissionWizardDialog(
     val coursePackages = remember(courseId, packages) { packages.filter { it.course == courseId || courseId in it.courses } }
     val courseModules = remember(courseId, modules) { modules.filter { it.course == courseId } }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = {
             Column {
@@ -1005,34 +1508,63 @@ private fun EnquiryFormDialog(
     var status by remember { mutableStateOf(existing?.status ?: "NEW") }
     var followUpDate by remember { mutableStateOf(existing?.followUpDate ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
-    var courseId by remember { mutableStateOf(existing?.course ?: courses.firstOrNull()?.id) }
+    var deptId by remember { mutableStateOf<Int?>(existing?.department) }
+    var courseId by remember { mutableStateOf<Int?>(existing?.course) }
 
-    AlertDialog(
+    val deptCourses = remember(deptId, courses) {
+        if (deptId == null) courses else courses.filter { it.department == deptId }
+    }
+
+    MitModalSheet(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Log Admissions Enquiry" else "Edit Enquiry") },
+        title = {
+            Column {
+                EyebrowText("COUNSELING PIPELINE")
+                Text(if (existing == null) "New student enquiry" else "Edit enquiry")
+            }
+        },
         text = {
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Prospective Student Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = source, onValueChange = { source = it }, label = { Text("Source (Walk-in / Referral / Call)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (existing != null) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Prospect name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (departments.isNotEmpty()) {
+                    Text("Department", style = MaterialTheme.typography.labelMedium)
                     FilterChipRow(
-                        options = listOf("NEW" to "New", "CONTACTED" to "Contacted", "DEMO_SCHEDULED" to "Demo", "FOLLOW_UP" to "Follow Up", "CLOSED" to "Closed"),
-                        selectedKey = status,
-                        onSelect = { status = it },
+                        options = listOf("ANY" to "Any dept") + departments.map { "${it.id}" to it.name },
+                        selectedKey = deptId?.toString() ?: "ANY",
+                        onSelect = { deptId = if (it == "ANY") null else it.toIntOrNull(); courseId = null },
                     )
-                    OutlinedTextField(value = followUpDate, onValueChange = { followUpDate = it }, label = { Text("Follow-up Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
-                if (courses.isNotEmpty()) {
-                    FilterChipRow(courses.map { "${it.id}" to it.name }, courseId?.toString() ?: "") { courseId = it.toIntOrNull() }
+                if (deptCourses.isNotEmpty()) {
+                    Text("Interested course", style = MaterialTheme.typography.labelMedium)
+                    FilterChipRow(
+                        options = listOf("UNDECIDED" to "Undecided") + deptCourses.map { "${it.id}" to it.name },
+                        selectedKey = courseId?.toString() ?: "UNDECIDED",
+                        onSelect = { courseId = if (it == "UNDECIDED") null else it.toIntOrNull() },
+                    )
                 }
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Counselor Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Text("Source", style = MaterialTheme.typography.labelMedium)
+                FilterChipRow(
+                    options = listOf("Walk-in", "Phone Call", "Website", "Social Media", "Referral").map { it to it },
+                    selectedKey = source,
+                    onSelect = { source = it },
+                )
+                Text("Stage", style = MaterialTheme.typography.labelMedium)
+                FilterChipRow(
+                    options = listOf("NEW" to "New", "CONTACTED" to "Contacted", "DEMO_SCHEDULED" to "Demo", "FOLLOW_UP" to "Follow Up", "CONVERTED" to "Converted", "CLOSED" to "Closed"),
+                    selectedKey = status,
+                    onSelect = { status = it },
+                )
+                OutlinedTextField(value = followUpDate, onValueChange = { followUpDate = it }, label = { Text("Follow-up date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Counselor notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
             Button(enabled = name.isNotBlank(), onClick = {
-                val dept = courses.firstOrNull { it.id == courseId }?.department ?: departments.firstOrNull()?.id
+                val resolvedDept = deptId ?: courses.firstOrNull { it.id == courseId }?.department
                 onSave(
                     buildJsonObject {
                         put("name", name.trim())
@@ -1042,11 +1574,11 @@ private fun EnquiryFormDialog(
                         put("status", status)
                         if (followUpDate.isNotBlank()) put("follow_up_date", followUpDate.trim())
                         put("notes", notes.trim())
-                        if (dept != null) put("department", dept)
+                        if (resolvedDept != null) put("department", resolvedDept)
                         if (courseId != null) put("course", courseId!!)
                     },
                 )
-            }) { Text(if (existing == null) "Save Lead" else "Save") }
+            }) { Text("Save enquiry") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

@@ -201,38 +201,6 @@ private fun AuthenticatedShell(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Surface(
-                        onClick = {
-                            currentSection = ErpSection.PROFILE
-                            scope.launch { drawerState.close() }
-                        },
-                        color = colors.surfaceAlt,
-                        border = BorderStroke(1.dp, colors.line),
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            AvatarCircle(
-                                name = user.displayName.ifBlank { user.username },
-                                imageUrl = avatarUrl,
-                                size = 34.dp,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(user.displayName.ifBlank { user.username }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("@${user.username}", style = MaterialTheme.typography.labelSmall, color = colors.sidebarMuted)
-                            }
-                            RoleBadge(role = user.role)
-                        }
-                    }
-
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.line)
 
                     LazyColumn(
@@ -253,8 +221,21 @@ private fun AuthenticatedShell(
                             items(sections, key = { it.route }) { sec ->
                                 val selected = sec == currentSection
                                 NavigationDrawerItem(
-                                    icon = { Icon(sec.icon, contentDescription = null) },
+                                    icon = {
+                                        if (sec == ErpSection.PROFILE) {
+                                            AvatarCircle(
+                                                name = user.displayName.ifBlank { user.username },
+                                                imageUrl = avatarUrl,
+                                                size = 22.dp,
+                                            )
+                                        } else {
+                                            Icon(sec.icon, contentDescription = null)
+                                        }
+                                    },
                                     label = { Text(sec.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    badge = if (sec == ErpSection.PROFILE) {
+                                        { RoleBadge(role = user.role) }
+                                    } else null,
                                     selected = selected,
                                     onClick = {
                                         currentSection = sec
@@ -392,14 +373,6 @@ private fun AuthenticatedShell(
                                     contentDescription = "Toggle theme",
                                 )
                             }
-                            Box(modifier = Modifier.padding(end = 8.dp)) {
-                                AvatarCircle(
-                                    name = user.displayName.ifBlank { user.username },
-                                    imageUrl = avatarUrl,
-                                    size = 32.dp,
-                                    modifier = Modifier.clickable { currentSection = ErpSection.PROFILE },
-                                )
-                            }
                         },
                     )
                 }
@@ -418,7 +391,25 @@ private fun AuthenticatedShell(
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { currentSection = sec },
-                                icon = { Icon(sec.icon, contentDescription = sec.label) },
+                                icon = {
+                                    if (sec == ErpSection.PROFILE) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = androidx.compose.ui.graphics.Color.Transparent,
+                                            border = if (selected) BorderStroke(2.dp, colors.brand) else BorderStroke(1.dp, colors.line),
+                                        ) {
+                                            Box(modifier = Modifier.padding(1.dp)) {
+                                                AvatarCircle(
+                                                    name = user.displayName.ifBlank { user.username },
+                                                    imageUrl = avatarUrl,
+                                                    size = 24.dp,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Icon(sec.icon, contentDescription = sec.label)
+                                    }
+                                },
                                 label = { Text(sec.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = colors.brand,
@@ -442,6 +433,7 @@ private fun AuthenticatedShell(
                     ErpSection.OVERVIEW -> OverviewScreen(
                         container = container,
                         user = user,
+                        isOffline = appState.isOfflineBannerVisible,
                         updateInfo = appState.updateInfo,
                         onOpenUpdate = vm::openUpdateDialog,
                         onNavigate = { currentSection = it },
@@ -530,7 +522,7 @@ private fun CommandPaletteDialog(
         }
     }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = { Text("Quick Jump") },
         text = {

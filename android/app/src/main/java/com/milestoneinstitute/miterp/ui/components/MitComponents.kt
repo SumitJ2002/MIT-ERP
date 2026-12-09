@@ -445,20 +445,31 @@ fun FeedbackBanner(message: String, onDismiss: () -> Unit) {
     val colors = LocalMitColors.current
     Surface(
         color = colors.successSoftBg,
-        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.25f)),
-        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.3f)),
+        shape = RoundedCornerShape(12.dp),
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = colors.success, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(message, color = colors.success, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss) { Text("Dismiss", color = colors.success) }
+            Surface(
+                shape = CircleShape,
+                color = colors.success.copy(alpha = 0.14f),
+                modifier = Modifier.size(28.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = colors.success, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(message, color = colors.success, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = colors.success, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }
@@ -504,6 +515,124 @@ fun AvatarCircle(
     }
 }
 
+/**
+ * PWA-matched mobile popup sheet (`.create-card` + `.modal-backdrop-custom`):
+ * slides up with 22.dp top radius, grab handle pill, crisp header + outline close button,
+ * hairline dividers, adaptive scrollable body with IME padding, and sticky footer action bar.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MitModalSheet(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalMitColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        containerColor = colors.surface,
+        contentColor = colors.ink,
+        tonalElevation = 0.dp,
+        scrimColor = Color(0x9E171819),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 4.5.dp)
+                        .clip(CircleShape)
+                        .background(colors.line),
+                )
+            }
+        },
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding(),
+        ) {
+            if (title != null || icon != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (icon != null) {
+                        icon()
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (title != null) {
+                            ProvideTextStyle(
+                                value = MaterialTheme.typography.headlineSmall.copy(
+                                    color = colors.ink,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            ) {
+                                title()
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = onDismissRequest,
+                        shape = MaterialTheme.shapes.small,
+                        color = colors.surfaceAlt,
+                        border = BorderStroke(1.dp, colors.line),
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close",
+                                tint = colors.muted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.line)
+            }
+
+            if (text != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                ) {
+                    text()
+                }
+            }
+
+            HorizontalDivider(color = colors.line)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .navigationBarsPadding(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                dismissButton?.invoke()
+                confirmButton()
+            }
+        }
+    }
+}
+
 @Composable
 fun ConfirmActionDialog(
     title: String,
@@ -514,10 +643,27 @@ fun ConfirmActionDialog(
     onConfirm: () -> Unit,
 ) {
     val colors = LocalMitColors.current
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
+        icon = {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isDestructive) colors.dangerSoftBg else colors.brandSoftBg,
+                border = BorderStroke(1.dp, (if (isDestructive) colors.danger else colors.brand).copy(alpha = 0.25f)),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isDestructive) Icons.Outlined.WarningAmber else Icons.Outlined.HelpOutline,
+                        contentDescription = null,
+                        tint = if (isDestructive) colors.danger else colors.brand,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        },
         title = { Text(title) },
-        text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+        text = { Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.ink) },
         confirmButton = {
             Button(
                 onClick = onConfirm,
@@ -529,7 +675,7 @@ fun ConfirmActionDialog(
             ) { Text(confirmLabel) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
@@ -694,7 +840,7 @@ fun UpdatePromptDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalMitColors.current
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = { if (!isDownloading) onDismiss() },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -938,7 +1084,7 @@ fun ImageCropPreviewDialog(
         }
     }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = { Text("Crop & Preview Image") },
         text = {
@@ -1062,7 +1208,7 @@ fun CredentialsVaultDialog(
 ) {
     val colors = LocalMitColors.current
     val clipboard = LocalClipboardManager.current
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

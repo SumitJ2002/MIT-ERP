@@ -4,12 +4,17 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,10 +24,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.milestoneinstitute.miterp.AppContainer
@@ -39,6 +47,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DepartmentsScreen(
     container: AppContainer,
@@ -54,6 +63,8 @@ fun DepartmentsScreen(
     var feedback by remember { mutableStateOf<String?>(null) }
     var departments by remember { mutableStateOf<List<DepartmentDto>>(emptyList()) }
     var search by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var selectedDeptId by remember { mutableStateOf<Int?>(null) }
 
     var editingDept by remember { mutableStateOf<DepartmentDto?>(null) }
     var showDeptModal by remember { mutableStateOf(false) }
@@ -77,7 +88,14 @@ fun DepartmentsScreen(
     LaunchedEffect(user.id) { load() }
 
     val q = search.trim().lowercase()
-    val filtered = departments.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.description.lowercase().contains(q) }
+    val filtered = departments.filter { d ->
+        val matchesStatus = when (statusFilter) {
+            "ACTIVE" -> d.isActive
+            "INACTIVE" -> !d.isActive
+            else -> true
+        }
+        matchesStatus && (q.isEmpty() || d.name.lowercase().contains(q) || d.description.lowercase().contains(q))
+    }
     val listState = rememberLazyListState()
 
     MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
@@ -93,47 +111,141 @@ fun DepartmentsScreen(
 
                 item {
                     PageTitleCard(
-                        eyebrow = "Academic Divisions",
-                        title = "Departments",
-                        subtitle = "${filtered.size} departments",
+                        eyebrow = "MANAGE RECORDS",
+                        title = "Departments directory",
+                        subtitle = "${filtered.size} record${if (filtered.size == 1) "" else "s"} · Academic divisions",
                         icon = Icons.Outlined.AccountTree,
-                        actionLabel = if (canManage) "New Dept" else null,
+                        actionLabel = if (canManage) "Add department" else null,
                         onAction = { editingDept = null; showDeptModal = true },
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     MitSearchField(search, { search = it }, "Search departments...")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val cAll = departments.size
+                    val cAct = departments.count { it.isActive }
+                    val cInact = departments.count { !it.isActive }
+                    FilterChipRow(
+                        options = listOf("ALL" to "All ($cAll)", "ACTIVE" to "Active ($cAct)", "INACTIVE" to "Inactive ($cInact)"),
+                        selectedKey = statusFilter,
+                        onSelect = { statusFilter = it },
+                    )
                 }
-            if (loading && departments.isEmpty()) {
-                item { LoadingScreen("Loading departments...") }
-            } else {
-                items(filtered, key = { it.id }) { dept ->
-                    MitCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(dept.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                if (dept.description.isNotBlank()) Text(dept.description, style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                            }
-                            StatusBadge(text = if (dept.isActive) "ACTIVE" else "INACTIVE")
-                        }
-                        if (canManage) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { editingDept = dept; showDeptModal = true }) { Text("Edit") }
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        runCatching {
-                                            container.api.updateDepartment(dept.id, buildJsonObject { put("is_active", !dept.isActive) })
-                                            load(true)
-                                        }
+
+                if (loading && departments.isEmpty()) {
+                    item { LoadingScreen("Loading departments...") }
+                } else if (filtered.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Outlined.AccountTree,
+                            title = "No matching departments",
+                            message = "Adjust search or status filters, or add a new department.",
+                        )
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { dept ->
+                        val isSelected = canManage && selectedDeptId == dept.id
+                        MitCard(
+                            onClick = if (canManage) {
+                                { selectedDeptId = if (isSelected) null else dept.id }
+                            } else null,
+                            backgroundColor = if (isSelected) colors.surfaceAlt else colors.surface,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.successSoftBg)
+                                            .border(1.5.dp, colors.success.copy(alpha = 0.6f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Outlined.AccountTree, contentDescription = null, tint = colors.success, modifier = Modifier.size(16.dp))
                                     }
-                                }) { Text(if (dept.isActive) "Deactivate" else "Activate") }
-                                TextButton(onClick = { deleteDeptTarget = dept }) { Text("Delete", color = colors.danger) }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(dept.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.ink)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        StatusBadge(
+                                            text = if (dept.isActive) "● Active" else "○ Inactive",
+                                            tone = if (dept.isActive) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                                        )
+                                    }
+                                }
+                                if (canManage) {
+                                    Icon(
+                                        if (isSelected) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = colors.muted,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = dept.description.ifBlank { "No description provided." },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted,
+                            )
+
+                            if (isSelected) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.line)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { editingDept = dept; showDeptModal = true },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                    ) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching {
+                                                    container.api.updateDepartment(dept.id, buildJsonObject { put("is_active", !dept.isActive) })
+                                                    feedback = if (dept.isActive) "Deactivated ${dept.name}." else "Activated ${dept.name}."
+                                                    load(true)
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                    ) {
+                                        Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (dept.isActive) "Deactivate" else "Activate", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { deleteDeptTarget = dept },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                                        border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.5f)),
+                                    ) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Delete", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
             ScrollToTopFab(
                 listState = listState,
                 modifier = Modifier
@@ -146,13 +258,23 @@ fun DepartmentsScreen(
     if (showDeptModal) {
         var name by remember { mutableStateOf(editingDept?.name ?: "") }
         var desc by remember { mutableStateOf(editingDept?.description ?: "") }
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showDeptModal = false },
-            title = { Text(if (editingDept == null) "Create Department" else "Edit Department") },
+            title = {
+                Column {
+                    EyebrowText("ACADEMIC RECORDS")
+                    Text(if (editingDept == null) "Add department" else "Edit department")
+                    Text(
+                        "Enter the details to ${if (editingDept == null) "add" else "update"} this record.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                    )
+                }
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Department Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Department name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
@@ -169,7 +291,7 @@ fun DepartmentsScreen(
                             errorMsg = ApiErrorParser.parse(t)
                         }
                     }
-                }) { Text(if (editingDept == null) "Create" else "Save") }
+                }) { Text(if (editingDept == null) "Create department" else "Save department") }
             },
             dismissButton = { TextButton(onClick = { showDeptModal = false }) { Text("Cancel") } },
         )
@@ -192,6 +314,7 @@ fun DepartmentsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FacultyScreen(
     container: AppContainer,
@@ -205,17 +328,22 @@ fun FacultyScreen(
     val showOpsTab = role in setOf("ADMIN", "STAFF", "FACULTY")
 
     var activeTab by remember { mutableIntStateOf(0) } // 0=Directory, 1=Tasks & Reports
+    var opsSubTab by remember { mutableIntStateOf(0) } // 0=Assigned tasks, 1=Work reports
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
     var faculty by remember { mutableStateOf<List<FacultyDto>>(emptyList()) }
+    var departments by remember { mutableStateOf<List<DepartmentDto>>(emptyList()) }
     var tasks by remember { mutableStateOf<List<FacultyTaskDto>>(emptyList()) }
     var reports by remember { mutableStateOf<List<FacultyReportDto>>(emptyList()) }
     var batches by remember { mutableStateOf<List<BatchDto>>(emptyList()) }
 
     var search by remember { mutableStateOf("") }
+    var deptFilter by remember { mutableStateOf("ALL") }
+    var selectedFacultyId by remember { mutableStateOf<Int?>(null) }
+
     var editingFaculty by remember { mutableStateOf<FacultyDto?>(null) }
     var showFacultyModal by remember { mutableStateOf(false) }
     var deleteFacultyTarget by remember { mutableStateOf<FacultyDto?>(null) }
@@ -233,6 +361,7 @@ fun FacultyScreen(
             try {
                 coroutineScope {
                     val fDef = async { container.api.getFaculty(pageSize = 200).results }
+                    val dDef = async { runCatching { container.api.getDepartments(pageSize = 100).results }.getOrDefault(emptyList()) }
                     val tDef = async {
                         if (showOpsTab) runCatching { container.api.getFacultyTasks(pageSize = 200).results }.getOrDefault(emptyList())
                         else emptyList()
@@ -243,6 +372,7 @@ fun FacultyScreen(
                     }
                     val bDef = async { runCatching { container.api.getBatches(pageSize = 100).results }.getOrDefault(emptyList()) }
                     faculty = fDef.await()
+                    departments = dDef.await()
                     tasks = tDef.await()
                     reports = rDef.await()
                     batches = bDef.await()
@@ -262,7 +392,7 @@ fun FacultyScreen(
         if (showOpsTab) {
             TabRow(selectedTabIndex = activeTab, containerColor = colors.surface, contentColor = colors.brand) {
                 Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Directory (${faculty.size})") })
-                Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Tasks & Reports") })
+                Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Tasks & Reports (${tasks.size + reports.size})") })
             }
         }
 
@@ -275,8 +405,13 @@ fun FacultyScreen(
             MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
                 if (activeTab == 0) {
                     val q = search.trim().lowercase()
-                    val filtered = faculty.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.department.lowercase().contains(q) || it.email.lowercase().contains(q) }
+                    val facDepts = faculty.map { it.department.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                    val filtered = faculty.filter { f ->
+                        (deptFilter == "ALL" || f.department.trim() == deptFilter) &&
+                            (q.isEmpty() || f.name.lowercase().contains(q) || f.department.lowercase().contains(q) || f.email.lowercase().contains(q) || f.mobile.contains(q))
+                    }
                     val facListState = rememberLazyListState()
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = facListState,
@@ -286,47 +421,183 @@ fun FacultyScreen(
                         ) {
                             item {
                                 PageTitleCard(
-                                    eyebrow = "Instructors & Operations",
-                                    title = "Faculty Directory",
-                                    subtitle = "${filtered.size} instructors",
-                                    icon = Icons.Outlined.SupervisorAccount,
-                                    actionLabel = if (canManage) "Add Faculty" else null,
+                                    eyebrow = "MANAGE RECORDS",
+                                    title = "Faculty directory",
+                                    subtitle = "${filtered.size} record${if (filtered.size == 1) "" else "s"}",
+                                    icon = Icons.Outlined.CoPresent,
+                                    actionLabel = if (canManage) "Add faculty" else null,
                                     onAction = { editingFaculty = null; showFacultyModal = true },
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
-                                MitSearchField(search, { search = it }, "Search faculty, department, email...")
-                            }
-                        items(filtered, key = { it.id }) { fac ->
-                            MitCard {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(fac.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                        Text(listOfNotNull(fac.department.ifBlank { null }, fac.mobile.ifBlank { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                        if (fac.email.isNotBlank()) Text(fac.email, style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                                    }
-                                    StatusBadge(text = if (fac.isActive) "ACTIVE" else "INACTIVE")
-                                }
-                                if (canManage) {
+                                MitSearchField(search, { search = it }, "Search faculty name, email...")
+                                if (facDepts.size > 1) {
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        OutlinedButton(onClick = { editingFaculty = fac; showFacultyModal = true }) { Text("Edit") }
-                                        OutlinedButton(onClick = {
-                                            scope.launch {
-                                                try {
-                                                    val res = container.api.resetFacultyCredentials(fac.id)
-                                                    issuedCreds = res
-                                                    onRecordCredential(res.person, "FACULTY", res.username, res.password)
-                                                } catch (t: Throwable) {
-                                                    errorMsg = ApiErrorParser.parse(t)
+                                    FilterChipRow(
+                                        options = listOf("ALL" to "All departments (${facDepts.size})") + facDepts.map { it to it },
+                                        selectedKey = deptFilter,
+                                        onSelect = { deptFilter = it },
+                                    )
+                                }
+                            }
+
+                            if (filtered.isEmpty()) {
+                                item {
+                                    EmptyState(
+                                        icon = Icons.Outlined.CoPresent,
+                                        title = if (search.isNotBlank() || deptFilter != "ALL") "No matching faculty" else "No faculty added yet",
+                                        message = "Try a different search term or department filter.",
+                                    )
+                                }
+                            } else {
+                                items(filtered, key = { it.id }) { fac ->
+                                    val isSelected = canManage && selectedFacultyId == fac.id
+                                    MitCard(
+                                        onClick = if (canManage) {
+                                            { selectedFacultyId = if (isSelected) null else fac.id }
+                                        } else null,
+                                        backgroundColor = if (isSelected) colors.surfaceAlt else colors.surface,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFECFDF5))
+                                                        .border(1.5.dp, Color(0xFF059669), CircleShape),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = fac.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF065F46),
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Text(
+                                                            fac.name,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = colors.ink,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false),
+                                                        )
+                                                        RoleBadge(role = "FACULTY")
+                                                    }
+                                                    Text(
+                                                        fac.department.ifBlank { "Unassigned" },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.muted,
+                                                    )
                                                 }
                                             }
-                                        }) { Text("Credentials") }
-                                        TextButton(onClick = { deleteFacultyTarget = fac }) { Text("Delete", color = colors.danger) }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                StatusBadge(
+                                                    text = if (fac.isActive) "● Active" else "○ Inactive",
+                                                    tone = if (fac.isActive) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                                                )
+                                                if (canManage) {
+                                                    Icon(
+                                                        if (isSelected) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                                        contentDescription = null,
+                                                        tint = colors.muted,
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(fac.email.ifBlank { "No email" }, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                            Text(fac.mobile.ifBlank { "No mobile" }, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                        }
+
+                                        if (isSelected) {
+                                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.line)
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            try {
+                                                                val res = container.api.resetFacultyCredentials(fac.id)
+                                                                issuedCreds = res
+                                                                onRecordCredential(res.person, "FACULTY", res.username, res.password)
+                                                            } catch (t: Throwable) {
+                                                                errorMsg = ApiErrorParser.parse(t)
+                                                            }
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(32.dp),
+                                                    shape = MaterialTheme.shapes.small,
+                                                ) {
+                                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Issue login", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { editingFaculty = fac; showFacultyModal = true },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(32.dp),
+                                                    shape = MaterialTheme.shapes.small,
+                                                ) {
+                                                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            runCatching {
+                                                                container.api.updateFaculty(fac.id, buildJsonObject { put("is_active", !fac.isActive) })
+                                                                feedback = if (fac.isActive) "Deactivated ${fac.name}." else "Activated ${fac.name}."
+                                                                loadAll(true)
+                                                            }
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(32.dp),
+                                                    shape = MaterialTheme.shapes.small,
+                                                ) {
+                                                    Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(if (fac.isActive) "Deactivate" else "Activate", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { deleteFacultyTarget = fac },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(32.dp),
+                                                    shape = MaterialTheme.shapes.small,
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                                                    border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.5f)),
+                                                ) {
+                                                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Delete", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
                         ScrollToTopFab(
                             listState = facListState,
                             modifier = Modifier
@@ -335,85 +606,180 @@ fun FacultyScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            SectionHeader(
-                                title = "Faculty Tasks",
-                                subtitle = "${tasks.size} assigned tasks",
-                                actionLabel = if (canManage) "Assign Task" else null,
-                                onAction = { showAddTask = true },
-                            )
-                        }
-                        items(tasks, key = { "task-${it.id}" }) { t ->
-                            MitCard {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(t.title, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                        Text("${t.facultyName}" + (t.dueDate?.let { " · Due $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                    }
-                                    StatusBadge(text = t.status)
-                                }
-                                if (t.details.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(t.details, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("OPEN", "IN_PROGRESS", "DONE").forEach { st ->
-                                        OutlinedButton(
-                                            enabled = t.status != st,
-                                            onClick = {
-                                                scope.launch {
-                                                    runCatching {
-                                                        container.api.updateFacultyTask(t.id, buildJsonObject { put("status", st) })
-                                                        loadAll(true)
-                                                    }
-                                                }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        ) { Text(st.replace('_', ' '), style = MaterialTheme.typography.labelSmall) }
-                                    }
-                                    if (canManage) {
-                                        TextButton(onClick = { deleteTaskTarget = t }) { Text("Delete", color = colors.danger) }
-                                    }
-                                }
+                    // PWA FacultyOpsView: Assigned tasks / Work reports segmented toggle
+                    val opsListState = rememberLazyListState()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = opsListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "OPERATIONS",
+                                    title = "Faculty tasks & reports",
+                                    subtitle = "Assign faculty operational tasks and review weekly / monthly reports",
+                                    icon = Icons.Outlined.Assignment,
+                                    actionLabel = when {
+                                        opsSubTab == 0 && canManage -> "Assign task"
+                                        opsSubTab == 1 && (role == "FACULTY" || canManage) -> "Submit report"
+                                        else -> null
+                                    },
+                                    onAction = {
+                                        if (opsSubTab == 0) showAddTask = true else showAddReport = true
+                                    },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                FilterChipRow(
+                                    options = listOf(
+                                        "0" to "Assigned tasks (${tasks.size})",
+                                        "1" to "Work reports (${reports.size})",
+                                    ),
+                                    selectedKey = "$opsSubTab",
+                                    onSelect = { opsSubTab = it.toIntOrNull() ?: 0 },
+                                )
                             }
-                        }
 
-                        item {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            SectionHeader(
-                                title = "Periodic Reports",
-                                subtitle = "${reports.size} reports",
-                                actionLabel = if (role == "FACULTY" || canManage) "Submit Report" else null,
-                                onAction = { showAddReport = true },
-                            )
-                        }
-                        items(reports, key = { "rep-${it.id}" }) { r ->
-                            MitCard {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(r.facultyName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                        Text("${r.periodStart} to ${r.periodEnd}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                            if (opsSubTab == 0) {
+                                if (tasks.isEmpty()) {
+                                    item {
+                                        EmptyState(
+                                            icon = Icons.Outlined.Checklist,
+                                            title = "No tasks assigned yet",
+                                            message = if (canManage) "Assign action items with due dates to faculty members." else "Tasks assigned to you by management will appear here.",
+                                        )
                                     }
-                                    StatusBadge(text = r.status)
+                                } else {
+                                    items(tasks, key = { "task-${it.id}" }) { t ->
+                                        MitCard {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(t.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.ink)
+                                                    Text(
+                                                        t.facultyName + if (!t.batchName.isNullOrBlank()) " · ${t.batchName}" else "",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.muted,
+                                                    )
+                                                }
+                                                StatusBadge(text = t.status)
+                                            }
+                                            if (t.details.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(t.details, style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                            }
+                                            if (!t.dueDate.isNullOrBlank()) {
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text("Due ${t.dueDate}", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                if (t.status != "IN_PROGRESS") {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching {
+                                                                    container.api.updateFacultyTask(t.id, buildJsonObject { put("status", "IN_PROGRESS") })
+                                                                    loadAll(true)
+                                                                }
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(30.dp),
+                                                        shape = MaterialTheme.shapes.small,
+                                                    ) { Text("In progress", style = MaterialTheme.typography.labelSmall) }
+                                                }
+                                                if (t.status != "DONE") {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching {
+                                                                    container.api.updateFacultyTask(t.id, buildJsonObject { put("status", "DONE") })
+                                                                    loadAll(true)
+                                                                }
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(30.dp),
+                                                        shape = MaterialTheme.shapes.small,
+                                                    ) { Text("Mark done", style = MaterialTheme.typography.labelSmall) }
+                                                }
+                                                if (canManage) {
+                                                    TextButton(
+                                                        onClick = { deleteTaskTarget = t },
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(30.dp),
+                                                    ) { Text("Delete", style = MaterialTheme.typography.labelSmall, color = colors.danger) }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(r.details, style = MaterialTheme.typography.bodySmall, color = colors.ink)
-                                if (r.adminRemarks.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Admin Remarks: ${r.adminRemarks}", style = MaterialTheme.typography.bodySmall, color = colors.brand)
-                                }
-                                if (canManage && r.status != "REVIEWED") {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    OutlinedButton(onClick = { reviewReportTarget = r }) { Text("Review Report") }
+                            } else {
+                                if (reports.isEmpty()) {
+                                    item {
+                                        EmptyState(
+                                            icon = Icons.Outlined.Description,
+                                            title = "No faculty reports yet",
+                                            message = "Faculty periodic batch reports and review remarks appear here.",
+                                        )
+                                    }
+                                } else {
+                                    items(reports, key = { "rep-${it.id}" }) { r ->
+                                        MitCard {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(r.facultyName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colors.ink)
+                                                    Text(
+                                                        "${r.periodStart} – ${r.periodEnd}" + if (!r.batchName.isNullOrBlank()) " · ${r.batchName}" else "",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.muted,
+                                                    )
+                                                }
+                                                StatusBadge(text = r.status)
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(r.details, style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                            if (r.adminRemarks.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    "Review remarks: ${r.adminRemarks}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.success,
+                                                )
+                                            }
+                                            if (canManage && r.status != "REVIEWED") {
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                OutlinedButton(
+                                                    onClick = { reviewReportTarget = r },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(30.dp),
+                                                    shape = MaterialTheme.shapes.small,
+                                                ) { Text("Review report", style = MaterialTheme.typography.labelSmall) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                        ScrollToTopFab(
+                            listState = opsListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 }
             }
@@ -429,25 +795,40 @@ fun FacultyScreen(
         var username by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("Faculty@123") }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showFacultyModal = false },
-            title = { Text(if (editingFaculty == null) "Add Faculty Member" else "Edit Faculty") },
+            title = {
+                Column {
+                    EyebrowText("FACULTY DIRECTORY")
+                    Text(if (editingFaculty == null) "Add faculty" else "Edit faculty")
+                }
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Faculty name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (departments.isNotEmpty()) {
+                        Text("Department", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                        FilterChipRow(
+                            options = departments.map { it.name to it.name },
+                            selectedKey = dept,
+                            onSelect = { dept = it },
+                        )
+                    }
                     OutlinedTextField(value = dept, onValueChange = { dept = it }, label = { Text("Department") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
                     if (editingFaculty == null) {
                         OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Login Username *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (min 8) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                         PasswordStrengthChecklist(password = password)
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(checked = isActive, onCheckedChange = { isActive = it })
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Active Instructor")
-                        }
+                        FilterChipRow(
+                            options = listOf("true" to "Active", "false" to "Inactive"),
+                            selectedKey = isActive.toString(),
+                            onSelect = { isActive = it == "true" },
+                        )
                     }
                 }
             },
@@ -479,7 +860,7 @@ fun FacultyScreen(
                             errorMsg = ApiErrorParser.parse(t)
                         }
                     }
-                }) { Text(if (editingFaculty == null) "Create" else "Save") }
+                }) { Text(if (editingFaculty == null) "Create faculty profile" else "Save changes") }
             },
             dismissButton = { TextButton(onClick = { showFacultyModal = false }) { Text("Cancel") } },
         )
@@ -506,7 +887,7 @@ fun FacultyScreen(
         var title by remember { mutableStateOf("") }
         var details by remember { mutableStateOf("") }
         var dueDate by remember { mutableStateOf("") }
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showAddTask = false },
             title = { Text("Assign Faculty Task") },
             text = {
@@ -563,7 +944,7 @@ fun FacultyScreen(
         var periodStart by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
         var periodEnd by remember { mutableStateOf(LocalDate.now().toString()) }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showAddReport = false },
             title = { Text("Submit Faculty Report") },
             text = {
@@ -604,7 +985,7 @@ fun FacultyScreen(
 
     reviewReportTarget?.let { rep ->
         var remarks by remember { mutableStateOf(rep.adminRemarks) }
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { reviewReportTarget = null },
             title = { Text("Review Report · ${rep.facultyName}") },
             text = {
@@ -635,7 +1016,7 @@ fun FacultyScreen(
     }
 
     issuedCreds?.let { creds ->
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { issuedCreds = null },
             title = { Text("Credentials Issued") },
             text = {
@@ -650,6 +1031,7 @@ fun FacultyScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ManagingStaffScreen(
     container: AppContainer,
@@ -664,11 +1046,16 @@ fun ManagingStaffScreen(
     var feedback by remember { mutableStateOf<String?>(null) }
     var staffList by remember { mutableStateOf<List<ManagingStaffDto>>(emptyList()) }
     var search by remember { mutableStateOf("") }
+    var designationFilter by remember { mutableStateOf("ALL") }
+    var selectedStaffId by remember { mutableStateOf<Int?>(null) }
 
     var editingStaff by remember { mutableStateOf<ManagingStaffDto?>(null) }
     var showStaffModal by remember { mutableStateOf(false) }
     var deleteStaffTarget by remember { mutableStateOf<ManagingStaffDto?>(null) }
     var issuedCreds by remember { mutableStateOf<CredentialResetResponse?>(null) }
+
+    fun parseDesignations(raw: String): List<String> =
+        raw.split(",").map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf("Operations Coordinator") }
 
     fun load(isPullRefresh: Boolean = false) {
         scope.launch {
@@ -687,8 +1074,21 @@ fun ManagingStaffScreen(
 
     LaunchedEffect(user.id) { load() }
 
+    val allDesignations = remember(staffList) {
+        staffList.flatMap { parseDesignations(it.designation) }.distinct().sorted()
+    }
     val q = search.trim().lowercase()
-    val filtered = staffList.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.designation.lowercase().contains(q) || (it.username ?: "").lowercase().contains(q) }
+    val filtered = staffList.filter { st ->
+        val tokens = parseDesignations(st.designation)
+        val matchesRole = designationFilter == "ALL" || tokens.any { it.equals(designationFilter, ignoreCase = true) }
+        val matchesQuery = q.isEmpty() ||
+            st.name.lowercase().contains(q) ||
+            st.email.lowercase().contains(q) ||
+            st.mobile.lowercase().contains(q) ||
+            st.designation.lowercase().contains(q) ||
+            (st.username ?: "").lowercase().contains(q)
+        matchesRole && matchesQuery
+    }
     val staffListState = rememberLazyListState()
 
     MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
@@ -704,49 +1104,204 @@ fun ManagingStaffScreen(
 
                 item {
                     PageTitleCard(
-                        eyebrow = "Institute Administration",
-                        title = "Managing Staff",
-                        subtitle = "${filtered.size} administrative staff",
+                        eyebrow = "MANAGE RECORDS",
+                        title = "Managing staff directory",
+                        subtitle = "${filtered.size} record(s) · Full admission, batch, fee & directory access",
                         icon = Icons.Outlined.Badge,
-                        actionLabel = "Add Staff",
+                        actionLabel = "Add staff",
                         onAction = { editingStaff = null; showStaffModal = true },
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    MitSearchField(search, { search = it }, "Search name, designation, username...")
-                }
-            if (loading && staffList.isEmpty()) {
-                item { LoadingScreen("Loading managing staff...") }
-            } else {
-                items(filtered, key = { it.id }) { st ->
-                    MitCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(st.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                Text(listOfNotNull(st.designation.ifBlank { null }, st.username?.let { "@$it" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                if (st.email.isNotBlank()) Text(st.email, style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                            }
-                            StatusBadge(text = if (st.isActive) "ACTIVE" else "INACTIVE")
-                        }
+                    MitSearchField(search, { search = it }, "Search name, email, role...")
+                    if (allDesignations.size > 1) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { editingStaff = st; showStaffModal = true }) { Text("Edit") }
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    try {
-                                        val res = container.api.resetManagingStaffCredentials(st.id)
-                                        issuedCreds = res
-                                        onRecordCredential(res.person, "STAFF", res.username, res.password)
-                                    } catch (t: Throwable) {
-                                        errorMsg = ApiErrorParser.parse(t)
+                        FilterChipRow(
+                            options = listOf("ALL" to "All responsibilities (${allDesignations.size})") + allDesignations.map { it to it },
+                            selectedKey = designationFilter,
+                            onSelect = { designationFilter = it },
+                        )
+                    }
+                }
+
+                if (loading && staffList.isEmpty()) {
+                    item { LoadingScreen("Loading managing staff...") }
+                } else if (filtered.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Outlined.Badge,
+                            title = if (search.isNotBlank() || designationFilter != "ALL") "No matching managing staff" else "No managing staff added yet",
+                            message = if (search.isNotBlank() || designationFilter != "ALL") {
+                                "Try a different search query or clear the responsibility filter."
+                            } else {
+                                "Add an operational staff member to grant admission, batch, fee, and directory access."
+                            },
+                        )
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { st ->
+                        val isSelected = selectedStaffId == st.id
+                        val roleTokens = parseDesignations(st.designation)
+                        MitCard(
+                            onClick = { selectedStaffId = if (isSelected) null else st.id },
+                            backgroundColor = if (isSelected) colors.surfaceAlt else colors.surface,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFEEF2FF))
+                                            .border(1.5.dp, Color(0xFF4F46E5), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = st.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF3730A3),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                st.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            RoleBadge(role = "STAFF")
+                                        }
+                                        Text(
+                                            st.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Managing Staff",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.muted,
+                                        )
                                     }
                                 }
-                            }) { Text("Credentials") }
-                            TextButton(onClick = { deleteStaffTarget = st }) { Text("Delete", color = colors.danger) }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    StatusBadge(
+                                        text = if (st.isActive) "● Active" else "○ Inactive",
+                                        tone = if (st.isActive) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                                    )
+                                    Icon(
+                                        if (isSelected) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = colors.muted,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                roleTokens.forEach { roleTag ->
+                                    StatusBadge(text = roleTag, tone = BadgeTone.INFO)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(st.email.ifBlank { "No email" }, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                Text(st.mobile.ifBlank { "No mobile" }, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                            }
+
+                            if (isSelected) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = colors.line)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val res = container.api.resetManagingStaffCredentials(st.id)
+                                                    issuedCreds = res
+                                                    onRecordCredential(res.person, "STAFF", res.username, res.password)
+                                                } catch (t: Throwable) {
+                                                    errorMsg = ApiErrorParser.parse(t)
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                    ) {
+                                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Issue login", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { editingStaff = st; showStaffModal = true },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                    ) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                try {
+                                                    container.api.updateManagingStaff(
+                                                        st.id,
+                                                        buildJsonObject { put("is_active", !st.isActive) },
+                                                    )
+                                                    feedback = if (st.isActive) "Deactivated ${st.name}." else "Activated ${st.name}."
+                                                    load(true)
+                                                } catch (t: Throwable) {
+                                                    errorMsg = ApiErrorParser.parse(t)
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                    ) {
+                                        Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (st.isActive) "Deactivate" else "Activate", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { deleteStaffTarget = st },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                                        border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.5f)),
+                                    ) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Delete", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
             ScrollToTopFab(
                 listState = staffListState,
                 modifier = Modifier
@@ -778,14 +1333,23 @@ fun ManagingStaffScreen(
             designation.split(",").map { it.trim() }.filter { it.isNotBlank() }
         }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showStaffModal = false },
-            title = { Text(if (editingStaff == null) "Add Managing Staff" else "Edit Staff Profile") },
+            title = {
+                Column {
+                    EyebrowText("MANAGING STAFF DIRECTORY")
+                    Text(if (editingStaff == null) "Add managing staff" else "Edit managing staff")
+                }
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("Role / Designation Presets (multi-select)", style = MaterialTheme.typography.labelMedium, color = colors.muted)
-                    @OptIn(ExperimentalLayoutApi::class)
+                    Text(
+                        "Managing staff get full operational permissions (admissions, batches, fees & directory) without Audit Logs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                    )
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Responsibilities (multi-select)", style = MaterialTheme.typography.labelMedium, color = colors.muted)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -807,18 +1371,20 @@ fun ManagingStaffScreen(
                         }
                     }
                     OutlinedTextField(value = designation, onValueChange = { designation = it }, label = { Text("Designation (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
                     if (editingStaff == null) {
-                        OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Login Username *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (min 8) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                         PasswordStrengthChecklist(password = password)
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(checked = isActive, onCheckedChange = { isActive = it })
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Active Staff")
-                        }
+                        FilterChipRow(
+                            options = listOf("true" to "Active", "false" to "Inactive"),
+                            selectedKey = isActive.toString(),
+                            onSelect = { isActive = it == "true" },
+                        )
                     }
                 }
             },
@@ -844,13 +1410,13 @@ fun ManagingStaffScreen(
                                 onRecordCredential(name.trim(), "STAFF", username.trim(), password)
                             }
                             showStaffModal = false
-                            feedback = if (editingStaff != null) "Updated staff profile." else "Added staff member $name."
+                            feedback = if (editingStaff != null) "Updated staff profile." else "Created staff profile $name."
                             load(true)
                         } catch (t: Throwable) {
                             errorMsg = ApiErrorParser.parse(t)
                         }
                     }
-                }) { Text(if (editingStaff == null) "Create" else "Save") }
+                }) { Text(if (editingStaff == null) "Create staff profile" else "Save changes") }
             },
             dismissButton = { TextButton(onClick = { showStaffModal = false }) { Text("Cancel") } },
         )
@@ -873,9 +1439,14 @@ fun ManagingStaffScreen(
     }
 
     issuedCreds?.let { creds ->
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { issuedCreds = null },
-            title = { Text("Credentials Issued") },
+            title = {
+                Column {
+                    EyebrowText("CREDENTIALS ISSUED")
+                    Text("Login credentials ready")
+                }
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     DetailRow("Person", creds.person)
@@ -1065,7 +1636,7 @@ fun NoticesScreen(
             )
         }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showCreateModal = false },
             title = { Text(if (editingNotice == null) "Post Notice or Event" else "Edit Announcement") },
             text = {

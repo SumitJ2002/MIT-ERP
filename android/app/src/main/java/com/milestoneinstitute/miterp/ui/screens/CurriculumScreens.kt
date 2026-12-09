@@ -325,7 +325,7 @@ fun CoursesScreen(
         var months by remember { mutableStateOf(editingCourse?.durationMonths?.toString() ?: "6") }
         var desc by remember { mutableStateOf(editingCourse?.description ?: "") }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showCourseModal = false },
             title = { Text(if (editingCourse == null) "Create Course" else "Edit Course") },
             text = {
@@ -389,7 +389,7 @@ fun CoursesScreen(
         var title by remember { mutableStateOf("") }
         var position by remember { mutableStateOf("${topics.size + 1}") }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showAddTopic = false },
             title = { Text("Add Syllabus Topic") },
             text = {
@@ -449,7 +449,7 @@ fun CoursesScreen(
         var maxMarks by remember { mutableStateOf("100") }
         var passMarks by remember { mutableStateOf("40") }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showAddAssessment = false },
             title = { Text("New Assessment") },
             text = {
@@ -542,7 +542,7 @@ private fun GradebookDialog(
     val q = search.trim().lowercase()
     val filteredStudents = students.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.admissionNumber.lowercase().contains(q) }
 
-    AlertDialog(
+    MitModalSheet(
         onDismissRequest = onDismiss,
         title = { Text("Gradebook · ${assessment.title}") },
         text = {
@@ -768,7 +768,7 @@ fun ModulesPackagesScreen(
         var pos by remember { mutableStateOf(editingModule?.position?.toString() ?: "${modules.size + 1}") }
         var desc by remember { mutableStateOf(editingModule?.description ?: "") }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showModuleModal = false },
             title = { Text(if (editingModule == null) "Create Module" else "Edit Module") },
             text = {
@@ -833,7 +833,7 @@ fun ModulesPackagesScreen(
             mutableStateOf(editingPackage?.modules?.toSet()?.intersect(availMods.map { it.id }.toSet()) ?: availMods.map { it.id }.toSet())
         }
 
-        AlertDialog(
+        MitModalSheet(
             onDismissRequest = { showPackageModal = false },
             title = { Text(if (editingPackage == null) "Create Package" else "Edit Package") },
             text = {
