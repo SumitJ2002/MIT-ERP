@@ -3,6 +3,7 @@ package com.milestoneinstitute.miterp.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -11,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -32,8 +34,10 @@ import java.time.LocalDate
 fun StudentsScreen(
     container: AppContainer,
     user: UserProfileDto,
+    onRecordCredential: (person: String, roleType: String, username: String, password: String) -> Unit = { _, _, _, _ -> },
 ) {
     val colors = LocalMitColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val role = user.role.uppercase()
     val canManage = role in setOf("ADMIN", "STAFF")
@@ -148,20 +152,48 @@ fun StudentsScreen(
                             }
                         }
 
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            item {
-                                SectionHeader(
-                                    title = "Students",
-                                    subtitle = "${filtered.size} profiles",
-                                    actionLabel = if (canManage) "Admit" else null,
-                                    onAction = { prefillEnquiryForAdmission = null; showAdmissionWizard = true },
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                MitSearchField(searchQuery, { searchQuery = it }, "Search name, admission #, mobile...")
+                        val dirListState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = dirListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                item {
+                                    PageTitleCard(
+                                        eyebrow = "Student Directory",
+                                        title = "Students & Admissions",
+                                        subtitle = "${filtered.size} matching profiles",
+                                        icon = Icons.Outlined.School,
+                                        actionLabel = if (canManage) "Admit Student" else null,
+                                        onAction = { prefillEnquiryForAdmission = null; showAdmissionWizard = true },
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                shareCsvFile(
+                                                    context = context,
+                                                    fileName = "mit-students.csv",
+                                                    headers = listOf("Admission #", "Name", "Mobile", "Email", "Department", "Status", "Balance"),
+                                                    rows = filtered.map { s ->
+                                                        listOf(s.admissionNumber, s.name, s.mobile, s.email, s.departmentName, s.status, s.feeSummary?.balance ?: "0")
+                                                    },
+                                                )
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Export CSV (${filtered.size})")
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    MitSearchField(searchQuery, { searchQuery = it }, "Search name, admission #, mobile...")
                                 Spacer(modifier = Modifier.height(8.dp))
                                 FilterChipRow(
                                     options = listOf("ALL" to "Active List", "ACTIVE" to "Active", "INACTIVE" to "Inactive", "ARCHIVED" to "Archived"),
@@ -244,6 +276,13 @@ fun StudentsScreen(
                                     }
                                 }
                             }
+                        }
+                            ScrollToTopFab(
+                                listState = dirListState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(16.dp),
+                            )
                         }
                     }
 
@@ -411,7 +450,10 @@ fun StudentsScreen(
             onDismiss = { selectedStudent = null },
             onEditStudent = { selectedStudent = null; editingStudent = st },
             onEnrollCourse = { selectedStudent = null; enrollTargetStudent = st },
-            onCredentialsIssued = { creds -> issuedCreds = creds },
+            onCredentialsIssued = { creds ->
+                issuedCreds = creds
+                onRecordCredential(creds.person, "STUDENT", creds.username, creds.password)
+            },
             onArchiveOrRestore = { archive ->
                 scope.launch {
                     try {
@@ -473,8 +515,9 @@ fun StudentsScreen(
             modules = modules,
             prefillEnquiry = prefillEnquiryForAdmission,
             onDismiss = { showAdmissionWizard = false },
-            onCompleted = { createdStudent ->
+            onCompleted = { createdStudent, rawPassword ->
                 showAdmissionWizard = false
+                onRecordCredential(createdStudent.name, "STUDENT", createdStudent.admissionNumber, rawPassword)
                 val srcEnq = prefillEnquiryForAdmission
                 if (srcEnq != null) {
                     scope.launch {
@@ -801,7 +844,7 @@ private fun AdmissionWizardDialog(
     modules: List<CourseModuleDto>,
     prefillEnquiry: EnquiryDto?,
     onDismiss: () -> Unit,
-    onCompleted: (StudentDto) -> Unit,
+    onCompleted: (StudentDto, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(0) }
@@ -846,6 +889,7 @@ private fun AdmissionWizardDialog(
                         OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Initial Login Password (min 8) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                        PasswordStrengthChecklist(password = password)
                         if (departments.isNotEmpty()) {
                             Text("Department", style = MaterialTheme.typography.labelMedium)
                             FilterChipRow(departments.map { "${it.id}" to it.name }, "$deptId") { deptId = it.toIntOrNull() ?: deptId }
@@ -918,7 +962,7 @@ private fun AdmissionWizardDialog(
                                     val pay = initialPayment.toDoubleOrNull()
                                     if (pay != null && pay > 0) { put("payment_amount", initialPayment.trim()); put("payment_method", paymentMethod) }
                                 }
-                                onCompleted(container.api.createStudent(body))
+                                onCompleted(container.api.createStudent(body), password)
                             } catch (t: Throwable) {
                                 err = ApiErrorParser.parse(t)
                                 busy = false

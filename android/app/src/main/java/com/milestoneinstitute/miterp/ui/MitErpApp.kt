@@ -1,5 +1,6 @@
 package com.milestoneinstitute.miterp.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,8 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,8 +45,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun MitErpApp(container: AppContainer) {
     val vm: AppViewModel = viewModel(factory = AppViewModel.Factory(container))
-    val state by vm.uiState.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val state by vm.uiState.collectAsState()
 
     var minSplashElapsed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -114,6 +118,23 @@ fun MitErpApp(container: AppContainer) {
                 onCheckNow = { vm.checkForUpdates(silent = false) },
                 onDownloadAndInstall = { vm.downloadAndInstallUpdate(context) },
                 onDismiss = vm::dismissUpdateDialog,
+            )
+        }
+
+        if (state.showCredentialsDialog) {
+            CredentialsVaultDialog(
+                entries = state.issuedCredentials,
+                onCopySingle = { entry ->
+                    clipboard.setText(
+                        AnnotatedString(
+                            "${entry.roleType}: ${entry.person}\nUsername: ${entry.username}\nPassword: ${entry.password}"
+                        )
+                    )
+                    Toast.makeText(context, "Copied credentials for ${entry.person}", Toast.LENGTH_SHORT).show()
+                },
+                onRemove = vm::removeIssuedCredential,
+                onClearAll = vm::clearIssuedCredentials,
+                onDismiss = vm::dismissCredentialsDialog,
             )
         }
     }
@@ -337,6 +358,23 @@ private fun AuthenticatedShell(
                             }
                         },
                         actions = {
+                            if (user.role.uppercase() in setOf("ADMIN", "STAFF") && appState.issuedCredentials.isNotEmpty()) {
+                                IconButton(onClick = vm::openCredentialsDialog) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge(containerColor = colors.brand) {
+                                                Text(appState.issuedCredentials.size.toString())
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Key,
+                                            contentDescription = "Issued credentials vault",
+                                            tint = colors.brand,
+                                        )
+                                    }
+                                }
+                            }
                             if (appState.updateInfo?.isUpdateAvailable == true) {
                                 IconButton(onClick = vm::openUpdateDialog) {
                                     Icon(Icons.Outlined.SystemUpdate, contentDescription = "Update available", tint = colors.brand)
@@ -410,13 +448,13 @@ private fun AuthenticatedShell(
                     )
                     ErpSection.ATTENDANCE -> AttendanceScreen(container, user)
                     ErpSection.BATCHES_SESSIONS -> BatchesSessionsScreen(container, user)
-                    ErpSection.STUDENTS -> StudentsScreen(container, user)
+                    ErpSection.STUDENTS -> StudentsScreen(container, user, onRecordCredential = vm::recordIssuedCredential)
                     ErpSection.FEES -> FeesScreen(container, user)
                     ErpSection.COURSES -> CoursesScreen(container, user)
                     ErpSection.MODULES -> ModulesPackagesScreen(container, user)
                     ErpSection.DEPARTMENTS -> DepartmentsScreen(container, user)
-                    ErpSection.FACULTY -> FacultyScreen(container, user)
-                    ErpSection.MANAGING_STAFF -> ManagingStaffScreen(container, user)
+                    ErpSection.FACULTY -> FacultyScreen(container, user, onRecordCredential = vm::recordIssuedCredential)
+                    ErpSection.MANAGING_STAFF -> ManagingStaffScreen(container, user, onRecordCredential = vm::recordIssuedCredential)
                     ErpSection.NOTICES -> NoticesScreen(container, user)
                     ErpSection.AUDIT_LOGS -> AuditLogsScreen(container, user)
                     ErpSection.PROFILE -> ProfileScreen(
@@ -432,6 +470,8 @@ private fun AuthenticatedShell(
                         onCheckUpdates = { vm.checkForUpdates(silent = false) },
                         onOpenUpdate = vm::openUpdateDialog,
                         onDownloadAndInstall = { vm.downloadAndInstallUpdate(context) },
+                        onOpenCredentials = vm::openCredentialsDialog,
+                        issuedCredentialsCount = appState.issuedCredentials.size,
                         onSignOut = vm::signOut,
                     )
                 }

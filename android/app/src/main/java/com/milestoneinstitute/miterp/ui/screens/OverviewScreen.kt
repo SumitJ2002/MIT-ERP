@@ -2,9 +2,11 @@ package com.milestoneinstitute.miterp.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +36,7 @@ import com.milestoneinstitute.miterp.ui.components.*
 import com.milestoneinstitute.miterp.ui.navigation.ErpSection
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -58,6 +61,7 @@ fun OverviewScreen(
 
     var students by remember { mutableStateOf<List<StudentDto>>(emptyList()) }
     var batches by remember { mutableStateOf<List<BatchDto>>(emptyList()) }
+    var departments by remember { mutableStateOf<List<DepartmentDto>>(emptyList()) }
     var sessions by remember { mutableStateOf<List<ClassSessionDto>>(emptyList()) }
     var courses by remember { mutableStateOf<List<CourseDto>>(emptyList()) }
     var fees by remember { mutableStateOf<List<FeeRecordDto>>(emptyList()) }
@@ -78,6 +82,7 @@ fun OverviewScreen(
             try {
                 coroutineScope {
                     val batchesDef = async { container.apiClient.fetchWithCache("overview_batches") { container.api.getBatches(pageSize = 100).results } }
+                    val deptsDef = async { runCatching { container.apiClient.fetchWithCache("overview_depts") { container.api.getDepartments(pageSize = 100).results } }.getOrNull() }
                     val sesDef = async { runCatching { container.api.getSessions(pageSize = 200).results }.getOrDefault(emptyList()) }
                     val coursesDef = async { container.apiClient.fetchWithCache("overview_courses") { container.api.getCourses(pageSize = 100).results } }
                     val noticesDef = async { container.apiClient.fetchWithCache("overview_notices") { container.api.getAnnouncements(pageSize = 20, isActive = true).results } }
@@ -101,6 +106,7 @@ fun OverviewScreen(
                     }
 
                     val b = batchesDef.await()
+                    val d = deptsDef.await()
                     val c = coursesDef.await()
                     val n = noticesDef.await()
                     val r = reportDef.await()
@@ -108,6 +114,7 @@ fun OverviewScreen(
                     val f = feesDef.await()
 
                     batches = b.data
+                    if (d != null) departments = d.data
                     sessions = sesDef.await()
                     courses = c.data
                     announcements = n.data
@@ -142,12 +149,26 @@ fun OverviewScreen(
         if (today.isNotEmpty()) today else sessions.filter { it.date >= todayStr }.take(5)
     }
 
+    val listState = rememberLazyListState()
+    val runningBatches = remember(batches) { batches.filter { it.status == "ACTIVE" } }
+    var slideIndex by remember { mutableIntStateOf(0) }
+    var slidePaused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(announcements.size, slideIndex, slidePaused) {
+        if (!slidePaused && announcements.size > 1) {
+            delay(5000)
+            slideIndex = (slideIndex + 1) % announcements.size
+        }
+    }
+
     MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadDashboard(true) }) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             if (fromCache) item { OfflineBanner() }
             if (updateInfo?.isUpdateAvailable == true) {
                 item { UpdateAvailableBanner(updateInfo = updateInfo, onClick = onOpenUpdate) }
@@ -286,56 +307,88 @@ fun OverviewScreen(
                     }
                 }
 
-                // Notices Carousel
+                // PWA Events & Notices Auto-Advancing Slideshow
                 if (announcements.isNotEmpty()) {
+                    val safeIdx = slideIndex.coerceIn(0, announcements.lastIndex)
+                    val activeNotice = announcements[safeIdx]
+                    val bannerUrl = resolvedBanners[activeNotice.id]
                     item {
                         SectionHeader(
-                            title = "Notices & Events",
-                            subtitle = "${announcements.size} recent updates",
+                            title = "Events & Notices Slideshow",
+                            subtitle = "${announcements.size} active updates · ${if (slidePaused) "Paused" else "Auto 5s"}",
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            announcements.take(8).forEach { notice ->
-                                val bannerUrl = resolvedBanners[notice.id]
-                                MitCard(
-                                    modifier = Modifier.width(260.dp),
-                                    onClick = { selectedNotice = notice },
-                                    contentPadding = PaddingValues(14.dp),
-                                ) {
-                                    if (!bannerUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = bannerUrl,
-                                            contentDescription = notice.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(100.dp)
-                                                .clip(RoundedCornerShape(8.dp)),
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
+                        MitCard(onClick = { selectedNotice = activeNotice }) {
+                            if (!bannerUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = bannerUrl,
+                                    contentDescription = activeNotice.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(148.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    StatusBadge(text = activeNotice.kind)
+                                    if (activeNotice.isPinned) {
+                                        Icon(Icons.Outlined.PushPin, contentDescription = "Pinned", tint = colors.brand, modifier = Modifier.size(16.dp))
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        StatusBadge(text = notice.kind)
-                                        if (notice.isPinned) {
-                                            Icon(Icons.Outlined.PushPin, contentDescription = "Pinned", tint = colors.brand, modifier = Modifier.size(16.dp))
+                                    if (!activeNotice.eventDate.isNullOrBlank()) {
+                                        Text("· ${activeNotice.eventDate}", style = MaterialTheme.typography.labelSmall, color = colors.brand)
+                                    }
+                                }
+                                Text("${safeIdx + 1} / ${announcements.size}", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(activeNotice.title, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(activeNotice.message, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if (announcements.size > 1) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider(color = colors.line)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        announcements.take(8).forEachIndexed { idx, _ ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(if (idx == safeIdx) 18.dp else 7.dp, 7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (idx == safeIdx) colors.brand else colors.line)
+                                                    .clickable { slideIndex = idx },
+                                            )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(notice.title, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(notice.message, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (!notice.eventDate.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text("Event: ${notice.eventDate}", style = MaterialTheme.typography.labelSmall, color = colors.brand)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        IconButton(onClick = {
+                                            slideIndex = if (safeIdx == 0) announcements.lastIndex else safeIdx - 1
+                                        }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous slide", tint = colors.ink)
+                                        }
+                                        IconButton(onClick = { slidePaused = !slidePaused }, modifier = Modifier.size(32.dp)) {
+                                            Icon(
+                                                if (slidePaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                                contentDescription = if (slidePaused) "Resume slideshow" else "Pause slideshow",
+                                                tint = colors.brand,
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            slideIndex = (safeIdx + 1) % announcements.size
+                                        }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Next slide", tint = colors.ink)
+                                        }
                                     }
                                 }
                             }
@@ -407,17 +460,56 @@ fun OverviewScreen(
                     }
                 }
 
-                // Overdue Fees & Recent Payments Widget (Admin/Staff/Student)
-                if ((isManager || isStudent) && (fees.any { it.isOverdue } || payments.isNotEmpty())) {
+                // Fee Collection % + Overdue Fees & Recent Payments Widget (Admin/Staff/Student)
+                if ((isManager || isStudent) && (fees.isNotEmpty() || payments.isNotEmpty())) {
                     val overdueFees = fees.filter { it.isOverdue }
+                    val totalBilled = fees.sumOf { it.totalFee.toDoubleOrNull() ?: 0.0 }
+                    val totalCollected = fees.sumOf { it.totalPaid.toDoubleOrNull() ?: 0.0 }
+                    val totalPending = fees.sumOf { it.balance.toDoubleOrNull() ?: 0.0 }
+                    val collectedPct = if (totalBilled > 0.0) (totalCollected / totalBilled * 100.0).coerceIn(0.0, 100.0) else 0.0
                     item {
                         MitCard {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Fee Alerts & Recent Receipts", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                Text("Fee Collection & Receipts", style = MaterialTheme.typography.titleMedium, color = colors.ink)
                                 TextButton(onClick = { onNavigate(ErpSection.FEES) }) { Text("Open Fees") }
                             }
-                            if (overdueFees.isNotEmpty()) {
+                            if (totalBilled > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "${formatInr(totalCollected)} / ${formatInr(totalBilled)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.muted,
+                                    )
+                                    Text(
+                                        "${String.format("%.1f", collectedPct)}% collected",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.success,
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { (collectedPct / 100.0).toFloat() },
+                                    color = colors.success,
+                                    trackColor = colors.surfaceMuted,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                )
+                                Text(
+                                    "Outstanding balance: ${formatInr(totalPending)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.muted,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                            if (overdueFees.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text("Overdue Dues (${overdueFees.size})", style = MaterialTheme.typography.labelMedium, color = colors.danger)
                                 overdueFees.take(4).forEach { f ->
                                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -433,6 +525,101 @@ fun OverviewScreen(
                                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${p.studentName} (${p.method})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                         Text(formatInr(p.amount), style = MaterialTheme.typography.labelMedium, color = colors.success)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Department Summaries (Admin / Staff / Faculty)
+                if (role != "STUDENT" && departments.isNotEmpty()) {
+                    item {
+                        MitCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text("Department Summaries", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                    Text("${departments.count { it.isActive }} active departments", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                }
+                                if (isManager) {
+                                    TextButton(onClick = { onNavigate(ErpSection.DEPARTMENTS) }) { Text("Manage") }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            departments.filter { it.isActive }.take(6).forEach { dept ->
+                                val deptCourses = courses.count { it.department == dept.id || it.departmentName == dept.name }
+                                val deptBatches = batches.filter { (it.departmentName ?: "").equals(dept.name, ignoreCase = true) && it.status == "ACTIVE" }
+                                val deptStudents = deptBatches.sumOf { it.students.size }
+                                Surface(
+                                    color = colors.surfaceAlt,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(dept.name, style = MaterialTheme.typography.titleSmall, color = colors.ink, modifier = Modifier.weight(1f))
+                                        Text(
+                                            "$deptCourses courses · ${deptBatches.size} active batches · $deptStudents seats",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.muted,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Running Batches
+                if (runningBatches.isNotEmpty()) {
+                    item {
+                        MitCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text("Running Batches", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                    Text("${runningBatches.size} active cohorts in progress", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                }
+                                TextButton(onClick = { onNavigate(ErpSection.BATCHES_SESSIONS) }) { Text("All Batches") }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            runningBatches.take(5).forEach { b ->
+                                Surface(
+                                    onClick = { onNavigate(ErpSection.BATCHES_SESSIONS) },
+                                    color = colors.surfaceAlt,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(b.name, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                            Text(
+                                                "${b.courseName.ifBlank { b.moduleName }} · ${b.schedule.joinToString(" | ") { "${it.day} ${it.start}" }.ifBlank { b.startDate }}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.muted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        StatusBadge(text = "${b.students.size} students")
                                     }
                                 }
                             }
@@ -473,6 +660,13 @@ fun OverviewScreen(
                     }
                 }
             }
+            }
+            ScrollToTopFab(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
         }
     }
 

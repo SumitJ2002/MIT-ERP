@@ -2,47 +2,64 @@ package com.milestoneinstitute.miterp.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.milestoneinstitute.miterp.core.network.dto.PaymentDto
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
 import com.milestoneinstitute.miterp.core.theme.ThemePreference
 import com.milestoneinstitute.miterp.core.update.AppUpdateInfo
 import com.milestoneinstitute.miterp.core.update.GitHubUpdater
+import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun MitCard(
@@ -801,4 +818,288 @@ fun printPaymentReceipt(context: Context, payment: PaymentDto) {
         }
     }
     webView.loadDataWithBaseURL(null, html, "text/HTML", "UTF-8", null)
+}
+
+fun shareCsvFile(
+    context: Context,
+    fileName: String,
+    headers: List<String>,
+    rows: List<List<String>>,
+) {
+    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val safeName = if (fileName.endsWith(".csv", ignoreCase = true)) fileName else "$fileName.csv"
+    val file = File(dir, safeName)
+
+    fun escapeCsv(cell: String): String {
+        val clean = cell.replace("\"", "\"\"")
+        return if (clean.contains(',') || clean.contains('"') || clean.contains('\n')) "\"$clean\"" else clean
+    }
+
+    val content = buildString {
+        appendLine(headers.joinToString(",") { escapeCsv(it) })
+        rows.forEach { row ->
+            appendLine(row.joinToString(",") { escapeCsv(it) })
+        }
+    }
+    file.writeText(content, Charsets.UTF_8)
+
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/csv"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, safeName)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Export $safeName"))
+}
+
+fun createCameraTempUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val photoFile = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+}
+
+fun decodeBitmapSafe(context: Context, uri: Uri, maxDim: Int = 1280): Bitmap? {
+    val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+    val scale = minOf(1f, maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat())
+    if (scale >= 0.99f) return raw
+    return Bitmap.createScaledBitmap(raw, (raw.width * scale).roundToInt(), (raw.height * scale).roundToInt(), true)
+}
+
+fun transformBitmapForCrop(
+    source: Bitmap,
+    squareCrop: Boolean,
+    wideCrop: Boolean,
+    zoom: Float,
+    rotationDegrees: Float,
+): Bitmap {
+    val rotated = if (rotationDegrees % 360f != 0f) {
+        val m = Matrix().apply { postRotate(rotationDegrees) }
+        Bitmap.createBitmap(source, 0, 0, source.width, source.height, m, true)
+    } else source
+
+    val z = zoom.coerceIn(1f, 2.5f)
+    val targetRatio = when {
+        squareCrop -> 1f
+        wideCrop -> 16f / 9f
+        else -> rotated.width.toFloat() / rotated.height.toFloat().coerceAtLeast(1f)
+    }
+    val curRatio = rotated.width.toFloat() / rotated.height.toFloat().coerceAtLeast(1f)
+    val baseW: Int
+    val baseH: Int
+    if (curRatio > targetRatio) {
+        baseH = rotated.height
+        baseW = (baseH * targetRatio).roundToInt().coerceAtMost(rotated.width)
+    } else {
+        baseW = rotated.width
+        baseH = (baseW / targetRatio).roundToInt().coerceAtMost(rotated.height)
+    }
+    val cropW = (baseW / z).roundToInt().coerceIn(32, rotated.width)
+    val cropH = (baseH / z).roundToInt().coerceIn(32, rotated.height)
+    val x = ((rotated.width - cropW) / 2).coerceAtLeast(0)
+    val y = ((rotated.height - cropH) / 2).coerceAtLeast(0)
+    return Bitmap.createBitmap(rotated, x, y, cropW, cropH)
+}
+
+fun bitmapToMultipartPart(
+    bitmap: Bitmap,
+    partName: String,
+    fileName: String = "cropped.jpg",
+): MultipartBody.Part {
+    val stream = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+    val reqBody = stream.toByteArray().toRequestBody("image/jpeg".toMediaTypeOrNull())
+    return MultipartBody.Part.createFormData(partName, fileName, reqBody)
+}
+
+@Composable
+fun ImageCropPreviewDialog(
+    context: Context,
+    imageUri: Uri,
+    defaultSquare: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirmBitmap: (Bitmap) -> Unit,
+) {
+    val colors = LocalMitColors.current
+    val sourceBitmap = remember(imageUri) { decodeBitmapSafe(context, imageUri) }
+    var aspectMode by remember { mutableStateOf(if (defaultSquare) "SQUARE" else "WIDE") }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var rotation by remember { mutableFloatStateOf(0f) }
+
+    val previewBitmap = remember(sourceBitmap, aspectMode, zoom, rotation) {
+        sourceBitmap?.let {
+            transformBitmapForCrop(
+                source = it,
+                squareCrop = aspectMode == "SQUARE",
+                wideCrop = aspectMode == "WIDE",
+                zoom = zoom,
+                rotationDegrees = rotation,
+            )
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Crop & Preview Image") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "Cropped preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surfaceAlt),
+                    )
+                } else {
+                    Text("Could not decode selected image.", color = colors.danger)
+                }
+                FilterChipRow(
+                    options = listOf("SQUARE" to "1:1 Square", "WIDE" to "16:9 Banner", "ORIG" to "Original"),
+                    selectedKey = aspectMode,
+                ) { aspectMode = it }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Zoom", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                    Slider(value = zoom, onValueChange = { zoom = it }, valueRange = 1f..2.2f, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
+                        Icon(Icons.Outlined.RotateRight, contentDescription = "Rotate 90 degrees")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = previewBitmap != null, onClick = { previewBitmap?.let(onConfirmBitmap) }) {
+                Text("Use Image")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun PasswordStrengthChecklist(
+    password: String,
+    confirmPassword: String? = null,
+) {
+    val colors = LocalMitColors.current
+    val rules = buildList {
+        add("At least 8 characters" to (password.length >= 8))
+        add("Contains uppercase & lowercase" to (password.any(Char::isUpperCase) && password.any(Char::isLowerCase)))
+        add("Contains a number" to password.any(Char::isDigit))
+        if (confirmPassword != null) {
+            add("Matches confirmation" to (password.isNotEmpty() && password == confirmPassword))
+        }
+    }
+    Surface(
+        color = colors.surfaceAlt,
+        border = BorderStroke(1.dp, colors.line),
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            rules.forEach { (label, met) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        imageVector = if (met) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (met) colors.success else colors.muted,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (met) colors.success else colors.muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ScrollToTopFab(
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val showButton by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 2 }
+    }
+    AnimatedVisibility(
+        visible = showButton,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        SmallFloatingActionButton(
+            onClick = { scope.launch { listState.animateScrollToItem(0) } },
+            containerColor = LocalMitColors.current.brand,
+            contentColor = LocalMitColors.current.onBrand,
+        ) {
+            Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "Scroll to top")
+        }
+    }
+}
+
+data class IssuedCredentialEntry(
+    val id: String,
+    val person: String,
+    val roleType: String,
+    val username: String,
+    val password: String,
+)
+
+@Composable
+fun CredentialsVaultDialog(
+    entries: List<IssuedCredentialEntry>,
+    onCopySingle: (IssuedCredentialEntry) -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalMitColors.current
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Issued Credentials (${entries.size})")
+                if (entries.isNotEmpty()) {
+                    TextButton(onClick = onClearAll) { Text("Clear All", color = colors.danger) }
+                }
+            }
+        },
+        text = {
+            if (entries.isEmpty()) {
+                Text("Credentials created or reset during this session will appear here for easy sharing.", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+            } else {
+                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    entries.forEach { entry ->
+                        MitCard(contentPadding = PaddingValues(12.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(entry.person, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                    StatusBadge(text = entry.roleType, tone = BadgeTone.INFO)
+                                }
+                                Row {
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString("Username: ${entry.username}\nPassword: ${entry.password}"))
+                                        onCopySingle(entry)
+                                    }) { Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp)) }
+                                    IconButton(onClick = { onRemove(entry.id) }) { Icon(Icons.Outlined.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp)) }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            DetailRow("Username", entry.username)
+                            DetailRow("Password", entry.password)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }

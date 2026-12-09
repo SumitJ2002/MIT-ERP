@@ -3,8 +3,11 @@ package com.milestoneinstitute.miterp.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -121,21 +124,26 @@ fun CoursesScreen(
                     0 -> {
                         val q = searchQuery.trim().lowercase()
                         val filteredCourses = courses.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.departmentName.lowercase().contains(q) }
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            item {
-                                SectionHeader(
-                                    title = "Courses",
-                                    subtitle = "${filteredCourses.size} academic programs",
-                                    actionLabel = if (canManageCourses) "New Course" else null,
-                                    onAction = { editingCourse = null; showCourseModal = true },
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                MitSearchField(searchQuery, { searchQuery = it }, "Search course or department...")
-                            }
+                        val courseListState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = courseListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                item {
+                                    PageTitleCard(
+                                        eyebrow = "Academic Programs",
+                                        title = "Courses Directory",
+                                        subtitle = "${filteredCourses.size} academic programs",
+                                        icon = Icons.Outlined.MenuBook,
+                                        actionLabel = if (canManageCourses) "New Course" else null,
+                                        onAction = { editingCourse = null; showCourseModal = true },
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    MitSearchField(searchQuery, { searchQuery = it }, "Search course or department...")
+                                }
                             items(filteredCourses, key = { it.id }) { c ->
                                 MitCard {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -175,6 +183,13 @@ fun CoursesScreen(
                                     }
                                 }
                             }
+                        }
+                            ScrollToTopFab(
+                                listState = courseListState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(16.dp),
+                            )
                         }
                     }
 
@@ -647,21 +662,27 @@ fun ModulesPackagesScreen(
         if (loading && modules.isEmpty() && packages.isEmpty()) {
             LoadingScreen("Loading modules and packages...")
         } else {
+            val modListState = rememberLazyListState()
+            val pkgListState = rememberLazyListState()
             MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
                 if (activeTab == 0) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            SectionHeader(
-                                title = "Course Modules",
-                                subtitle = "${modules.size} syllabus modules",
-                                actionLabel = if (canManage) "New Module" else null,
-                                onAction = { editingModule = null; showModuleModal = true },
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = modListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Curriculum Units",
+                                    title = "Course Modules",
+                                    subtitle = "${modules.size} syllabus modules",
+                                    icon = Icons.Outlined.ViewModule,
+                                    actionLabel = if (canManage) "New Module" else null,
+                                    onAction = { editingModule = null; showModuleModal = true },
+                                )
+                            }
                         items(modules, key = { it.id }) { m ->
                             MitCard {
                                 Text(m.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
@@ -679,20 +700,31 @@ fun ModulesPackagesScreen(
                             }
                         }
                     }
+                        ScrollToTopFab(
+                            listState = modListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            SectionHeader(
-                                title = "Module Packages",
-                                subtitle = "${packages.size} fee bundles",
-                                actionLabel = if (canManage) "New Package" else null,
-                                onAction = { editingPackage = null; showPackageModal = true },
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = pkgListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Fee Bundles",
+                                    title = "Module Packages",
+                                    subtitle = "${packages.size} fee bundles",
+                                    icon = Icons.Outlined.Inventory2,
+                                    actionLabel = if (canManage) "New Package" else null,
+                                    onAction = { editingPackage = null; showPackageModal = true },
+                                )
+                            }
                         items(packages, key = { it.id }) { p ->
                             MitCard {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -717,6 +749,13 @@ fun ModulesPackagesScreen(
                                 }
                             }
                         }
+                    }
+                        ScrollToTopFab(
+                            listState = pkgListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 }
             }

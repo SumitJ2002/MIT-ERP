@@ -1,11 +1,14 @@
 package com.milestoneinstitute.miterp.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -74,26 +78,31 @@ fun DepartmentsScreen(
 
     val q = search.trim().lowercase()
     val filtered = departments.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.description.lowercase().contains(q) }
+    val listState = rememberLazyListState()
 
     MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!feedback.isNullOrBlank()) item { FeedbackBanner(feedback.orEmpty()) { feedback = null } }
-            if (errorMsg != null) item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!feedback.isNullOrBlank()) item { FeedbackBanner(feedback.orEmpty()) { feedback = null } }
+                if (errorMsg != null) item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
 
-            item {
-                SectionHeader(
-                    title = "Departments",
-                    subtitle = "${filtered.size} departments",
-                    actionLabel = if (canManage) "New Dept" else null,
-                    onAction = { editingDept = null; showDeptModal = true },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                MitSearchField(search, { search = it }, "Search departments...")
-            }
+                item {
+                    PageTitleCard(
+                        eyebrow = "Academic Divisions",
+                        title = "Departments",
+                        subtitle = "${filtered.size} departments",
+                        icon = Icons.Outlined.AccountTree,
+                        actionLabel = if (canManage) "New Dept" else null,
+                        onAction = { editingDept = null; showDeptModal = true },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    MitSearchField(search, { search = it }, "Search departments...")
+                }
             if (loading && departments.isEmpty()) {
                 item { LoadingScreen("Loading departments...") }
             } else {
@@ -124,6 +133,13 @@ fun DepartmentsScreen(
                     }
                 }
             }
+        }
+            ScrollToTopFab(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
         }
     }
 
@@ -180,6 +196,7 @@ fun DepartmentsScreen(
 fun FacultyScreen(
     container: AppContainer,
     user: UserProfileDto,
+    onRecordCredential: (person: String, roleType: String, username: String, password: String) -> Unit = { _, _, _, _ -> },
 ) {
     val colors = LocalMitColors.current
     val scope = rememberCoroutineScope()
@@ -259,21 +276,26 @@ fun FacultyScreen(
                 if (activeTab == 0) {
                     val q = search.trim().lowercase()
                     val filtered = faculty.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.department.lowercase().contains(q) || it.email.lowercase().contains(q) }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            SectionHeader(
-                                title = "Faculty",
-                                subtitle = "${filtered.size} instructors",
-                                actionLabel = if (canManage) "Add Faculty" else null,
-                                onAction = { editingFaculty = null; showFacultyModal = true },
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            MitSearchField(search, { search = it }, "Search faculty, department, email...")
-                        }
+                    val facListState = rememberLazyListState()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = facListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Instructors & Operations",
+                                    title = "Faculty Directory",
+                                    subtitle = "${filtered.size} instructors",
+                                    icon = Icons.Outlined.SupervisorAccount,
+                                    actionLabel = if (canManage) "Add Faculty" else null,
+                                    onAction = { editingFaculty = null; showFacultyModal = true },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                MitSearchField(search, { search = it }, "Search faculty, department, email...")
+                            }
                         items(filtered, key = { it.id }) { fac ->
                             MitCard {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -291,7 +313,9 @@ fun FacultyScreen(
                                         OutlinedButton(onClick = {
                                             scope.launch {
                                                 try {
-                                                    issuedCreds = container.api.resetFacultyCredentials(fac.id)
+                                                    val res = container.api.resetFacultyCredentials(fac.id)
+                                                    issuedCreds = res
+                                                    onRecordCredential(res.person, "FACULTY", res.username, res.password)
                                                 } catch (t: Throwable) {
                                                     errorMsg = ApiErrorParser.parse(t)
                                                 }
@@ -302,6 +326,13 @@ fun FacultyScreen(
                                 }
                             }
                         }
+                    }
+                        ScrollToTopFab(
+                            listState = facListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -410,6 +441,7 @@ fun FacultyScreen(
                     if (editingFaculty == null) {
                         OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Login Username *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (min 8) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                        PasswordStrengthChecklist(password = password)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(checked = isActive, onCheckedChange = { isActive = it })
@@ -434,8 +466,12 @@ fun FacultyScreen(
                                     put("account_password", password)
                                 }
                             }
-                            if (editingFaculty != null) container.api.updateFaculty(editingFaculty!!.id, body)
-                            else container.api.createFaculty(body)
+                            if (editingFaculty != null) {
+                                container.api.updateFaculty(editingFaculty!!.id, body)
+                            } else {
+                                container.api.createFaculty(body)
+                                onRecordCredential(name.trim(), "FACULTY", username.trim(), password)
+                            }
                             showFacultyModal = false
                             feedback = if (editingFaculty != null) "Updated faculty profile." else "Created faculty profile $name."
                             loadAll(true)
@@ -618,6 +654,7 @@ fun FacultyScreen(
 fun ManagingStaffScreen(
     container: AppContainer,
     user: UserProfileDto,
+    onRecordCredential: (person: String, roleType: String, username: String, password: String) -> Unit = { _, _, _, _ -> },
 ) {
     val colors = LocalMitColors.current
     val scope = rememberCoroutineScope()
@@ -652,26 +689,31 @@ fun ManagingStaffScreen(
 
     val q = search.trim().lowercase()
     val filtered = staffList.filter { q.isEmpty() || it.name.lowercase().contains(q) || it.designation.lowercase().contains(q) || (it.username ?: "").lowercase().contains(q) }
+    val staffListState = rememberLazyListState()
 
     MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!feedback.isNullOrBlank()) item { FeedbackBanner(feedback.orEmpty()) { feedback = null } }
-            if (errorMsg != null) item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = staffListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!feedback.isNullOrBlank()) item { FeedbackBanner(feedback.orEmpty()) { feedback = null } }
+                if (errorMsg != null) item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
 
-            item {
-                SectionHeader(
-                    title = "Managing Staff",
-                    subtitle = "${filtered.size} administrative staff",
-                    actionLabel = "Add Staff",
-                    onAction = { editingStaff = null; showStaffModal = true },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                MitSearchField(search, { search = it }, "Search name, designation, username...")
-            }
+                item {
+                    PageTitleCard(
+                        eyebrow = "Institute Administration",
+                        title = "Managing Staff",
+                        subtitle = "${filtered.size} administrative staff",
+                        icon = Icons.Outlined.Badge,
+                        actionLabel = "Add Staff",
+                        onAction = { editingStaff = null; showStaffModal = true },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    MitSearchField(search, { search = it }, "Search name, designation, username...")
+                }
             if (loading && staffList.isEmpty()) {
                 item { LoadingScreen("Loading managing staff...") }
             } else {
@@ -691,7 +733,9 @@ fun ManagingStaffScreen(
                             OutlinedButton(onClick = {
                                 scope.launch {
                                     try {
-                                        issuedCreds = container.api.resetManagingStaffCredentials(st.id)
+                                        val res = container.api.resetManagingStaffCredentials(st.id)
+                                        issuedCreds = res
+                                        onRecordCredential(res.person, "STAFF", res.username, res.password)
                                     } catch (t: Throwable) {
                                         errorMsg = ApiErrorParser.parse(t)
                                     }
@@ -703,9 +747,25 @@ fun ManagingStaffScreen(
                 }
             }
         }
+            ScrollToTopFab(
+                listState = staffListState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
+        }
     }
 
     if (showStaffModal) {
+        val rolePresets = remember {
+            listOf(
+                "Admissions Manager",
+                "Fees & Discounts",
+                "Student Support",
+                "Operations Coordinator",
+                "Events & News",
+            )
+        }
         var name by remember { mutableStateOf(editingStaff?.name ?: "") }
         var designation by remember { mutableStateOf(editingStaff?.designation ?: "Operations Coordinator") }
         var mobile by remember { mutableStateOf(editingStaff?.mobile ?: "") }
@@ -714,18 +774,45 @@ fun ManagingStaffScreen(
         var username by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("Staff@1234") }
 
+        val selectedTokens = remember(designation) {
+            designation.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        }
+
         AlertDialog(
             onDismissRequest = { showStaffModal = false },
             title = { Text(if (editingStaff == null) "Add Managing Staff" else "Edit Staff Profile") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = designation, onValueChange = { designation = it }, label = { Text("Designation") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Role / Designation Presets (multi-select)", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        rolePresets.forEach { preset ->
+                            val isSelected = selectedTokens.any { it.equals(preset, ignoreCase = true) }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    val updated = if (isSelected) {
+                                        selectedTokens.filterNot { it.equals(preset, ignoreCase = true) }
+                                    } else {
+                                        selectedTokens + preset
+                                    }
+                                    designation = updated.joinToString(", ")
+                                },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = designation, onValueChange = { designation = it }, label = { Text("Designation (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (editingStaff == null) {
                         OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (min 8) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                        PasswordStrengthChecklist(password = password)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(checked = isActive, onCheckedChange = { isActive = it })
@@ -750,8 +837,12 @@ fun ManagingStaffScreen(
                                     put("account_password", password)
                                 }
                             }
-                            if (editingStaff != null) container.api.updateManagingStaff(editingStaff!!.id, body)
-                            else container.api.createManagingStaff(body)
+                            if (editingStaff != null) {
+                                container.api.updateManagingStaff(editingStaff!!.id, body)
+                            } else {
+                                container.api.createManagingStaff(body)
+                                onRecordCredential(name.trim(), "STAFF", username.trim(), password)
+                            }
                             showStaffModal = false
                             feedback = if (editingStaff != null) "Updated staff profile." else "Added staff member $name."
                             load(true)
@@ -849,30 +940,35 @@ fun NoticesScreen(
     LaunchedEffect(user.id) { load() }
 
     val filtered = itemsList.filter { kindFilter == "ALL" || it.kind == kindFilter }
+    val noticesListState = rememberLazyListState()
 
     MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!feedback.isNullOrBlank()) item { FeedbackBanner(feedback.orEmpty()) { feedback = null } }
-            if (errorMsg != null) item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = noticesListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!feedback.isNullOrBlank()) item { FeedbackBanner(feedback.orEmpty()) { feedback = null } }
+                if (errorMsg != null) item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
 
-            item {
-                SectionHeader(
-                    title = "Notices & Events",
-                    subtitle = "${filtered.size} announcements",
-                    actionLabel = if (canManage) "Post Notice" else null,
-                    onAction = { editingNotice = null; showCreateModal = true },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                FilterChipRow(
-                    options = listOf("ALL" to "All", "NOTICE" to "Notice", "EVENT" to "Event", "NEWS" to "News", "HOLIDAY" to "Holiday"),
-                    selectedKey = kindFilter,
-                    onSelect = { kindFilter = it },
-                )
-            }
+                item {
+                    PageTitleCard(
+                        eyebrow = "Institute Circulars",
+                        title = "Notices & Events",
+                        subtitle = "${filtered.size} announcements",
+                        icon = Icons.Outlined.Campaign,
+                        actionLabel = if (canManage) "Post Notice" else null,
+                        onAction = { editingNotice = null; showCreateModal = true },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    FilterChipRow(
+                        options = listOf("ALL" to "All", "NOTICE" to "Notice", "EVENT" to "Event", "NEWS" to "News", "HOLIDAY" to "Holiday"),
+                        selectedKey = kindFilter,
+                        onSelect = { kindFilter = it },
+                    )
+                }
             if (loading && itemsList.isEmpty()) {
                 item { LoadingScreen("Loading notices...") }
             } else if (filtered.isEmpty()) {
@@ -925,6 +1021,13 @@ fun NoticesScreen(
                 }
             }
         }
+            ScrollToTopFab(
+                listState = noticesListState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
+        }
     }
 
     if (showCreateModal) {
@@ -936,10 +1039,30 @@ fun NoticesScreen(
         var eventDate by remember { mutableStateOf(editingNotice?.eventDate ?: "") }
         var pinned by remember { mutableStateOf(editingNotice?.isPinned ?: false) }
         var isActive by remember { mutableStateOf(editingNotice?.isActive ?: true) }
-        var bannerUri by remember { mutableStateOf<Uri?>(null) }
+        var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+        var croppedBannerBitmap by remember { mutableStateOf<Bitmap?>(null) }
+        var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
 
         val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-            bannerUri = uri
+            if (uri != null) pendingCropUri = uri
+        }
+        val bannerCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+            if (success && cameraTempUri != null) {
+                pendingCropUri = cameraTempUri
+            }
+        }
+
+        if (pendingCropUri != null) {
+            ImageCropPreviewDialog(
+                context = context,
+                imageUri = pendingCropUri!!,
+                defaultSquare = false,
+                onDismiss = { pendingCropUri = null },
+                onConfirmBitmap = { bmp ->
+                    croppedBannerBitmap = bmp
+                    pendingCropUri = null
+                },
+            )
         }
 
         AlertDialog(
@@ -956,10 +1079,33 @@ fun NoticesScreen(
                     OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Event Date (YYYY-MM-DD, optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = message, onValueChange = { message = it }, label = { Text("Message *") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                     if (editingNotice == null) {
-                        OutlinedButton(onClick = { bannerPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (bannerUri != null) "Banner selected" else "Attach Banner Image (optional)")
+                        Text("Banner Image (optional)", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                        if (croppedBannerBitmap != null) {
+                            Image(
+                                bitmap = croppedBannerBitmap!!.asImageBitmap(),
+                                contentDescription = "Cropped Banner",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(110.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { bannerPicker.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (croppedBannerBitmap != null) "Re-pick" else "Gallery")
+                            }
+                            OutlinedButton(onClick = {
+                                val temp = createCameraTempUri(context)
+                                cameraTempUri = temp
+                                bannerCameraLauncher.launch(temp)
+                            }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Camera")
+                            }
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -974,9 +1120,9 @@ fun NoticesScreen(
                 Button(enabled = title.isNotBlank() && message.isNotBlank(), onClick = {
                     scope.launch {
                         try {
-                            if (editingNotice == null && bannerUri != null) {
+                            if (editingNotice == null && croppedBannerBitmap != null) {
                                 val textType = "text/plain".toMediaType()
-                                val part = uriToMultipartPart(context, bannerUri!!, "banner", "banner.jpg")
+                                val part = bitmapToMultipartPart(croppedBannerBitmap!!, "banner", "banner.jpg")
                                 container.api.createAnnouncementMultipart(
                                     title = title.trim().toRequestBody(textType),
                                     message = message.trim().toRequestBody(textType),

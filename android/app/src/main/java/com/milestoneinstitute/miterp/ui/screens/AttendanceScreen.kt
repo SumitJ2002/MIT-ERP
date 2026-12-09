@@ -1,11 +1,13 @@
 package com.milestoneinstitute.miterp.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,6 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,6 +172,8 @@ fun AttendanceScreen(
                     )
                     2 -> AttendanceReportTab(
                         rows = reportRows,
+                        attendanceRows = attendanceRows,
+                        batches = batches,
                         search = reportSearch,
                         onSearchChange = { reportSearch = it },
                         tierFilter = reportTierFilter,
@@ -382,6 +389,8 @@ private fun TableAttendanceTab(
     onOpenSession: (Int) -> Unit,
 ) {
     val colors = LocalMitColors.current
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
     val filtered = remember(rows, searchQuery, statusFilter, batchFilter) {
         val q = searchQuery.trim().lowercase()
         rows.filter { r ->
@@ -391,64 +400,85 @@ private fun TableAttendanceTab(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            MitSearchField(searchQuery, onSearchChange, "Search student, batch, module, topic...")
-            Spacer(modifier = Modifier.height(8.dp))
-            FilterChipRow(
-                options = listOf("ALL" to "All (${rows.size})", "PRESENT" to "Present", "LATE" to "Late", "LEAVE" to "Leave", "ABSENT" to "Absent"),
-                selectedKey = statusFilter,
-                onSelect = onStatusChange,
-            )
-            if (batches.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                FilterChipRow(
-                    options = listOf("ALL" to "All Batches") + batches.map { "${it.id}" to it.name },
-                    selectedKey = batchFilter?.toString() ?: "ALL",
-                    onSelect = { onBatchChange(if (it == "ALL") null else it.toIntOrNull()) },
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                PageTitleCard(
+                    eyebrow = "Attendance Ledger",
+                    title = "Session Attendance Records",
+                    subtitle = "${filtered.size} matching entries",
+                    icon = Icons.Outlined.FactCheck,
+                    actionLabel = "Export CSV",
+                    onAction = {
+                        shareCsvFile(
+                            context = context,
+                            fileName = "mit-attendance-records.csv",
+                            headers = listOf("Student", "Batch", "Module", "Date", "Time", "Topic", "Status", "Remarks"),
+                            rows = filtered.map { r ->
+                                listOf(r.studentName, r.batchName, r.moduleName, r.sessionDate, r.sessionStartsAt.take(5), r.sessionTopic, r.status, r.remarks)
+                            },
+                        )
+                    },
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                MitSearchField(searchQuery, onSearchChange, "Search student, batch, module, topic...")
+                Spacer(modifier = Modifier.height(8.dp))
+                FilterChipRow(
+                    options = listOf("ALL" to "All (${rows.size})", "PRESENT" to "Present", "LATE" to "Late", "LEAVE" to "Leave", "ABSENT" to "Absent"),
+                    selectedKey = statusFilter,
+                    onSelect = onStatusChange,
+                )
+                if (batches.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FilterChipRow(
+                        options = listOf("ALL" to "All Batches") + batches.map { "${it.id}" to it.name },
+                        selectedKey = batchFilter?.toString() ?: "ALL",
+                        onSelect = { onBatchChange(if (it == "ALL") null else it.toIntOrNull()) },
+                    )
+                }
             }
-        }
 
-        if (filtered.isEmpty()) {
-            item { EmptyState(title = "No matching attendance rows", message = "Try clearing the search or status filter.") }
-        } else {
-            items(filtered, key = { it.id }) { row ->
-                MitCard(onClick = { onOpenSession(row.session) }) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(row.studentName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                            Text("${row.batchName} · ${row.sessionDate} ${row.sessionStartsAt.take(5)}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                            if (row.sessionTopic.isNotBlank()) Text(row.sessionTopic, style = MaterialTheme.typography.labelSmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        StatusBadge(text = row.status)
-                    }
-
-                    if (canEditAny && row.studentEditWindowStatus != "UPCOMING") {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("PRESENT", "LATE", "LEAVE", "ABSENT").forEach { st ->
-                                val active = row.status == st
-                                OutlinedButton(
-                                    onClick = { if (!active) onQuickUpdateStatus(row, st) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    shape = MaterialTheme.shapes.small,
-                                    colors = if (active) ButtonDefaults.outlinedButtonColors(containerColor = colors.brandSoftBg, contentColor = colors.brand) else ButtonDefaults.outlinedButtonColors(),
-                                    modifier = Modifier.height(32.dp),
-                                ) { Text(st.take(1) + st.drop(1).lowercase(), style = MaterialTheme.typography.labelSmall) }
+            if (filtered.isEmpty()) {
+                item { EmptyState(title = "No matching attendance rows", message = "Try clearing the search or status filter.") }
+            } else {
+                items(filtered, key = { it.id }) { row ->
+                    MitCard(onClick = { onOpenSession(row.session) }) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(row.studentName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                Text("${row.batchName} · ${row.sessionDate} ${row.sessionStartsAt.take(5)}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                if (row.sessionTopic.isNotBlank()) Text(row.sessionTopic, style = MaterialTheme.typography.labelSmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            StatusBadge(text = row.status)
                         }
-                    } else if (row.canStudentEdit) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("PRESENT", "ABSENT").forEach { st ->
-                                val active = row.status == st
-                                Button(onClick = { if (!active) onQuickUpdateStatus(row, st) }, enabled = !active, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), modifier = Modifier.height(32.dp)) {
-                                    Text("Mark $st", style = MaterialTheme.typography.labelSmall)
+
+                        if (canEditAny && row.studentEditWindowStatus != "UPCOMING") {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("PRESENT", "LATE", "LEAVE", "ABSENT").forEach { st ->
+                                    val active = row.status == st
+                                    OutlinedButton(
+                                        onClick = { if (!active) onQuickUpdateStatus(row, st) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = MaterialTheme.shapes.small,
+                                        colors = if (active) ButtonDefaults.outlinedButtonColors(containerColor = colors.brandSoftBg, contentColor = colors.brand) else ButtonDefaults.outlinedButtonColors(),
+                                        modifier = Modifier.height(32.dp),
+                                    ) { Text(st.take(1) + st.drop(1).lowercase(), style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        } else if (row.canStudentEdit) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("PRESENT", "ABSENT").forEach { st ->
+                                    val active = row.status == st
+                                    Button(onClick = { if (!active) onQuickUpdateStatus(row, st) }, enabled = !active, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), modifier = Modifier.height(32.dp)) {
+                                        Text("Mark $st", style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
@@ -456,19 +486,60 @@ private fun TableAttendanceTab(
                 }
             }
         }
+        ScrollToTopFab(
+            listState = listState,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        )
     }
+}
+
+private data class DailyAttendancePoint(
+    val date: String,
+    val total: Int,
+    val attended: Int,
+) {
+    val ratePct: Float get() = if (total > 0) (attended * 100f / total) else 0f
 }
 
 @Composable
 private fun AttendanceReportTab(
     rows: List<AttendanceReportRowDto>,
+    attendanceRows: List<AttendanceDto>,
+    batches: List<BatchDto>,
     search: String,
     onSearchChange: (String) -> Unit,
     tierFilter: String,
     onTierChange: (String) -> Unit,
 ) {
     val colors = LocalMitColors.current
-    val filtered = remember(rows, search, tierFilter) {
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+
+    var periodFilter by remember { mutableStateOf("30D") }
+    var selectedBatchId by remember { mutableStateOf<Int?>(null) }
+    var selectedModule by remember { mutableStateOf("ALL") }
+    var chartMode by remember { mutableStateOf("RATE") }
+
+    val selectedBatchObj = remember(batches, selectedBatchId) {
+        batches.firstOrNull { it.id == selectedBatchId }
+    }
+
+    val moduleOptions = remember(rows, batches, selectedBatchId) {
+        val fromBatches = if (selectedBatchId != null) {
+            batches.filter { it.id == selectedBatchId }.map { it.moduleName }
+        } else {
+            batches.map { it.moduleName }
+        }
+        (rows.map { it.module } + fromBatches)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }
+
+    val filtered = remember(rows, search, tierFilter, selectedBatchObj, selectedModule) {
         val q = search.trim().lowercase()
         rows.filter { r ->
             val tierOk = when (tierFilter) {
@@ -477,55 +548,221 @@ private fun AttendanceReportTab(
                 "LOW" -> r.attendancePercentage < 50.0
                 else -> true
             }
-            tierOk && (q.isEmpty() || r.student.lowercase().contains(q) || r.module.lowercase().contains(q) || r.batch.lowercase().contains(q))
+            val batchOk = selectedBatchObj == null || r.batch.equals(selectedBatchObj.name, ignoreCase = true)
+            val moduleOk = selectedModule == "ALL" || r.module.equals(selectedModule, ignoreCase = true)
+            tierOk && batchOk && moduleOk && (q.isEmpty() || r.student.lowercase().contains(q) || r.module.lowercase().contains(q) || r.batch.lowercase().contains(q))
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            SectionHeader(title = "Attendance Report", subtitle = "${filtered.size} student-module totals")
-            Spacer(modifier = Modifier.height(8.dp))
-            MitSearchField(search, onSearchChange, "Search student, module, batch...")
-            Spacer(modifier = Modifier.height(8.dp))
-            FilterChipRow(
-                options = listOf("ALL" to "All", "HIGH" to "≥75% Regular", "MID" to "50–74% Watch", "LOW" to "<50% At Risk"),
-                selectedKey = tierFilter,
-                onSelect = onTierChange,
-            )
+    val dailySeries = remember(attendanceRows, periodFilter, selectedBatchId, selectedModule, search) {
+        val today = LocalDate.now()
+        val cutoffStr = when (periodFilter) {
+            "7D" -> today.minusDays(6).toString()
+            "30D" -> today.minusDays(29).toString()
+            "MONTH" -> today.withDayOfMonth(1).toString()
+            else -> ""
         }
+        val q = search.trim().lowercase()
+        attendanceRows
+            .filter { a ->
+                (cutoffStr.isEmpty() || a.sessionDate >= cutoffStr) &&
+                    (selectedBatchId == null || a.batchId == selectedBatchId) &&
+                    (selectedModule == "ALL" || a.moduleName.equals(selectedModule, ignoreCase = true)) &&
+                    (q.isEmpty() || a.studentName.lowercase().contains(q) || a.moduleName.lowercase().contains(q) || a.batchName.lowercase().contains(q))
+            }
+            .groupBy { it.sessionDate }
+            .entries
+            .sortedBy { it.key }
+            .takeLast(14)
+            .map { (date, list) ->
+                val attended = list.count { it.status == "PRESENT" || it.status == "LATE" }
+                DailyAttendancePoint(date = date, total = list.size, attended = attended)
+            }
+    }
 
-        if (filtered.isEmpty()) {
-            item { EmptyState(title = "No attendance statistics yet", message = "Completed sessions update this summary automatically.") }
-        } else {
-            items(filtered, key = { it.moduleEnrollment }) { r ->
-                val pct = r.attendancePercentage.coerceIn(0.0, 100.0)
-                val barColor = when {
-                    pct >= 75.0 -> colors.success
-                    pct >= 50.0 -> colors.warn
-                    else -> colors.danger
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                PageTitleCard(
+                    eyebrow = "Attendance Analytics",
+                    title = "Attendance Report & Trends",
+                    subtitle = "${filtered.size} student-module totals · ${dailySeries.size} active dates",
+                    icon = Icons.Outlined.Insights,
+                    actionLabel = "Export CSV",
+                    onAction = {
+                        shareCsvFile(
+                            context = context,
+                            fileName = "mit-attendance-report.csv",
+                            headers = listOf("Student", "Module", "Batch", "Sessions Counted", "Attendance %"),
+                            rows = filtered.map { r ->
+                                listOf(r.student, r.module, r.batch, r.sessionsCounted.toString(), String.format("%.1f", r.attendancePercentage))
+                            },
+                        )
+                    },
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                MitSearchField(search, onSearchChange, "Search student, module, batch...")
+                Spacer(modifier = Modifier.height(8.dp))
+                FilterChipRow(
+                    options = listOf("ALL" to "All Tiers", "HIGH" to "≥75% Regular", "MID" to "50–74% Watch", "LOW" to "<50% At Risk"),
+                    selectedKey = tierFilter,
+                    onSelect = onTierChange,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FilterChipRow(
+                    options = listOf("7D" to "Last 7 Days", "30D" to "Last 30 Days", "MONTH" to "This Month", "ALL" to "All Time"),
+                    selectedKey = periodFilter,
+                    onSelect = { periodFilter = it },
+                )
+                if (batches.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FilterChipRow(
+                        options = listOf("ALL" to "All Batches") + batches.map { "${it.id}" to it.name },
+                        selectedKey = selectedBatchId?.toString() ?: "ALL",
+                        onSelect = {
+                            selectedBatchId = if (it == "ALL") null else it.toIntOrNull()
+                            selectedModule = "ALL"
+                        },
+                    )
                 }
-                MitCard {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(r.student, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                            Text("${r.module} · ${r.batch} · ${r.sessionsCounted} sessions", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                        }
-                        Text("${String.format("%.1f", pct)}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = barColor)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { (pct / 100.0).toFloat() },
-                        color = barColor,
-                        trackColor = colors.surfaceMuted,
-                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                if (moduleOptions.size > 1) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FilterChipRow(
+                        options = listOf("ALL" to "All Modules") + moduleOptions.map { it to it },
+                        selectedKey = selectedModule,
+                        onSelect = { selectedModule = it },
                     )
                 }
             }
+
+            if (dailySeries.isNotEmpty()) {
+                item {
+                    val avgPct = dailySeries.map { it.ratePct }.average()
+                    val successCol = colors.success
+                    val warnCol = colors.warn
+                    val dangerCol = colors.danger
+                    val brandCol = colors.brand
+                    val gridCol = colors.line
+                    MitCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Daily Attendance Trend", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                Text(
+                                    "Avg ${String.format("%.1f", avgPct)}% present across ${dailySeries.size} days",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted,
+                                )
+                            }
+                            StatusBadge(text = if (chartMode == "RATE") "Rate %" else "Count")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FilterChipRow(
+                            options = listOf("RATE" to "Attendance %", "COUNT" to "Session Volume"),
+                            selectedKey = chartMode,
+                            onSelect = { chartMode = it },
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val maxTotal = (dailySeries.maxOfOrNull { it.total } ?: 1).coerceAtLeast(1)
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(132.dp),
+                        ) {
+                            val h = size.height
+                            val w = size.width
+                            // Horizontal guide lines at 25%, 50%, 75%, 100%
+                            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                val y = h - (h * frac)
+                                drawLine(color = gridCol, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1.dp.toPx())
+                            }
+                            val slotW = w / dailySeries.size.coerceAtLeast(1)
+                            val barW = (slotW * 0.58f).coerceIn(6.dp.toPx(), 26.dp.toPx())
+                            dailySeries.forEachIndexed { idx, pt ->
+                                val frac = if (chartMode == "RATE") (pt.ratePct / 100f) else (pt.attended.toFloat() / maxTotal)
+                                val barH = (h * frac.coerceIn(0.03f, 1f))
+                                val left = idx * slotW + (slotW - barW) / 2f
+                                val barColor = if (chartMode == "RATE") {
+                                    when {
+                                        pt.ratePct >= 75f -> successCol
+                                        pt.ratePct >= 50f -> warnCol
+                                        else -> dangerCol
+                                    }
+                                } else {
+                                    brandCol
+                                }
+                                if (chartMode == "COUNT") {
+                                    val totalH = (h * (pt.total.toFloat() / maxTotal).coerceIn(0.03f, 1f))
+                                    drawRect(
+                                        color = gridCol,
+                                        topLeft = Offset(left, h - totalH),
+                                        size = Size(barW, totalH),
+                                    )
+                                }
+                                drawRect(
+                                    color = barColor,
+                                    topLeft = Offset(left, h - barH),
+                                    size = Size(barW, barH),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(dailySeries.first().date.takeLast(5), style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                            Text(
+                                if (chartMode == "RATE") "Green ≥75% · Amber 50–74% · Red <50%" else "Filled = Present/Late · Track = Total",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                            )
+                            Text(dailySeries.last().date.takeLast(5), style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                        }
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                item { EmptyState(title = "No attendance statistics yet", message = "Completed sessions update this summary automatically.") }
+            } else {
+                items(filtered, key = { it.moduleEnrollment }) { r ->
+                    val pct = r.attendancePercentage.coerceIn(0.0, 100.0)
+                    val barColor = when {
+                        pct >= 75.0 -> colors.success
+                        pct >= 50.0 -> colors.warn
+                        else -> colors.danger
+                    }
+                    MitCard {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(r.student, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                Text("${r.module} · ${r.batch} · ${r.sessionsCounted} sessions", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                            }
+                            Text("${String.format("%.1f", pct)}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = barColor)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { (pct / 100.0).toFloat() },
+                            color = barColor,
+                            trackColor = colors.surfaceMuted,
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
+                }
+            }
         }
+        ScrollToTopFab(
+            listState = listState,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        )
     }
 }
 

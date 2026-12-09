@@ -10,12 +10,14 @@ import com.milestoneinstitute.miterp.core.network.dto.*
 import com.milestoneinstitute.miterp.core.theme.ThemePreference
 import com.milestoneinstitute.miterp.core.update.AppUpdateInfo
 import com.milestoneinstitute.miterp.core.update.GitHubUpdater
+import com.milestoneinstitute.miterp.ui.components.IssuedCredentialEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class AppUiState(
     val isBootstrapping: Boolean = true,
@@ -35,6 +37,8 @@ data class AppUiState(
     val updateProgress: Float = 0f,
     val updateMessage: String? = null,
     val showUpdateDialog: Boolean = false,
+    val issuedCredentials: List<IssuedCredentialEntry> = emptyList(),
+    val showCredentialsDialog: Boolean = false,
 )
 
 class AppViewModel(private val container: AppContainer) : ViewModel() {
@@ -190,9 +194,42 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                     isLocked = false,
                     authError = null,
                     isOfflineBannerVisible = false,
+                    issuedCredentials = emptyList(),
+                    showCredentialsDialog = false,
                 )
             }
         }
+    }
+
+    fun recordIssuedCredential(person: String, roleType: String, username: String, password: String) {
+        val entry = IssuedCredentialEntry(
+            id = UUID.randomUUID().toString(),
+            person = person,
+            roleType = roleType,
+            username = username,
+            password = password,
+        )
+        _uiState.update {
+            it.copy(issuedCredentials = listOf(entry) + it.issuedCredentials)
+        }
+    }
+
+    fun removeIssuedCredential(id: String) {
+        _uiState.update {
+            it.copy(issuedCredentials = it.issuedCredentials.filterNot { c -> c.id == id })
+        }
+    }
+
+    fun clearIssuedCredentials() {
+        _uiState.update { it.copy(issuedCredentials = emptyList(), showCredentialsDialog = false) }
+    }
+
+    fun openCredentialsDialog() {
+        _uiState.update { it.copy(showCredentialsDialog = true) }
+    }
+
+    fun dismissCredentialsDialog() {
+        _uiState.update { it.copy(showCredentialsDialog = false) }
     }
 
     fun setTheme(preference: ThemePreference) {

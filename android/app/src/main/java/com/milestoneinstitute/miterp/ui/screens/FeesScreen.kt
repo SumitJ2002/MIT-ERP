@@ -3,6 +3,7 @@ package com.milestoneinstitute.miterp.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -91,6 +92,8 @@ fun FeesScreen(
         if (loading && feeRecords.isEmpty()) {
             LoadingScreen("Loading fee ledger...")
         } else {
+            val feeListState = rememberLazyListState()
+            val payListState = rememberLazyListState()
             MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
                 if (activeTab == 0) {
                     val totalBilled = feeRecords.sumOf { it.totalFee.toDoubleOrNull() ?: 0.0 }
@@ -106,13 +109,33 @@ fun FeesScreen(
                             (q.isEmpty() || f.studentName.lowercase().contains(q) || f.admissionNumber.lowercase().contains(q) || (f.courseName ?: "").lowercase().contains(q))
                     }
 
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = feeListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Fees & Ledger",
+                                    title = "Student Fee Ledgers",
+                                    subtitle = "${filtered.size} ledgers · ${formatInr(totalDue)} pending",
+                                    icon = Icons.Outlined.AccountBalanceWallet,
+                                    actionLabel = "Export CSV",
+                                    onAction = {
+                                        shareCsvFile(
+                                            context = context,
+                                            fileName = "mit-fee-ledgers.csv",
+                                            headers = listOf("Student", "Admission #", "Department", "Course", "Base Fee", "Discount", "Net Total", "Paid", "Balance", "Status", "Due Date"),
+                                            rows = filtered.map { f ->
+                                                listOf(f.studentName, f.admissionNumber, f.departmentName, f.courseName ?: "", f.baseFee, f.discountAmount, f.totalFee, f.totalPaid, f.balance, if (f.isOverdue) "OVERDUE" else f.status, f.dueDate ?: "")
+                                            },
+                                        )
+                                    },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 KpiCard("Collected", formatInr(totalCollected), accentColor = colors.success, modifier = Modifier.weight(1f))
                                 KpiCard("Pending Due", formatInr(totalDue), subtext = if (overdueCount > 0) "$overdueCount overdue" else "", accentColor = if (overdueCount > 0) colors.danger else colors.warn, modifier = Modifier.weight(1f))
                             }
@@ -180,6 +203,13 @@ fun FeesScreen(
                                 }
                             }
                         }
+                        }
+                        ScrollToTopFab(
+                            listState = feeListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 } else {
                     val q = searchQuery.trim().lowercase()
@@ -187,20 +217,40 @@ fun FeesScreen(
                         (methodFilter == "ALL" || p.method == methodFilter) &&
                             (q.isEmpty() || p.studentName.lowercase().contains(q) || p.reference.lowercase().contains(q) || p.admissionNumber.lowercase().contains(q))
                     }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            MitSearchField(searchQuery, { searchQuery = it }, "Search receipt, student, reference...")
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FilterChipRow(
-                                options = listOf("ALL" to "All Methods", "CASH" to "Cash", "BANK" to "Bank", "CARD" to "Card", "OTHER" to "Other"),
-                                selectedKey = methodFilter,
-                                onSelect = { methodFilter = it },
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = payListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Payment Receipts",
+                                    title = "Fee Transactions",
+                                    subtitle = "${filteredPay.size} recorded receipts",
+                                    icon = Icons.Outlined.ReceiptLong,
+                                    actionLabel = "Export CSV",
+                                    onAction = {
+                                        shareCsvFile(
+                                            context = context,
+                                            fileName = "mit-payment-transactions.csv",
+                                            headers = listOf("Receipt ID", "Student", "Admission #", "Amount", "Method", "Paid At", "Reference", "Status", "Remarks"),
+                                            rows = filteredPay.map { p ->
+                                                listOf("#PAY-${p.id}", p.studentName, p.admissionNumber, p.amount, p.method, p.paidAt.take(19), p.reference, if (p.reversedAt != null) "REVERSED" else "ACTIVE", p.remarks)
+                                            },
+                                        )
+                                    },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                MitSearchField(searchQuery, { searchQuery = it }, "Search receipt, student, reference...")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FilterChipRow(
+                                    options = listOf("ALL" to "All Methods", "CASH" to "Cash", "BANK" to "Bank", "CARD" to "Card", "OTHER" to "Other"),
+                                    selectedKey = methodFilter,
+                                    onSelect = { methodFilter = it },
+                                )
+                            }
 
                         items(filteredPay, key = { it.id }) { pay ->
                             MitCard {
@@ -240,6 +290,13 @@ fun FeesScreen(
                                 }
                             }
                         }
+                    }
+                        ScrollToTopFab(
+                            listState = payListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 }
             }

@@ -1,11 +1,14 @@
 package com.milestoneinstitute.miterp.ui.screens
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,6 +46,7 @@ fun AuditLogsScreen(
     user: UserProfileDto,
 ) {
     val colors = LocalMitColors.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var loading by remember { mutableStateOf(true) }
@@ -53,6 +57,7 @@ fun AuditLogsScreen(
     var scopeFilter by remember { mutableStateOf("ALL") } // ALL, mine, others
     var categoryFilter by remember { mutableStateOf("ALL") } // ALL, DATA, ACCESS
     var roleFilter by remember { mutableStateOf("ALL") }
+    var actionFilter by remember { mutableStateOf("ALL") }
     var dateFilter by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var selectedLog by remember { mutableStateOf<AuditLogDto?>(null) }
@@ -81,20 +86,46 @@ fun AuditLogsScreen(
 
     LaunchedEffect(user.id, scopeFilter, categoryFilter, roleFilter) { load() }
 
-    MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (errorMsg != null) {
-                item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
-            }
+    val availableActions = remember(logs) {
+        logs.map { it.action.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+    val filteredLogs = remember(logs, actionFilter) {
+        logs.filter { actionFilter == "ALL" || it.action.equals(actionFilter, ignoreCase = true) }
+    }
+    val logListState = rememberLazyListState()
 
-            item {
-                SectionHeader(title = "Audit Logs", subtitle = "${logs.size} recent security & data events")
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { load(true) }) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = logListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (errorMsg != null) {
+                    item { ErrorBanner(errorMsg.orEmpty(), onRetry = { load() }) }
+                }
+
+                item {
+                    PageTitleCard(
+                        eyebrow = "Security & Governance",
+                        title = "Audit Logs",
+                        subtitle = "${filteredLogs.size} events matching filters",
+                        icon = Icons.Outlined.HistoryEdu,
+                        actionLabel = "Export CSV",
+                        onAction = {
+                            shareCsvFile(
+                                context = context,
+                                fileName = "mit-audit-logs.csv",
+                                headers = listOf("Timestamp", "Action", "Category", "Object Type", "Object ID", "Actor", "Role", "Summary", "IP"),
+                                rows = filteredLogs.map { l ->
+                                    listOf(l.createdAt.take(19).replace('T', ' '), l.action, l.category, l.objectType, l.objectId, l.actorName.ifBlank { l.actorUsername }, l.actorRole, l.summary, l.ip)
+                                },
+                            )
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     MitSearchField(search, { search = it }, "Search user, action, object...", modifier = Modifier.weight(1f))
                     FilledTonalIconButton(onClick = { load() }) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
@@ -138,14 +169,22 @@ fun AuditLogsScreen(
                     selectedKey = roleFilter,
                     onSelect = { roleFilter = it },
                 )
+                if (availableActions.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FilterChipRow(
+                        options = listOf("ALL" to "All Actions") + availableActions.map { it to it },
+                        selectedKey = actionFilter,
+                        onSelect = { actionFilter = it },
+                    )
+                }
             }
 
             if (loading && logs.isEmpty()) {
                 item { LoadingScreen("Loading audit trail...") }
-            } else if (logs.isEmpty()) {
+            } else if (filteredLogs.isEmpty()) {
                 item { EmptyState(icon = Icons.Outlined.HistoryEdu, title = "No audit events match", message = "Try loosening filters or clearing the date.") }
             } else {
-                items(logs, key = { it.id }) { log ->
+                items(filteredLogs, key = { it.id }) { log ->
                     MitCard(onClick = { selectedLog = log }) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -164,6 +203,13 @@ fun AuditLogsScreen(
                     }
                 }
             }
+        }
+            ScrollToTopFab(
+                listState = logListState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
         }
     }
 
@@ -236,6 +282,8 @@ fun ProfileScreen(
     onCheckUpdates: () -> Unit,
     onOpenUpdate: () -> Unit,
     onDownloadAndInstall: () -> Unit,
+    onOpenCredentials: () -> Unit = {},
+    issuedCredentialsCount: Int = 0,
     onSignOut: () -> Unit,
 ) {
     val user = appState.user ?: return
@@ -259,29 +307,49 @@ fun ProfileScreen(
         resolvedAvatarUrl = container.apiClient.resolveMediaUrl(user.profilePicture)
     }
 
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            saving = true
-            errorMsg = null
-            feedback = null
-            try {
-                val part = uriToMultipartPart(context, uri, "profile_picture", "avatar.jpg")
-                val textType = "text/plain".toMediaType()
-                val updated = container.api.updateMeMultipart(
-                    name = name.trim().ifBlank { user.username }.toRequestBody(textType),
-                    email = email.trim().toRequestBody(textType),
-                    mobile = mobile.trim().toRequestBody(textType),
-                    profilePicture = part,
-                )
-                onProfileUpdated(updated)
-                feedback = "Profile picture updated."
-            } catch (t: Throwable) {
-                errorMsg = ApiErrorParser.parse(t)
-            } finally {
-                saving = false
-            }
+        if (uri != null) pendingCropUri = uri
+    }
+    val photoCamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success && cameraTempUri != null) {
+            pendingCropUri = cameraTempUri
         }
+    }
+
+    if (pendingCropUri != null) {
+        ImageCropPreviewDialog(
+            context = context,
+            imageUri = pendingCropUri!!,
+            defaultSquare = true,
+            onDismiss = { pendingCropUri = null },
+            onConfirmBitmap = { croppedBitmap ->
+                pendingCropUri = null
+                scope.launch {
+                    saving = true
+                    errorMsg = null
+                    feedback = null
+                    try {
+                        val part = bitmapToMultipartPart(croppedBitmap, "profile_picture", "avatar.jpg")
+                        val textType = "text/plain".toMediaType()
+                        val updated = container.api.updateMeMultipart(
+                            name = name.trim().ifBlank { user.username }.toRequestBody(textType),
+                            email = email.trim().toRequestBody(textType),
+                            mobile = mobile.trim().toRequestBody(textType),
+                            profilePicture = part,
+                        )
+                        onProfileUpdated(updated)
+                        feedback = "Profile picture updated."
+                    } catch (t: Throwable) {
+                        errorMsg = ApiErrorParser.parse(t)
+                    } finally {
+                        saving = false
+                    }
+                }
+            },
+        )
     }
 
     var showChangePassword by remember { mutableStateOf(false) }
@@ -337,9 +405,18 @@ fun ProfileScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !saving, onClick = { photoPicker.launch("image/*") }) {
+                        Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Gallery")
+                    }
+                    OutlinedButton(enabled = !saving, onClick = {
+                        val temp = createCameraTempUri(context)
+                        cameraTempUri = temp
+                        photoCamera.launch(temp)
+                    }) {
                         Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Upload Photo")
+                        Text("Camera")
                     }
                     if (user.profilePicture.isNotBlank()) {
                         TextButton(enabled = !saving, onClick = {
@@ -435,6 +512,33 @@ fun ProfileScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
+                if (user.role.uppercase() in setOf("ADMIN", "STAFF")) {
+                    OutlinedButton(onClick = onOpenCredentials, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.VpnKey, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Issued Credentials Vault ($issuedCredentialsCount)")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Push & System Alerts", style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                        Text("Manage Android notification channels for MIT ERP", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    }
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                            context.startActivity(intent)
+                        }
+                    }) { Text("Alerts") }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = colors.line)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -584,6 +688,7 @@ fun ProfileScreen(
                     OutlinedTextField(value = cur, onValueChange = { cur = it }, label = { Text("Current Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = nextPass, onValueChange = { nextPass = it }, label = { Text("New Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = confirm, onValueChange = { confirm = it }, label = { Text("Confirm Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    PasswordStrengthChecklist(password = nextPass, confirmPassword = confirm)
                 }
             },
             confirmButton = {

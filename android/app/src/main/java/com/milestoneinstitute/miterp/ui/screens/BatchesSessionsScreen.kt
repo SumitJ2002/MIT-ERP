@@ -3,6 +3,7 @@ package com.milestoneinstitute.miterp.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -108,6 +109,9 @@ fun BatchesSessionsScreen(
         if (loading && batches.isEmpty()) {
             LoadingScreen("Loading batches and sessions...")
         } else {
+            var sessionStatusFilter by remember { mutableStateOf("ALL") }
+            val batchListState = rememberLazyListState()
+            val sessionListState = rememberLazyListState()
             MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
                 if (activeTab == 0) {
                     val q = searchQuery.trim().lowercase()
@@ -115,27 +119,31 @@ fun BatchesSessionsScreen(
                         (statusFilter == "ALL" || b.status == statusFilter) &&
                             (q.isEmpty() || b.name.lowercase().contains(q) || b.courseName.lowercase().contains(q) || b.moduleName.lowercase().contains(q))
                     }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            SectionHeader(
-                                title = "Batches",
-                                subtitle = "${filteredBatches.size} cohorts",
-                                actionLabel = if (canManageBatches) "New Batch" else null,
-                                onAction = { batchDialogTarget = null; showBatchForm = true },
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            MitSearchField(searchQuery, { searchQuery = it }, "Search batch, course, module...")
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FilterChipRow(
-                                options = listOf("ALL" to "All", "ACTIVE" to "Active", "PLANNED" to "Planned", "COMPLETED" to "Completed", "CANCELLED" to "Cancelled"),
-                                selectedKey = statusFilter,
-                                onSelect = { statusFilter = it },
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = batchListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Cohorts & Scheduling",
+                                    title = "Batches Directory",
+                                    subtitle = "${filteredBatches.size} cohorts · ${batches.count { it.status == "ACTIVE" }} active",
+                                    icon = Icons.Outlined.Groups,
+                                    actionLabel = if (canManageBatches) "New Batch" else null,
+                                    onAction = { batchDialogTarget = null; showBatchForm = true },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                MitSearchField(searchQuery, { searchQuery = it }, "Search batch, course, module...")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FilterChipRow(
+                                    options = listOf("ALL" to "All", "ACTIVE" to "Active", "PLANNED" to "Planned", "COMPLETED" to "Completed", "CANCELLED" to "Cancelled"),
+                                    selectedKey = statusFilter,
+                                    onSelect = { statusFilter = it },
+                                )
+                            }
 
                         if (filteredBatches.isEmpty()) {
                             item { EmptyState(title = "No batches found", message = "Adjust search/status filters or create a batch.") }
@@ -207,45 +215,68 @@ fun BatchesSessionsScreen(
                                 }
                             }
                         }
+                        }
+                        ScrollToTopFab(
+                            listState = batchListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 } else {
                     val q = searchQuery.trim().lowercase()
                     val filteredSessions = sessions.filter { s ->
-                        (dateFilter.isBlank() || s.date == dateFilter.trim()) &&
+                        (sessionStatusFilter == "ALL" || s.sessionStatus.equals(sessionStatusFilter, ignoreCase = true)) &&
+                            (dateFilter.isBlank() || s.date == dateFilter.trim()) &&
                             (q.isEmpty() || s.topic.lowercase().contains(q) || s.batchName.lowercase().contains(q) || s.courseName.lowercase().contains(q))
                     }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item {
-                            SectionHeader(
-                                title = "All Sessions",
-                                subtitle = "${filteredSessions.size} class sessions",
-                                actionLabel = if (canManageSessions) "New Session" else null,
-                                onAction = {
-                                    prefillBatchForSession = batches.firstOrNull()?.id
-                                    sessionFormTarget = null
-                                    showSessionForm = true
-                                },
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            MitSearchField(searchQuery, { searchQuery = it }, "Search topic, batch, course...")
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = dateFilter,
-                                onValueChange = { dateFilter = it },
-                                label = { Text("Filter Date (YYYY-MM-DD, optional)") },
-                                singleLine = true,
-                                trailingIcon = {
-                                    if (dateFilter.isNotEmpty()) {
-                                        IconButton(onClick = { dateFilter = "" }) { Icon(Icons.Outlined.Close, contentDescription = "Clear") }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = sessionListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                PageTitleCard(
+                                    eyebrow = "Class Timetable",
+                                    title = "All Class Sessions",
+                                    subtitle = "${filteredSessions.size} sessions matching filters",
+                                    icon = Icons.Outlined.EventNote,
+                                    actionLabel = if (canManageSessions) "New Session" else null,
+                                    onAction = {
+                                        prefillBatchForSession = batches.firstOrNull()?.id
+                                        sessionFormTarget = null
+                                        showSessionForm = true
+                                    },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                FilterChipRow(
+                                    options = listOf(
+                                        "ALL" to "All (${sessions.size})",
+                                        "ONGOING" to "Ongoing (${sessions.count { it.sessionStatus == "ONGOING" }})",
+                                        "PLANNED" to "Planned (${sessions.count { it.sessionStatus == "PLANNED" }})",
+                                        "COMPLETED" to "Completed (${sessions.count { it.sessionStatus == "COMPLETED" }})",
+                                    ),
+                                    selectedKey = sessionStatusFilter,
+                                    onSelect = { sessionStatusFilter = it },
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                MitSearchField(searchQuery, { searchQuery = it }, "Search topic, batch, course...")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = dateFilter,
+                                    onValueChange = { dateFilter = it },
+                                    label = { Text("Filter Date (YYYY-MM-DD, optional)") },
+                                    singleLine = true,
+                                    trailingIcon = {
+                                        if (dateFilter.isNotEmpty()) {
+                                            IconButton(onClick = { dateFilter = "" }) { Icon(Icons.Outlined.Close, contentDescription = "Clear") }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
 
                         items(filteredSessions, key = { it.id }) { ses ->
                             MitCard(onClick = { openSessionId = ses.id }) {
@@ -264,6 +295,13 @@ fun BatchesSessionsScreen(
                                 }
                             }
                         }
+                    }
+                        ScrollToTopFab(
+                            listState = sessionListState,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp),
+                        )
                     }
                 }
             }
