@@ -45,63 +45,62 @@ fun MitErpApp(container: AppContainer) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
 
+    var minSplashElapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1050)
+        minSplashElapsed = true
+    }
+    val showSplash = !minSplashElapsed || state.isBootstrapping
+
     MitErpTheme(themePreference = state.themePreference) {
         val colors = LocalMitColors.current
 
-        when {
-            state.isBootstrapping -> {
-                Surface(modifier = Modifier.fillMaxSize(), color = colors.canvas) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(
-                                painter = painterResource(id = R.drawable.mit_mark_logo),
-                                contentDescription = "MIT-ERP",
-                                modifier = Modifier.size(64.dp),
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                            LoadingScreen("Starting MIT-ERP...")
-                        }
-                    }
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                state.isBootstrapping -> {
+                    Surface(modifier = Modifier.fillMaxSize(), color = colors.canvas) {}
+                }
+
+                state.user == null -> {
+                    AuthScreen(
+                        serverUrl = state.serverUrl,
+                        themePreference = state.themePreference,
+                        updateInfo = state.updateInfo,
+                        isSigningIn = state.isSigningIn,
+                        authError = state.authError,
+                        healthMessage = state.healthMessage,
+                        onThemeChange = vm::setTheme,
+                        onOpenUpdate = vm::openUpdateDialog,
+                        onServerUrlChange = vm::updateServerUrl,
+                        onTestConnection = vm::testServerConnection,
+                        onSignIn = vm::signIn,
+                        onRequestPasswordReset = vm::requestPasswordReset,
+                        onConfirmPasswordReset = vm::confirmPasswordReset,
+                    )
+                }
+
+                state.isLocked -> {
+                    AppLockOverlay(
+                        userName = state.user?.displayName.orEmpty().ifBlank { state.user?.username.orEmpty() },
+                        biometricEnabled = state.biometricEnabled,
+                        onVerifyPin = vm::verifyPin,
+                        onUnlocked = vm::unlockApp,
+                        onSignOutFallback = vm::signOut,
+                    )
+                }
+
+                else -> {
+                    val user = state.user!!
+                    AuthenticatedShell(
+                        container = container,
+                        user = user,
+                        appState = state,
+                        vm = vm,
+                    )
                 }
             }
 
-            state.user == null -> {
-                AuthScreen(
-                    serverUrl = state.serverUrl,
-                    themePreference = state.themePreference,
-                    updateInfo = state.updateInfo,
-                    isSigningIn = state.isSigningIn,
-                    authError = state.authError,
-                    healthMessage = state.healthMessage,
-                    onThemeChange = vm::setTheme,
-                    onOpenUpdate = vm::openUpdateDialog,
-                    onServerUrlChange = vm::updateServerUrl,
-                    onTestConnection = vm::testServerConnection,
-                    onSignIn = vm::signIn,
-                    onRequestPasswordReset = vm::requestPasswordReset,
-                    onConfirmPasswordReset = vm::confirmPasswordReset,
-                )
-            }
-
-            state.isLocked -> {
-                AppLockOverlay(
-                    userName = state.user?.displayName.orEmpty().ifBlank { state.user?.username.orEmpty() },
-                    biometricEnabled = state.biometricEnabled,
-                    onVerifyPin = vm::verifyPin,
-                    onUnlocked = vm::unlockApp,
-                    onSignOutFallback = vm::signOut,
-                )
-            }
-
-            else -> {
-                val user = state.user!!
-                AuthenticatedShell(
-                    container = container,
-                    user = user,
-                    appState = state,
-                    vm = vm,
-                )
-            }
+            MitSplashOverlay(visible = showSplash)
         }
 
         if (state.showUpdateDialog) {
