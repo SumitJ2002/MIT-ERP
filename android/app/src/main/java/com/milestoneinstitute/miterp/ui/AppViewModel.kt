@@ -213,6 +213,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update { it.copy(isLocked = false) }
     }
 
+    fun lockNow() {
+        _uiState.update { it.copy(isLocked = true) }
+    }
+
     fun requestPasswordReset(identifier: String, onDone: (Result<String>) -> Unit) {
         viewModelScope.launch {
             try {

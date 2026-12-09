@@ -40,6 +40,7 @@ fun StudentsScreen(
 
     var activeTab by remember { mutableIntStateOf(0) } // 0=Directory, 1=Enrollments, 2=Enquiries
     var loading by remember { mutableStateOf(true) }
+    var refreshing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
@@ -51,21 +52,33 @@ fun StudentsScreen(
     var enrollments by remember { mutableStateOf<List<EnrollmentDto>>(emptyList()) }
     var enquiries by remember { mutableStateOf<List<EnquiryDto>>(emptyList()) }
 
-    // Directory Filters
+    // Directory Filters & Multi-select
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var deptFilter by remember { mutableStateOf<Int?>(null) }
+    var sortKey by remember { mutableStateOf("NEWEST") } // NEWEST, NAME, ADMISSION, BALANCE
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var showBulkArchiveConfirm by remember { mutableStateOf(false) }
+
+    // Enquiry Filters
+    var enquirySearch by remember { mutableStateOf("") }
+    var enquiryStatusFilter by remember { mutableStateOf("ALL") }
 
     // Dialogs
     var selectedStudent by remember { mutableStateOf<StudentDto?>(null) }
+    var editingStudent by remember { mutableStateOf<StudentDto?>(null) }
+    var enrollTargetStudent by remember { mutableStateOf<StudentDto?>(null) }
     var showAdmissionWizard by remember { mutableStateOf(false) }
     var prefillEnquiryForAdmission by remember { mutableStateOf<EnquiryDto?>(null) }
-    var showAddEnquiryDialog by remember { mutableStateOf(false) }
+    var editingEnquiry by remember { mutableStateOf<EnquiryDto?>(null) }
+    var showEnquiryModal by remember { mutableStateOf(false) }
+    var deleteEnquiryTarget by remember { mutableStateOf<EnquiryDto?>(null) }
     var issuedCreds by remember { mutableStateOf<CredentialResetResponse?>(null) }
 
-    fun loadAll() {
+    fun loadAll(isPullRefresh: Boolean = false) {
         scope.launch {
-            loading = true
+            if (isPullRefresh) refreshing = true else loading = true
             errorMsg = null
             try {
                 coroutineScope {
@@ -96,6 +109,7 @@ fun StudentsScreen(
                 errorMsg = ApiErrorParser.parse(t)
             } finally {
                 loading = false
+                refreshing = false
             }
         }
     }
@@ -103,11 +117,7 @@ fun StudentsScreen(
     LaunchedEffect(user.id, statusFilter) { loadAll() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(
-            selectedTabIndex = activeTab,
-            containerColor = colors.surface,
-            contentColor = colors.brand,
-        ) {
+        TabRow(selectedTabIndex = activeTab, containerColor = colors.surface, contentColor = colors.brand) {
             Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Directory (${students.size})") })
             Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Enrollments") })
             if (canManage) {
@@ -115,188 +125,249 @@ fun StudentsScreen(
             }
         }
 
-        if (!feedback.isNullOrBlank()) {
-            Surface(color = colors.successSoftBg, modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(feedback.orEmpty(), color = colors.success, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { feedback = null }) { Text("Dismiss") }
-                }
-            }
-        }
-
-        if (errorMsg != null) {
-            Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(errorMsg.orEmpty(), onRetry = ::loadAll) }
-        }
+        if (!feedback.isNullOrBlank()) FeedbackBanner(feedback.orEmpty()) { feedback = null }
+        if (errorMsg != null) Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(errorMsg.orEmpty(), onRetry = { loadAll() }) }
 
         if (loading && students.isEmpty()) {
             LoadingScreen("Loading student records...")
-        } else when (activeTab) {
-            0 -> {
-                val q = searchQuery.trim().lowercase()
-                val filtered = students.filter { s ->
-                    (statusFilter == "ALL" || s.status == statusFilter) &&
-                        (deptFilter == null || s.department == deptFilter) &&
-                        (q.isEmpty() || s.name.lowercase().contains(q) || s.admissionNumber.lowercase().contains(q) || s.mobile.contains(q) || s.departmentName.lowercase().contains(q))
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item {
-                        SectionHeader(
-                            title = "Students",
-                            subtitle = "${filtered.size} profiles",
-                            actionLabel = if (canManage) "Admit" else null,
-                            onAction = {
-                                prefillEnquiryForAdmission = null
-                                showAdmissionWizard = true
-                            },
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        MitSearchField(searchQuery, { searchQuery = it }, "Search name, admission #, mobile...")
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FilterChipRow(
-                            options = listOf("ALL" to "Active List", "ACTIVE" to "Active", "INACTIVE" to "Inactive", "ARCHIVED" to "Archived"),
-                            selectedKey = statusFilter,
-                            onSelect = { statusFilter = it },
-                        )
-                        if (departments.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            FilterChipRow(
-                                options = listOf("ALL" to "All Depts") + departments.map { "${it.id}" to it.name },
-                                selectedKey = deptFilter?.toString() ?: "ALL",
-                                onSelect = { deptFilter = if (it == "ALL") null else it.toIntOrNull() },
-                            )
-                        }
-                    }
-
-                    if (filtered.isEmpty()) {
-                        item { EmptyState(title = "No matching students", message = "Adjust filters or admit a new student.") }
-                    } else {
-                        items(filtered, key = { it.id }) { st ->
-                            MitCard(onClick = { selectedStudent = st }) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(st.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                        Text("${st.admissionNumber} · ${st.departmentName}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                    }
-                                    StatusBadge(text = st.status)
-                                }
-                                st.feeSummary?.let { fee ->
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(fee.courseName ?: "Enrollment", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                                        Text(
-                                            text = "Bal: ${formatInr(fee.balance)}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if ((fee.balance.toDoubleOrNull() ?: 0.0) > 0) colors.warn else colors.success,
-                                        )
-                                    }
-                                }
+        } else {
+            MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
+                when (activeTab) {
+                    0 -> {
+                        val q = searchQuery.trim().lowercase()
+                        val filtered = students.filter { s ->
+                            (statusFilter == "ALL" || s.status == statusFilter) &&
+                                (deptFilter == null || s.department == deptFilter) &&
+                                (q.isEmpty() || s.name.lowercase().contains(q) || s.admissionNumber.lowercase().contains(q) || s.mobile.contains(q) || s.departmentName.lowercase().contains(q))
+                        }.let { list ->
+                            when (sortKey) {
+                                "NAME" -> list.sortedBy { it.name.lowercase() }
+                                "ADMISSION" -> list.sortedBy { it.admissionNumber.lowercase() }
+                                "BALANCE" -> list.sortedByDescending { it.feeSummary?.balance?.toDoubleOrNull() ?: 0.0 }
+                                else -> list
                             }
                         }
-                    }
-                }
-            }
 
-            1 -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item {
-                        SectionHeader(title = "Enrollments", subtitle = "${enrollments.size} course enrollments")
-                    }
-                    items(enrollments, key = { it.id }) { enr ->
-                        MitCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(enr.studentName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                    Text("${enr.courseName} · ${enr.packageName}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                                }
-                                StatusBadge(text = enr.status)
-                            }
-                            if (enr.modules.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                SectionHeader(
+                                    title = "Students",
+                                    subtitle = "${filtered.size} profiles",
+                                    actionLabel = if (canManage) "Admit" else null,
+                                    onAction = { prefillEnquiryForAdmission = null; showAdmissionWizard = true },
+                                )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                enr.modules.forEach { m ->
-                                    Text(
-                                        "• ${m.moduleName}" + (m.batchName?.let { " → Batch: $it" } ?: " (No batch assigned)"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.muted,
+                                MitSearchField(searchQuery, { searchQuery = it }, "Search name, admission #, mobile...")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FilterChipRow(
+                                    options = listOf("ALL" to "Active List", "ACTIVE" to "Active", "INACTIVE" to "Inactive", "ARCHIVED" to "Archived"),
+                                    selectedKey = statusFilter,
+                                    onSelect = { statusFilter = it; selectedIds = emptySet() },
+                                )
+                                if (departments.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    FilterChipRow(
+                                        options = listOf("ALL" to "All Depts") + departments.map { "${it.id}" to it.name },
+                                        selectedKey = deptFilter?.toString() ?: "ALL",
+                                        onSelect = { deptFilter = if (it == "ALL") null else it.toIntOrNull() },
                                     )
                                 }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        FilterChipRow(
+                                            options = listOf("NEWEST" to "Newest", "NAME" to "A–Z", "ADMISSION" to "Adm #", "BALANCE" to "Due"),
+                                            selectedKey = sortKey,
+                                            onSelect = { sortKey = it },
+                                        )
+                                    }
+                                    if (canManage && statusFilter != "ARCHIVED") {
+                                        TextButton(onClick = {
+                                            multiSelectMode = !multiSelectMode
+                                            if (!multiSelectMode) selectedIds = emptySet()
+                                        }) {
+                                            Text(if (multiSelectMode) "Cancel Select" else "Select")
+                                        }
+                                    }
+                                }
+                                if (multiSelectMode && selectedIds.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = { showBulkArchiveConfirm = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onBrand),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Archive ${selectedIds.size} Selected Students")
+                                    }
+                                }
+                            }
+
+                            if (filtered.isEmpty()) {
+                                item { EmptyState(title = "No matching students", message = "Adjust filters or admit a new student.") }
+                            } else {
+                                items(filtered, key = { it.id }) { st ->
+                                    MitCard(onClick = {
+                                        if (multiSelectMode) {
+                                            selectedIds = if (st.id in selectedIds) selectedIds - st.id else selectedIds + st.id
+                                        } else {
+                                            selectedStudent = st
+                                        }
+                                    }) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            if (multiSelectMode) {
+                                                Checkbox(
+                                                    checked = st.id in selectedIds,
+                                                    onCheckedChange = { c -> selectedIds = if (c) selectedIds + st.id else selectedIds - st.id },
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(st.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                                Text("${st.admissionNumber} · ${st.departmentName}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                            }
+                                            StatusBadge(text = st.status)
+                                        }
+                                        st.feeSummary?.let { fee ->
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(fee.courseName ?: "Enrollment", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                                Text(
+                                                    text = "Bal: ${formatInr(fee.balance)}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if ((fee.balance.toDoubleOrNull() ?: 0.0) > 0) colors.warn else colors.success,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            2 -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item {
-                        SectionHeader(
-                            title = "Admissions Enquiries",
-                            subtitle = "${enquiries.size} leads",
-                            actionLabel = "Log Lead",
-                            onAction = { showAddEnquiryDialog = true },
-                        )
-                    }
-                    if (enquiries.isEmpty()) {
-                        item { EmptyState(title = "No enquiries yet", message = "Tap Log Lead to capture a walk-in or phone enquiry.") }
-                    } else {
-                        items(enquiries, key = { it.id }) { enq ->
-                            MitCard {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(enq.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                                        Text(
-                                            listOfNotNull(enq.phone.ifBlank { null }, enq.courseName, enq.source.ifBlank { null }).joinToString(" · "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.muted,
+                    1 -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                SectionHeader(title = "Enrollments", subtitle = "${enrollments.size} course enrollments")
+                            }
+                            items(enrollments, key = { it.id }) { enr ->
+                                MitCard {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(enr.studentName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                            Text("${enr.courseName} · ${enr.packageName} · ${enr.enrolledOn}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                        }
+                                        StatusBadge(text = enr.status)
+                                    }
+                                    if (enr.modules.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        enr.modules.forEach { m ->
+                                            Text(
+                                                "• ${m.moduleName}" + (m.batchName?.let { " → Batch: $it" } ?: " (Unassigned batch)"),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.muted,
+                                            )
+                                        }
+                                    }
+                                    if (canManage) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        FilterChipRow(
+                                            options = listOf("ACTIVE" to "Active", "PAUSED" to "Paused", "COMPLETED" to "Completed", "CANCELLED" to "Cancelled"),
+                                            selectedKey = enr.status,
+                                            onSelect = { nextStatus ->
+                                                if (nextStatus != enr.status) {
+                                                    scope.launch {
+                                                        runCatching {
+                                                            container.api.updateEnrollment(enr.id, buildJsonObject { put("status", nextStatus) })
+                                                            feedback = "Enrollment marked $nextStatus."
+                                                            loadAll(true)
+                                                        }
+                                                    }
+                                                }
+                                            },
                                         )
                                     }
-                                    StatusBadge(text = enq.status)
                                 }
-                                if (enq.notes.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(enq.notes, style = MaterialTheme.typography.bodySmall, color = colors.ink)
-                                }
-                                if (enq.status != "CONVERTED") {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = {
-                                            scope.launch {
-                                                runCatching {
-                                                    container.api.updateEnquiry(enq.id, buildJsonObject { put("status", "FOLLOW_UP") })
-                                                    loadAll()
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        val eq = enquirySearch.trim().lowercase()
+                        val filteredEnq = enquiries.filter { e ->
+                            (enquiryStatusFilter == "ALL" || e.status == enquiryStatusFilter) &&
+                                (eq.isEmpty() || e.name.lowercase().contains(eq) || e.phone.contains(eq) || (e.courseName ?: "").lowercase().contains(eq) || e.notes.lowercase().contains(eq))
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item {
+                                SectionHeader(
+                                    title = "Admissions Enquiries",
+                                    subtitle = "${filteredEnq.size} leads",
+                                    actionLabel = "Log Lead",
+                                    onAction = { editingEnquiry = null; showEnquiryModal = true },
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                MitSearchField(enquirySearch, { enquirySearch = it }, "Search lead, phone, course, notes...")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FilterChipRow(
+                                    options = listOf(
+                                        "ALL" to "All",
+                                        "NEW" to "New",
+                                        "CONTACTED" to "Contacted",
+                                        "DEMO_SCHEDULED" to "Demo",
+                                        "FOLLOW_UP" to "Follow Up",
+                                        "CONVERTED" to "Converted",
+                                        "CLOSED" to "Closed",
+                                    ),
+                                    selectedKey = enquiryStatusFilter,
+                                    onSelect = { enquiryStatusFilter = it },
+                                )
+                            }
+                            if (filteredEnq.isEmpty()) {
+                                item { EmptyState(title = "No enquiries found", message = "Tap Log Lead to capture a walk-in or phone enquiry.") }
+                            } else {
+                                items(filteredEnq, key = { it.id }) { enq ->
+                                    MitCard {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(enq.name, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                                                Text(
+                                                    listOfNotNull(enq.phone.ifBlank { null }, enq.courseName, enq.source.ifBlank { null }).joinToString(" · "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.muted,
+                                                )
+                                                if (!enq.followUpDate.isNullOrBlank()) {
+                                                    Text("Follow-up: ${enq.followUpDate}", style = MaterialTheme.typography.labelSmall, color = colors.brand)
                                                 }
                                             }
-                                        }) { Text("Follow Up") }
-                                        Button(onClick = {
-                                            prefillEnquiryForAdmission = enq
-                                            showAdmissionWizard = true
-                                        }) { Text("Convert to Student") }
+                                            StatusBadge(text = enq.status)
+                                        }
+                                        if (enq.notes.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(enq.notes, style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { editingEnquiry = enq; showEnquiryModal = true }) { Text("Edit") }
+                                            if (enq.status != "CONVERTED") {
+                                                Button(onClick = {
+                                                    prefillEnquiryForAdmission = enq
+                                                    showAdmissionWizard = true
+                                                }) { Text("Convert") }
+                                            }
+                                            TextButton(onClick = { deleteEnquiryTarget = enq }) { Text("Delete", color = colors.danger) }
+                                        }
                                     }
                                 }
                             }
@@ -307,12 +378,39 @@ fun StudentsScreen(
         }
     }
 
+    if (showBulkArchiveConfirm) {
+        ConfirmActionDialog(
+            title = "Archive Selected Students",
+            message = "Archive ${selectedIds.size} selected student profiles? They will be moved to Archived.",
+            confirmLabel = "Archive All",
+            onDismiss = { showBulkArchiveConfirm = false },
+            onConfirm = {
+                scope.launch {
+                    try {
+                        selectedIds.forEach { id -> container.api.archiveStudent(id) }
+                        feedback = "Archived ${selectedIds.size} students."
+                        selectedIds = emptySet()
+                        multiSelectMode = false
+                        showBulkArchiveConfirm = false
+                        loadAll(true)
+                    } catch (t: Throwable) {
+                        showBulkArchiveConfirm = false
+                        errorMsg = ApiErrorParser.parse(t)
+                    }
+                }
+            },
+        )
+    }
+
     selectedStudent?.let { st ->
         StudentDetailDialog(
             container = container,
             student = st,
+            studentEnrollments = enrollments.filter { it.student == st.id },
             canManage = canManage,
             onDismiss = { selectedStudent = null },
+            onEditStudent = { selectedStudent = null; editingStudent = st },
+            onEnrollCourse = { selectedStudent = null; enrollTargetStudent = st },
             onCredentialsIssued = { creds -> issuedCreds = creds },
             onArchiveOrRestore = { archive ->
                 scope.launch {
@@ -321,11 +419,47 @@ fun StudentsScreen(
                         else container.api.restoreStudent(st.id)
                         selectedStudent = null
                         feedback = if (archive) "Archived ${st.name}." else "Restored ${st.name}."
-                        loadAll()
+                        loadAll(true)
                     } catch (t: Throwable) {
                         errorMsg = ApiErrorParser.parse(t)
                     }
                 }
+            },
+        )
+    }
+
+    editingStudent?.let { st ->
+        EditStudentDialog(
+            student = st,
+            departments = departments,
+            onDismiss = { editingStudent = null },
+            onSave = { body, onErr ->
+                scope.launch {
+                    try {
+                        container.api.updateStudent(st.id, body)
+                        editingStudent = null
+                        feedback = "Updated ${st.name}."
+                        loadAll(true)
+                    } catch (t: Throwable) {
+                        onErr(ApiErrorParser.parse(t))
+                    }
+                }
+            },
+        )
+    }
+
+    enrollTargetStudent?.let { st ->
+        AddEnrollmentDialog(
+            container = container,
+            student = st,
+            courses = courses,
+            packages = packages,
+            modules = modules,
+            onDismiss = { enrollTargetStudent = null },
+            onCompleted = {
+                enrollTargetStudent = null
+                feedback = "Enrolled ${st.name} in new course."
+                loadAll(true)
             },
         )
     }
@@ -344,32 +478,53 @@ fun StudentsScreen(
                 val srcEnq = prefillEnquiryForAdmission
                 if (srcEnq != null) {
                     scope.launch {
-                        runCatching {
-                            container.api.convertEnquiry(srcEnq.id, EnquiryConvertRequest(studentId = createdStudent.id))
-                        }
-                        loadAll()
+                        runCatching { container.api.convertEnquiry(srcEnq.id, EnquiryConvertRequest(studentId = createdStudent.id)) }
+                        loadAll(true)
                     }
                 } else {
-                    loadAll()
+                    loadAll(true)
                 }
                 feedback = "Admitted ${createdStudent.name} (#${createdStudent.admissionNumber})."
             },
         )
     }
 
-    if (showAddEnquiryDialog) {
-        LogEnquiryDialog(
+    if (showEnquiryModal) {
+        EnquiryFormDialog(
+            existing = editingEnquiry,
             departments = departments,
             courses = courses,
-            onDismiss = { showAddEnquiryDialog = false },
+            onDismiss = { showEnquiryModal = false },
             onSave = { body ->
                 scope.launch {
                     try {
-                        container.api.createEnquiry(body)
-                        showAddEnquiryDialog = false
-                        feedback = "Enquiry logged."
-                        loadAll()
+                        if (editingEnquiry != null) container.api.updateEnquiry(editingEnquiry!!.id, body)
+                        else container.api.createEnquiry(body)
+                        showEnquiryModal = false
+                        feedback = if (editingEnquiry != null) "Updated enquiry." else "Enquiry logged."
+                        loadAll(true)
                     } catch (t: Throwable) {
+                        errorMsg = ApiErrorParser.parse(t)
+                    }
+                }
+            },
+        )
+    }
+
+    deleteEnquiryTarget?.let { enq ->
+        ConfirmActionDialog(
+            title = "Delete Enquiry",
+            message = "Delete admissions enquiry for '${enq.name}'?",
+            onDismiss = { deleteEnquiryTarget = null },
+            onConfirm = {
+                scope.launch {
+                    try {
+                        container.api.deleteEnquiry(enq.id)
+                        deleteEnquiryTarget = null
+                        feedback = "Deleted enquiry."
+                        loadAll(true)
+                    } catch (t: Throwable) {
+                        deleteEnquiryTarget = null
                         errorMsg = ApiErrorParser.parse(t)
                     }
                 }
@@ -397,8 +552,11 @@ fun StudentsScreen(
 private fun StudentDetailDialog(
     container: AppContainer,
     student: StudentDto,
+    studentEnrollments: List<EnrollmentDto>,
     canManage: Boolean,
     onDismiss: () -> Unit,
+    onEditStudent: () -> Unit,
+    onEnrollCourse: () -> Unit,
     onCredentialsIssued: (CredentialResetResponse) -> Unit,
     onArchiveOrRestore: (archive: Boolean) -> Unit,
 ) {
@@ -423,10 +581,7 @@ private fun StudentDetailDialog(
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (err != null) ErrorBanner(message = err.orEmpty())
@@ -435,6 +590,14 @@ private fun StudentDetailDialog(
                 DetailRow("Mobile", student.mobile)
                 DetailRow("Email", student.email)
                 DetailRow("Admission Date", student.admissionDate)
+
+                if (studentEnrollments.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Courses (${studentEnrollments.size})", style = MaterialTheme.typography.titleSmall)
+                    studentEnrollments.forEach { e ->
+                        Text("• ${e.courseName} (${e.status}) · ${e.packageName}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
 
                 student.feeSummary?.let { f ->
                     HorizontalDivider()
@@ -452,9 +615,7 @@ private fun StudentDetailDialog(
                             Text(row.courseName, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                             StatusBadge(text = if (row.eligible) "ELIGIBLE" else "PENDING", tone = if (row.eligible) BadgeTone.SUCCESS else BadgeTone.WARN)
                         }
-                        if (row.reasons.isNotEmpty()) {
-                            Text(row.reasons.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                        }
+                        if (row.reasons.isNotEmpty()) Text(row.reasons.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = colors.muted)
                     }
                 }
 
@@ -469,12 +630,15 @@ private fun StudentDetailDialog(
                 if (canManage) {
                     HorizontalDivider()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onEditStudent, modifier = Modifier.weight(1f)) { Text("Edit Profile") }
+                        OutlinedButton(onClick = onEnrollCourse, modifier = Modifier.weight(1f)) { Text("+ Enroll") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
                                 scope.launch {
                                     try {
-                                        val creds = container.api.resetStudentCredentials(student.id)
-                                        onCredentialsIssued(creds)
+                                        onCredentialsIssued(container.api.resetStudentCredentials(student.id))
                                     } catch (t: Throwable) {
                                         err = ApiErrorParser.parse(t)
                                     }
@@ -495,6 +659,140 @@ private fun StudentDetailDialog(
 }
 
 @Composable
+private fun EditStudentDialog(
+    student: StudentDto,
+    departments: List<DepartmentDto>,
+    onDismiss: () -> Unit,
+    onSave: (kotlinx.serialization.json.JsonObject, (String) -> Unit) -> Unit,
+) {
+    var name by remember { mutableStateOf(student.name) }
+    var mobile by remember { mutableStateOf(student.mobile) }
+    var email by remember { mutableStateOf(student.email) }
+    var status by remember { mutableStateOf(student.status) }
+    var deptId by remember { mutableStateOf(student.department ?: departments.firstOrNull()?.id ?: 0) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit ${student.name}") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (err != null) ErrorBanner(err.orEmpty())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = mobile, onValueChange = { mobile = it }, label = { Text("Mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (departments.isNotEmpty()) {
+                    FilterChipRow(departments.map { "${it.id}" to it.name }, "$deptId") { deptId = it.toIntOrNull() ?: deptId }
+                }
+                FilterChipRow(listOf("ACTIVE" to "Active", "INACTIVE" to "Inactive"), status) { status = it }
+            }
+        },
+        confirmButton = {
+            Button(enabled = name.isNotBlank() && deptId > 0, onClick = {
+                onSave(
+                    buildJsonObject {
+                        put("name", name.trim())
+                        put("mobile", mobile.trim())
+                        put("email", email.trim())
+                        put("department", deptId)
+                        put("status", status)
+                    },
+                ) { e -> err = e }
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun AddEnrollmentDialog(
+    container: AppContainer,
+    student: StudentDto,
+    courses: List<CourseDto>,
+    packages: List<CourseModulePackageDto>,
+    modules: List<CourseModuleDto>,
+    onDismiss: () -> Unit,
+    onCompleted: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var courseId by remember { mutableStateOf(courses.firstOrNull()?.id ?: 0) }
+    var selectionType by remember { mutableStateOf("FIXED") }
+    var selectedPkgId by remember { mutableStateOf<Int?>(null) }
+    var selectedModuleIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var discountAmount by remember { mutableStateOf("0") }
+    var discountReason by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    val coursePackages = remember(courseId, packages) { packages.filter { it.course == courseId || courseId in it.courses } }
+    val courseModules = remember(courseId, modules) { modules.filter { it.course == courseId } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Enroll ${student.name}") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (err != null) ErrorBanner(err.orEmpty())
+                FilterChipRow(courses.map { "${it.id}" to "${it.name} (${formatInr(it.standardFee)})" }, "$courseId") {
+                    courseId = it.toIntOrNull() ?: courseId
+                    selectedPkgId = null
+                    selectedModuleIds = emptySet()
+                }
+                FilterChipRow(listOf("FIXED" to "Fixed Package", "CUSTOM" to "Custom Modules"), selectionType) { selectionType = it }
+                if (selectionType == "FIXED" && coursePackages.isNotEmpty()) {
+                    FilterChipRow(
+                        options = listOf("ALL" to "All Modules") + coursePackages.map { "${it.id}" to "${it.name} (${formatInr(it.effectiveFee)})" },
+                        selectedKey = selectedPkgId?.toString() ?: "ALL",
+                        onSelect = { selectedPkgId = if (it == "ALL") null else it.toIntOrNull() },
+                    )
+                } else if (selectionType == "CUSTOM") {
+                    courseModules.forEach { m ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = m.id in selectedModuleIds, onCheckedChange = { c ->
+                                selectedModuleIds = if (c) selectedModuleIds + m.id else selectedModuleIds - m.id
+                            })
+                            Text(m.name, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                OutlinedTextField(value = discountAmount, onValueChange = { discountAmount = it }, label = { Text("Discount Amount") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = discountReason, onValueChange = { discountReason = it }, label = { Text("Discount Reason") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(enabled = !busy && courseId > 0, onClick = {
+                busy = true
+                err = null
+                scope.launch {
+                    try {
+                        container.api.createEnrollment(
+                            buildJsonObject {
+                                put("student", student.id)
+                                put("course", courseId)
+                                put("selection_type", selectionType)
+                                put("enrolled_on", LocalDate.now().toString())
+                                if (selectionType == "FIXED" && selectedPkgId != null) put("package", selectedPkgId!!)
+                                if (selectionType == "CUSTOM" && selectedModuleIds.isNotEmpty()) put("module_ids", JsonArray(selectedModuleIds.map { JsonPrimitive(it) }))
+                                val disc = discountAmount.toDoubleOrNull() ?: 0.0
+                                if (disc > 0) {
+                                    put("discount_amount", discountAmount.trim())
+                                    put("discount_reason", discountReason.trim())
+                                }
+                            },
+                        )
+                        onCompleted()
+                    } catch (t: Throwable) {
+                        err = ApiErrorParser.parse(t)
+                        busy = false
+                    }
+                }
+            }) { Text(if (busy) "Enrolling..." else "Confirm Enrollment") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
 private fun AdmissionWizardDialog(
     container: AppContainer,
     departments: List<DepartmentDto>,
@@ -506,7 +804,7 @@ private fun AdmissionWizardDialog(
     onCompleted: (StudentDto) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var step by remember { mutableIntStateOf(0) } // 0=Identity, 1=Course/Modules, 2=Fee/Payment
+    var step by remember { mutableIntStateOf(0) }
     var admissionNumber by remember { mutableStateOf("") }
     var name by remember { mutableStateOf(prefillEnquiry?.name ?: "") }
     var mobile by remember { mutableStateOf(prefillEnquiry?.phone ?: "") }
@@ -527,12 +825,8 @@ private fun AdmissionWizardDialog(
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
 
-    val coursePackages = remember(courseId, packages) {
-        packages.filter { it.course == courseId || courseId in it.courses }
-    }
-    val courseModules = remember(courseId, modules) {
-        modules.filter { it.course == courseId }
-    }
+    val coursePackages = remember(courseId, packages) { packages.filter { it.course == courseId || courseId in it.courses } }
+    val courseModules = remember(courseId, modules) { modules.filter { it.course == courseId } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -543,13 +837,7 @@ private fun AdmissionWizardDialog(
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (err != null) ErrorBanner(message = err.orEmpty())
                 when (step) {
                     0 -> {
@@ -560,29 +848,17 @@ private fun AdmissionWizardDialog(
                         OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Initial Login Password (min 8) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                         if (departments.isNotEmpty()) {
                             Text("Department", style = MaterialTheme.typography.labelMedium)
-                            FilterChipRow(
-                                options = departments.map { "${it.id}" to it.name },
-                                selectedKey = "$deptId",
-                                onSelect = { deptId = it.toIntOrNull() ?: deptId },
-                            )
+                            FilterChipRow(departments.map { "${it.id}" to it.name }, "$deptId") { deptId = it.toIntOrNull() ?: deptId }
                         }
                     }
                     1 -> {
                         Text("Select Course", style = MaterialTheme.typography.labelMedium)
-                        FilterChipRow(
-                            options = courses.map { "${it.id}" to "${it.name} (${formatInr(it.standardFee)})" },
-                            selectedKey = "$courseId",
-                            onSelect = {
-                                courseId = it.toIntOrNull() ?: courseId
-                                selectedPkgId = null
-                                selectedModuleIds = emptySet()
-                            },
-                        )
-                        FilterChipRow(
-                            options = listOf("FIXED" to "Fixed Package", "CUSTOM" to "Custom Modules"),
-                            selectedKey = selectionType,
-                            onSelect = { selectionType = it },
-                        )
+                        FilterChipRow(courses.map { "${it.id}" to "${it.name} (${formatInr(it.standardFee)})" }, "$courseId") {
+                            courseId = it.toIntOrNull() ?: courseId
+                            selectedPkgId = null
+                            selectedModuleIds = emptySet()
+                        }
+                        FilterChipRow(listOf("FIXED" to "Fixed Package", "CUSTOM" to "Custom Modules"), selectionType) { selectionType = it }
                         if (selectionType == "FIXED" && coursePackages.isNotEmpty()) {
                             FilterChipRow(
                                 options = listOf("ALL" to "All Modules") + coursePackages.map { "${it.id}" to "${it.name} (${formatInr(it.effectiveFee)})" },
@@ -591,14 +867,10 @@ private fun AdmissionWizardDialog(
                             )
                         } else if (selectionType == "CUSTOM") {
                             courseModules.forEach { m ->
-                                val checked = m.id in selectedModuleIds
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { c ->
-                                            selectedModuleIds = if (c) selectedModuleIds + m.id else selectedModuleIds - m.id
-                                        },
-                                    )
+                                    Checkbox(checked = m.id in selectedModuleIds, onCheckedChange = { c ->
+                                        selectedModuleIds = if (c) selectedModuleIds + m.id else selectedModuleIds - m.id
+                                    })
                                     Text(m.name, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
@@ -610,72 +882,49 @@ private fun AdmissionWizardDialog(
                         OutlinedTextField(value = discountAmount, onValueChange = { discountAmount = it }, label = { Text("Discount Amount") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = discountReason, onValueChange = { discountReason = it }, label = { Text("Discount Reason (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = initialPayment, onValueChange = { initialPayment = it }, label = { Text("Initial Payment (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        FilterChipRow(
-                            options = listOf("CASH" to "Cash", "BANK" to "Bank", "CARD" to "Card", "OTHER" to "Other"),
-                            selectedKey = paymentMethod,
-                            onSelect = { paymentMethod = it },
-                        )
+                        FilterChipRow(listOf("CASH" to "Cash", "BANK" to "Bank", "CARD" to "Card", "OTHER" to "Other"), paymentMethod) { paymentMethod = it }
                     }
                 }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (step > 0) {
-                    TextButton(onClick = { step-- }) { Text("Back") }
-                }
+                if (step > 0) TextButton(onClick = { step-- }) { Text("Back") }
                 if (step < 2) {
-                    Button(
-                        enabled = (step != 0 || (admissionNumber.isNotBlank() && name.isNotBlank() && password.length >= 8 && deptId > 0)),
-                        onClick = { step++ },
-                    ) { Text("Next") }
+                    Button(enabled = (step != 0 || (admissionNumber.isNotBlank() && name.isNotBlank() && password.length >= 8 && deptId > 0)), onClick = { step++ }) { Text("Next") }
                 } else {
-                    Button(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            err = null
-                            scope.launch {
-                                try {
-                                    val body = buildJsonObject {
-                                        put("admission_number", admissionNumber.trim())
-                                        put("name", name.trim())
-                                        put("department", deptId)
-                                        put("mobile", mobile.trim())
-                                        put("email", email.trim())
-                                        put("admission_date", LocalDate.now().toString())
-                                        put("account_username", admissionNumber.trim())
-                                        put("account_password", password)
-                                        if (courseId > 0) {
-                                            put("course", courseId)
-                                            put("selection_type", selectionType)
-                                            if (selectionType == "FIXED" && selectedPkgId != null) {
-                                                put("package", selectedPkgId!!)
-                                            }
-                                            if (selectionType == "CUSTOM" && selectedModuleIds.isNotEmpty()) {
-                                                put("module_ids", JsonArray(selectedModuleIds.map { JsonPrimitive(it) }))
-                                            }
-                                        }
-                                        val disc = discountAmount.toDoubleOrNull() ?: 0.0
-                                        if (disc > 0) {
-                                            put("discount_amount", discountAmount.trim())
-                                            put("discount_reason", discountReason.trim())
-                                        }
-                                        val pay = initialPayment.toDoubleOrNull()
-                                        if (pay != null && pay > 0) {
-                                            put("payment_amount", initialPayment.trim())
-                                            put("payment_method", paymentMethod)
-                                        }
+                    Button(enabled = !busy, onClick = {
+                        busy = true
+                        err = null
+                        scope.launch {
+                            try {
+                                val body = buildJsonObject {
+                                    put("admission_number", admissionNumber.trim())
+                                    put("name", name.trim())
+                                    put("department", deptId)
+                                    put("mobile", mobile.trim())
+                                    put("email", email.trim())
+                                    put("admission_date", LocalDate.now().toString())
+                                    put("account_username", admissionNumber.trim())
+                                    put("account_password", password)
+                                    if (courseId > 0) {
+                                        put("course", courseId)
+                                        put("selection_type", selectionType)
+                                        if (selectionType == "FIXED" && selectedPkgId != null) put("package", selectedPkgId!!)
+                                        if (selectionType == "CUSTOM" && selectedModuleIds.isNotEmpty()) put("module_ids", JsonArray(selectedModuleIds.map { JsonPrimitive(it) }))
                                     }
-                                    val created = container.api.createStudent(body)
-                                    onCompleted(created)
-                                } catch (t: Throwable) {
-                                    err = ApiErrorParser.parse(t)
-                                    busy = false
+                                    val disc = discountAmount.toDoubleOrNull() ?: 0.0
+                                    if (disc > 0) { put("discount_amount", discountAmount.trim()); put("discount_reason", discountReason.trim()) }
+                                    val pay = initialPayment.toDoubleOrNull()
+                                    if (pay != null && pay > 0) { put("payment_amount", initialPayment.trim()); put("payment_method", paymentMethod) }
                                 }
+                                onCompleted(container.api.createStudent(body))
+                            } catch (t: Throwable) {
+                                err = ApiErrorParser.parse(t)
+                                busy = false
                             }
-                        },
-                    ) { Text(if (busy) "Admitting..." else "Admit Student") }
+                        }
+                    }) { Text(if (busy) "Admitting..." else "Admit Student") }
                 }
             }
         },
@@ -698,56 +947,62 @@ private fun courseCoursesFee(
 }
 
 @Composable
-private fun LogEnquiryDialog(
+private fun EnquiryFormDialog(
+    existing: EnquiryDto?,
     departments: List<DepartmentDto>,
     courses: List<CourseDto>,
     onDismiss: () -> Unit,
     onSave: (kotlinx.serialization.json.JsonObject) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var source by remember { mutableStateOf("Walk-in") }
-    var notes by remember { mutableStateOf("") }
-    var courseId by remember { mutableStateOf<Int?>(courses.firstOrNull()?.id) }
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var phone by remember { mutableStateOf(existing?.phone ?: "") }
+    var email by remember { mutableStateOf(existing?.email ?: "") }
+    var source by remember { mutableStateOf(existing?.source ?: "Walk-in") }
+    var status by remember { mutableStateOf(existing?.status ?: "NEW") }
+    var followUpDate by remember { mutableStateOf(existing?.followUpDate ?: "") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var courseId by remember { mutableStateOf(existing?.course ?: courses.firstOrNull()?.id) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Log Admissions Enquiry") },
+        title = { Text(if (existing == null) "Log Admissions Enquiry" else "Edit Enquiry") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Prospective Student Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = source, onValueChange = { source = it }, label = { Text("Source (Walk-in / Referral / Call)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (courses.isNotEmpty()) {
+                if (existing != null) {
                     FilterChipRow(
-                        options = courses.map { "${it.id}" to it.name },
-                        selectedKey = courseId?.toString() ?: "",
-                        onSelect = { courseId = it.toIntOrNull() },
+                        options = listOf("NEW" to "New", "CONTACTED" to "Contacted", "DEMO_SCHEDULED" to "Demo", "FOLLOW_UP" to "Follow Up", "CLOSED" to "Closed"),
+                        selectedKey = status,
+                        onSelect = { status = it },
                     )
+                    OutlinedTextField(value = followUpDate, onValueChange = { followUpDate = it }, label = { Text("Follow-up Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                if (courses.isNotEmpty()) {
+                    FilterChipRow(courses.map { "${it.id}" to it.name }, courseId?.toString() ?: "") { courseId = it.toIntOrNull() }
                 }
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Counselor Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    val dept = courses.firstOrNull { it.id == courseId }?.department ?: departments.firstOrNull()?.id
-                    onSave(
-                        buildJsonObject {
-                            put("name", name.trim())
-                            put("phone", phone.trim())
-                            put("email", email.trim())
-                            put("source", source.trim())
-                            put("notes", notes.trim())
-                            if (dept != null) put("department", dept)
-                            if (courseId != null) put("course", courseId!!)
-                        },
-                    )
-                },
-            ) { Text("Save Lead") }
+            Button(enabled = name.isNotBlank(), onClick = {
+                val dept = courses.firstOrNull { it.id == courseId }?.department ?: departments.firstOrNull()?.id
+                onSave(
+                    buildJsonObject {
+                        put("name", name.trim())
+                        put("phone", phone.trim())
+                        put("email", email.trim())
+                        put("source", source.trim())
+                        put("status", status)
+                        if (followUpDate.isNotBlank()) put("follow_up_date", followUpDate.trim())
+                        put("notes", notes.trim())
+                        if (dept != null) put("department", dept)
+                        if (courseId != null) put("course", courseId!!)
+                    },
+                )
+            }) { Text(if (existing == null) "Save Lead" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

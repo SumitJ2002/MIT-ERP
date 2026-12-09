@@ -303,6 +303,12 @@ interface MitErpApi {
     @POST("api/v1/payments/")
     suspend fun createPayment(@Body body: PaymentCreateRequest): PaymentDto
 
+    @PATCH("api/v1/payments/{id}/")
+    suspend fun updatePayment(@Path("id") id: Int, @Body body: JsonObject): PaymentDto
+
+    @DELETE("api/v1/payments/{id}/")
+    suspend fun deletePayment(@Path("id") id: Int)
+
     @POST("api/v1/payments/{id}/reverse/")
     suspend fun reversePayment(@Path("id") id: Int, @Body body: ReversePaymentRequest): PaymentDto
 
@@ -381,6 +387,20 @@ interface MitErpApi {
 
     @POST("api/v1/announcements/")
     suspend fun createAnnouncement(@Body body: JsonObject): AnnouncementDto
+
+    @Multipart
+    @POST("api/v1/announcements/")
+    suspend fun createAnnouncementMultipart(
+        @Part("title") title: RequestBody,
+        @Part("message") message: RequestBody,
+        @Part("kind") kind: RequestBody,
+        @Part("audience") audience: RequestBody,
+        @Part("is_pinned") isPinned: RequestBody,
+        @Part("is_active") isActive: RequestBody,
+        @Part("event_date") eventDate: RequestBody?,
+        @Part("batch") batch: RequestBody?,
+        @Part banner: MultipartBody.Part?,
+    ): AnnouncementDto
 
     @PATCH("api/v1/announcements/{id}/")
     suspend fun updateAnnouncement(@Path("id") id: Int, @Body body: JsonObject): AnnouncementDto

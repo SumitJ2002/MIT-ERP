@@ -2,6 +2,7 @@ package com.milestoneinstitute.miterp.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebResourceRequest
@@ -18,17 +19,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.milestoneinstitute.miterp.core.network.dto.PaymentDto
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -214,8 +222,8 @@ fun MitSearchField(
 fun FilterChipRow(
     options: List<Pair<String, String>>,
     selectedKey: String,
-    onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onSelect: (String) -> Unit,
 ) {
     val colors = LocalMitColors.current
     Row(
@@ -393,6 +401,135 @@ fun LoadingScreen(message: String = "Loading...") {
             Text(message, style = MaterialTheme.typography.bodySmall, color = colors.muted)
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MitPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize(),
+        content = content,
+    )
+}
+
+@Composable
+fun FeedbackBanner(message: String, onDismiss: () -> Unit) {
+    val colors = LocalMitColors.current
+    Surface(
+        color = colors.successSoftBg,
+        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.25f)),
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = colors.success, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(message, color = colors.success, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDismiss) { Text("Dismiss", color = colors.success) }
+        }
+    }
+}
+
+@Composable
+fun AvatarCircle(
+    name: String,
+    imageUrl: String? = null,
+    size: Dp = 42.dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMitColors.current
+    val initials = name.trim()
+        .split(" ")
+        .filter { it.isNotBlank() }
+        .take(2)
+        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+        .joinToString("")
+        .ifBlank { "M" }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(colors.brandSoftBg),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!imageUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = initials,
+                color = colors.brand,
+                style = if (size >= 52.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+fun ConfirmActionDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Delete",
+    isDestructive: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalMitColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = if (isDestructive) {
+                    ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onBrand)
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
+            ) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+fun uriToMultipartPart(
+    context: Context,
+    uri: Uri,
+    partName: String,
+    fallbackFileName: String = "upload.jpg",
+): MultipartBody.Part? {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+    val ext = when {
+        mime.contains("png") -> "png"
+        mime.contains("webp") -> "webp"
+        mime.contains("gif") -> "gif"
+        else -> "jpg"
+    }
+    val reqBody = bytes.toRequestBody(mime.toMediaTypeOrNull())
+    val fileName = "${fallbackFileName.substringBeforeLast('.')}.$ext"
+    return MultipartBody.Part.createFormData(partName, fileName, reqBody)
 }
 
 fun formatInr(amountRaw: String?): String {

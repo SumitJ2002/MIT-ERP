@@ -42,13 +42,15 @@ fun AttendanceScreen(
     val role = user.role.uppercase()
     val canMarkAll = role in setOf("ADMIN", "STAFF", "FACULTY")
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Calendar, 1=Table, 2=Leaves
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Calendar, 1=Table, 2=Report, 3=Leaves
     var isLoading by remember { mutableStateOf(true) }
+    var refreshing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     var sessions by remember { mutableStateOf<List<ClassSessionDto>>(emptyList()) }
     var attendanceRows by remember { mutableStateOf<List<AttendanceDto>>(emptyList()) }
+    var reportRows by remember { mutableStateOf<List<AttendanceReportRowDto>>(emptyList()) }
     var batches by remember { mutableStateOf<List<BatchDto>>(emptyList()) }
     var leaves by remember { mutableStateOf<List<LeaveRequestDto>>(emptyList()) }
 
@@ -56,28 +58,33 @@ fun AttendanceScreen(
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
 
-    // Table filters
+    // Filters
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var batchFilter by remember { mutableStateOf<Int?>(null) }
+    var reportSearch by remember { mutableStateOf("") }
+    var reportTierFilter by remember { mutableStateOf("ALL") }
+    var leaveStatusFilter by remember { mutableStateOf("ALL") }
 
     // Dialog states
     var openSessionId by remember { mutableStateOf<Int?>(null) }
     var showApplyLeaveDialog by remember { mutableStateOf(false) }
     var reviewingLeave by remember { mutableStateOf<LeaveRequestDto?>(null) }
 
-    fun loadAll() {
+    fun loadAll(isPullRefresh: Boolean = false) {
         scope.launch {
-            isLoading = true
+            if (isPullRefresh) refreshing = true else isLoading = true
             errorMsg = null
             try {
                 coroutineScope {
                     val sesDef = async { container.api.getSessions(pageSize = 300).results }
                     val attDef = async { container.api.getAttendance(pageSize = 300).results }
+                    val repDef = async { runCatching { container.api.getAttendanceReport() }.getOrDefault(emptyList()) }
                     val batDef = async { container.api.getBatches(pageSize = 200).results }
                     val leaDef = async { container.api.getLeaveRequests(pageSize = 200).results }
                     sessions = sesDef.await()
                     attendanceRows = attDef.await()
+                    reportRows = repDef.await()
                     batches = batDef.await()
                     leaves = leaDef.await()
                 }
@@ -85,6 +92,7 @@ fun AttendanceScreen(
                 errorMsg = ApiErrorParser.parse(t)
             } finally {
                 isLoading = false
+                refreshing = false
             }
         }
     }
@@ -92,16 +100,18 @@ fun AttendanceScreen(
     LaunchedEffect(user.id) { loadAll() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(
+        ScrollableTabRow(
             selectedTabIndex = activeTab,
             containerColor = colors.surface,
             contentColor = colors.brand,
+            edgePadding = 12.dp,
         ) {
             Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Calendar") })
-            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Matrix Table") })
+            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Table") })
+            Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Report (${reportRows.size})") })
             Tab(
-                selected = activeTab == 2,
-                onClick = { activeTab = 2 },
+                selected = activeTab == 3,
+                onClick = { activeTab = 3 },
                 text = {
                     val pending = leaves.count { it.status == "PENDING" }
                     Text(if (pending > 0) "Leaves ($pending)" else "Leaves")
@@ -110,69 +120,67 @@ fun AttendanceScreen(
         }
 
         if (!actionFeedback.isNullOrBlank()) {
-            Surface(color = colors.successSoftBg, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(actionFeedback.orEmpty(), color = colors.success, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { actionFeedback = null }) { Text("Dismiss") }
-                }
-            }
+            FeedbackBanner(actionFeedback.orEmpty()) { actionFeedback = null }
         }
 
         if (errorMsg != null) {
-            Box(modifier = Modifier.padding(16.dp)) {
-                ErrorBanner(message = errorMsg.orEmpty(), onRetry = ::loadAll)
-            }
+            Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(message = errorMsg.orEmpty(), onRetry = { loadAll() }) }
         }
 
         if (isLoading && sessions.isEmpty() && attendanceRows.isEmpty()) {
             LoadingScreen("Loading attendance records...")
         } else {
-            when (activeTab) {
-                0 -> CalendarAttendanceTab(
-                    month = currentMonth,
-                    selectedDate = selectedDate,
-                    sessions = sessions,
-                    onPrevMonth = { currentMonth = currentMonth.minusMonths(1) },
-                    onNextMonth = { currentMonth = currentMonth.plusMonths(1) },
-                    onSelectDate = { selectedDate = it },
-                    onOpenSession = { openSessionId = it.id },
-                    onRefresh = ::loadAll,
-                )
-                1 -> TableAttendanceTab(
-                    rows = attendanceRows,
-                    batches = batches,
-                    canEditAny = canMarkAll,
-                    searchQuery = searchQuery,
-                    onSearchChange = { searchQuery = it },
-                    statusFilter = statusFilter,
-                    onStatusChange = { statusFilter = it },
-                    batchFilter = batchFilter,
-                    onBatchChange = { batchFilter = it },
-                    onQuickUpdateStatus = { row, newStatus ->
-                        scope.launch {
-                            try {
-                                container.api.updateAttendance(
-                                    row.id,
-                                    buildJsonObject { put("status", newStatus) },
-                                )
-                                actionFeedback = "Marked ${row.studentName} as $newStatus"
-                                loadAll()
-                            } catch (t: Throwable) {
-                                errorMsg = ApiErrorParser.parse(t)
+            MitPullToRefreshBox(isRefreshing = refreshing, onRefresh = { loadAll(true) }) {
+                when (activeTab) {
+                    0 -> CalendarAttendanceTab(
+                        month = currentMonth,
+                        selectedDate = selectedDate,
+                        sessions = sessions,
+                        onPrevMonth = { currentMonth = currentMonth.minusMonths(1) },
+                        onNextMonth = { currentMonth = currentMonth.plusMonths(1) },
+                        onSelectDate = { selectedDate = it },
+                        onOpenSession = { openSessionId = it.id },
+                        onRefresh = { loadAll(true) },
+                    )
+                    1 -> TableAttendanceTab(
+                        rows = attendanceRows,
+                        batches = batches,
+                        canEditAny = canMarkAll,
+                        searchQuery = searchQuery,
+                        onSearchChange = { searchQuery = it },
+                        statusFilter = statusFilter,
+                        onStatusChange = { statusFilter = it },
+                        batchFilter = batchFilter,
+                        onBatchChange = { batchFilter = it },
+                        onQuickUpdateStatus = { row, newStatus ->
+                            scope.launch {
+                                try {
+                                    container.api.updateAttendance(row.id, buildJsonObject { put("status", newStatus) })
+                                    actionFeedback = "Marked ${row.studentName} as $newStatus"
+                                    loadAll(true)
+                                } catch (t: Throwable) {
+                                    errorMsg = ApiErrorParser.parse(t)
+                                }
                             }
-                        }
-                    },
-                    onOpenSession = { sessionId -> openSessionId = sessionId },
-                )
-                2 -> LeaveRequestsTab(
-                    leaves = leaves,
-                    role = role,
-                    onApplyClick = { showApplyLeaveDialog = true },
-                    onReviewClick = { reviewingLeave = it },
-                )
+                        },
+                        onOpenSession = { sessionId -> openSessionId = sessionId },
+                    )
+                    2 -> AttendanceReportTab(
+                        rows = reportRows,
+                        search = reportSearch,
+                        onSearchChange = { reportSearch = it },
+                        tierFilter = reportTierFilter,
+                        onTierChange = { reportTierFilter = it },
+                    )
+                    3 -> LeaveRequestsTab(
+                        leaves = leaves,
+                        role = role,
+                        statusFilter = leaveStatusFilter,
+                        onStatusFilterChange = { leaveStatusFilter = it },
+                        onApplyClick = { showApplyLeaveDialog = true },
+                        onReviewClick = { reviewingLeave = it },
+                    )
+                }
             }
         }
     }
@@ -184,7 +192,7 @@ fun AttendanceScreen(
             onDismiss = { openSessionId = null },
             onSaved = { msg ->
                 actionFeedback = msg
-                loadAll()
+                loadAll(true)
             },
         )
     }
@@ -206,7 +214,7 @@ fun AttendanceScreen(
                         )
                         showApplyLeaveDialog = false
                         actionFeedback = "Leave request submitted."
-                        loadAll()
+                        loadAll(true)
                         onResult(null)
                     } catch (t: Throwable) {
                         onResult(ApiErrorParser.parse(t))
@@ -229,7 +237,7 @@ fun AttendanceScreen(
                         )
                         reviewingLeave = null
                         actionFeedback = "Leave request $decision."
-                        loadAll()
+                        loadAll(true)
                     } catch (t: Throwable) {
                         onError(ApiErrorParser.parse(t))
                     }
@@ -267,35 +275,22 @@ private fun CalendarAttendanceTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onPrevMonth) {
-                        Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous month")
-                    }
+                    IconButton(onClick = onPrevMonth) { Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous month") }
                     Text(
                         text = "${month.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${month.year}",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.ink,
                     )
                     Row {
-                        IconButton(onClick = onNextMonth) {
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Next month")
-                        }
-                        IconButton(onClick = onRefresh) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
-                        }
+                        IconButton(onClick = onNextMonth) { Icon(Icons.Outlined.ChevronRight, contentDescription = "Next month") }
+                        IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh") }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                val weekdays = listOf("M", "T", "W", "T", "F", "S", "S")
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    weekdays.forEach { d ->
-                        Text(
-                            text = d,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f),
-                        )
+                    listOf("M", "T", "W", "T", "F", "S", "S").forEach { d ->
+                        Text(d, style = MaterialTheme.typography.labelSmall, color = colors.muted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -308,8 +303,7 @@ private fun CalendarAttendanceTab(
                     for (week in 0 until (totalCells / 7)) {
                         Row(modifier = Modifier.fillMaxWidth()) {
                             for (dow in 0 until 7) {
-                                val cellIdx = week * 7 + dow
-                                val dayNum = cellIdx - firstDayOffset + 1
+                                val dayNum = (week * 7 + dow) - firstDayOffset + 1
                                 if (dayNum !in 1..daysInMonth) {
                                     Spacer(modifier = Modifier.weight(1f).height(40.dp))
                                 } else {
@@ -322,13 +316,7 @@ private fun CalendarAttendanceTab(
                                             .weight(1f)
                                             .height(40.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                when {
-                                                    isSelected -> colors.brand
-                                                    isToday -> colors.brandSoftBg
-                                                    else -> colors.surface
-                                                },
-                                            )
+                                            .background(when { isSelected -> colors.brand; isToday -> colors.brandSoftBg; else -> colors.surface })
                                             .clickable { onSelectDate(cellDate) },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -340,12 +328,7 @@ private fun CalendarAttendanceTab(
                                                 color = if (isSelected) colors.onBrand else colors.ink,
                                             )
                                             if (hasSessions) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isSelected) colors.onBrand else colors.brand),
-                                                )
+                                                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (isSelected) colors.onBrand else colors.brand))
                                             }
                                         }
                                     }
@@ -357,30 +340,14 @@ private fun CalendarAttendanceTab(
             }
         }
 
-        item {
-            Text(
-                text = "Sessions on $selectedDateStr (${daySessions.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.ink,
-            )
-        }
+        item { Text("Sessions on $selectedDateStr (${daySessions.size})", style = MaterialTheme.typography.titleMedium, color = colors.ink) }
 
         if (daySessions.isEmpty()) {
-            item {
-                EmptyState(
-                    icon = Icons.Outlined.EventBusy,
-                    title = "No class sessions",
-                    message = "Select another highlighted date on the calendar or schedule a session in Batches.",
-                )
-            }
+            item { EmptyState(icon = Icons.Outlined.EventBusy, title = "No class sessions", message = "Pick another date with an orange dot or schedule one in Batches.") }
         } else {
             items(daySessions, key = { it.id }) { ses ->
                 MitCard(onClick = { onOpenSession(ses) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(ses.topic.ifBlank { ses.moduleName }, style = MaterialTheme.typography.titleMedium, color = colors.ink)
                             Text("${ses.batchName} · ${ses.startsAt.take(5)}–${ses.endsAt.take(5)}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
@@ -420,11 +387,7 @@ private fun TableAttendanceTab(
         rows.filter { r ->
             (statusFilter == "ALL" || r.status.equals(statusFilter, ignoreCase = true)) &&
                 (batchFilter == null || r.batchId == batchFilter) &&
-                (q.isEmpty() ||
-                    r.studentName.lowercase().contains(q) ||
-                    r.batchName.lowercase().contains(q) ||
-                    r.moduleName.lowercase().contains(q) ||
-                    r.sessionTopic.lowercase().contains(q))
+                (q.isEmpty() || r.studentName.lowercase().contains(q) || r.batchName.lowercase().contains(q) || r.moduleName.lowercase().contains(q) || r.sessionTopic.lowercase().contains(q))
         }
     }
 
@@ -434,20 +397,10 @@ private fun TableAttendanceTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            MitSearchField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = "Search student, batch, module, topic...",
-            )
+            MitSearchField(searchQuery, onSearchChange, "Search student, batch, module, topic...")
             Spacer(modifier = Modifier.height(8.dp))
             FilterChipRow(
-                options = listOf(
-                    "ALL" to "All (${rows.size})",
-                    "PRESENT" to "Present",
-                    "LATE" to "Late",
-                    "LEAVE" to "Leave",
-                    "ABSENT" to "Absent",
-                ),
+                options = listOf("ALL" to "All (${rows.size})", "PRESENT" to "Present", "LATE" to "Late", "LEAVE" to "Leave", "ABSENT" to "Absent"),
                 selectedKey = statusFilter,
                 onSelect = onStatusChange,
             )
@@ -456,33 +409,21 @@ private fun TableAttendanceTab(
                 FilterChipRow(
                     options = listOf("ALL" to "All Batches") + batches.map { "${it.id}" to it.name },
                     selectedKey = batchFilter?.toString() ?: "ALL",
-                    onSelect = { key -> onBatchChange(if (key == "ALL") null else key.toIntOrNull()) },
+                    onSelect = { onBatchChange(if (it == "ALL") null else it.toIntOrNull()) },
                 )
             }
         }
 
         if (filtered.isEmpty()) {
-            item {
-                EmptyState(title = "No matching attendance rows", message = "Try clearing the search or status filter.")
-            }
+            item { EmptyState(title = "No matching attendance rows", message = "Try clearing the search or status filter.") }
         } else {
             items(filtered, key = { it.id }) { row ->
                 MitCard(onClick = { onOpenSession(row.session) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(row.studentName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
-                            Text(
-                                "${row.batchName} · ${row.sessionDate} ${row.sessionStartsAt.take(5)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted,
-                            )
-                            if (row.sessionTopic.isNotBlank()) {
-                                Text(row.sessionTopic, style = MaterialTheme.typography.labelSmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            Text("${row.batchName} · ${row.sessionDate} ${row.sessionStartsAt.take(5)}", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                            if (row.sessionTopic.isNotBlank()) Text(row.sessionTopic, style = MaterialTheme.typography.labelSmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         StatusBadge(text = row.status)
                     }
@@ -498,9 +439,7 @@ private fun TableAttendanceTab(
                                     shape = MaterialTheme.shapes.small,
                                     colors = if (active) ButtonDefaults.outlinedButtonColors(containerColor = colors.brandSoftBg, contentColor = colors.brand) else ButtonDefaults.outlinedButtonColors(),
                                     modifier = Modifier.height(32.dp),
-                                ) {
-                                    Text(st.take(1) + st.drop(1).lowercase(), style = MaterialTheme.typography.labelSmall)
-                                }
+                                ) { Text(st.take(1) + st.drop(1).lowercase(), style = MaterialTheme.typography.labelSmall) }
                             }
                         }
                     } else if (row.canStudentEdit) {
@@ -508,12 +447,7 @@ private fun TableAttendanceTab(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("PRESENT", "ABSENT").forEach { st ->
                                 val active = row.status == st
-                                Button(
-                                    onClick = { if (!active) onQuickUpdateStatus(row, st) },
-                                    enabled = !active,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp),
-                                ) {
+                                Button(onClick = { if (!active) onQuickUpdateStatus(row, st) }, enabled = !active, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), modifier = Modifier.height(32.dp)) {
                                     Text("Mark $st", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -526,15 +460,88 @@ private fun TableAttendanceTab(
 }
 
 @Composable
+private fun AttendanceReportTab(
+    rows: List<AttendanceReportRowDto>,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    tierFilter: String,
+    onTierChange: (String) -> Unit,
+) {
+    val colors = LocalMitColors.current
+    val filtered = remember(rows, search, tierFilter) {
+        val q = search.trim().lowercase()
+        rows.filter { r ->
+            val tierOk = when (tierFilter) {
+                "HIGH" -> r.attendancePercentage >= 75.0
+                "MID" -> r.attendancePercentage in 50.0..74.99
+                "LOW" -> r.attendancePercentage < 50.0
+                else -> true
+            }
+            tierOk && (q.isEmpty() || r.student.lowercase().contains(q) || r.module.lowercase().contains(q) || r.batch.lowercase().contains(q))
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            SectionHeader(title = "Attendance Report", subtitle = "${filtered.size} student-module totals")
+            Spacer(modifier = Modifier.height(8.dp))
+            MitSearchField(search, onSearchChange, "Search student, module, batch...")
+            Spacer(modifier = Modifier.height(8.dp))
+            FilterChipRow(
+                options = listOf("ALL" to "All", "HIGH" to "≥75% Regular", "MID" to "50–74% Watch", "LOW" to "<50% At Risk"),
+                selectedKey = tierFilter,
+                onSelect = onTierChange,
+            )
+        }
+
+        if (filtered.isEmpty()) {
+            item { EmptyState(title = "No attendance statistics yet", message = "Completed sessions update this summary automatically.") }
+        } else {
+            items(filtered, key = { it.moduleEnrollment }) { r ->
+                val pct = r.attendancePercentage.coerceIn(0.0, 100.0)
+                val barColor = when {
+                    pct >= 75.0 -> colors.success
+                    pct >= 50.0 -> colors.warn
+                    else -> colors.danger
+                }
+                MitCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(r.student, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                            Text("${r.module} · ${r.batch} · ${r.sessionsCounted} sessions", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                        }
+                        Text("${String.format("%.1f", pct)}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = barColor)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { (pct / 100.0).toFloat() },
+                        color = barColor,
+                        trackColor = colors.surfaceMuted,
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LeaveRequestsTab(
     leaves: List<LeaveRequestDto>,
     role: String,
+    statusFilter: String,
+    onStatusFilterChange: (String) -> Unit,
     onApplyClick: () -> Unit,
     onReviewClick: (LeaveRequestDto) -> Unit,
 ) {
     val colors = LocalMitColors.current
     val canApply = role in setOf("STUDENT", "FACULTY")
     val canReview = role in setOf("ADMIN", "STAFF", "FACULTY")
+    val filtered = leaves.filter { statusFilter == "ALL" || it.status == statusFilter }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -544,28 +551,30 @@ private fun LeaveRequestsTab(
         item {
             SectionHeader(
                 title = "Leave Requests",
-                subtitle = "${leaves.size} requests",
+                subtitle = "${filtered.size} requests",
                 actionLabel = if (canApply) "Apply" else null,
                 onAction = if (canApply) onApplyClick else null,
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            FilterChipRow(
+                options = listOf("ALL" to "All (${leaves.size})", "PENDING" to "Pending", "APPROVED" to "Approved", "REJECTED" to "Rejected"),
+                selectedKey = statusFilter,
+                onSelect = onStatusFilterChange,
+            )
         }
 
-        if (leaves.isEmpty()) {
+        if (filtered.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Outlined.EventAvailable,
                     title = "No leave requests",
-                    message = if (canApply) "Tap Apply to submit a planned leave request." else "Leave submissions from students and faculty appear here.",
+                    message = if (canApply) "Tap Apply to submit a planned leave request." else "Leave submissions matching this filter appear here.",
                 )
             }
         } else {
-            items(leaves, key = { it.id }) { item ->
+            items(filtered, key = { it.id }) { item ->
                 MitCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.requesterName, style = MaterialTheme.typography.titleMedium, color = colors.ink)
                             Text("${item.startDate} to ${item.endDate}", style = MaterialTheme.typography.bodySmall, color = colors.brand)
@@ -584,9 +593,7 @@ private fun LeaveRequestsTab(
                     }
                     if (canReview && item.status == "PENDING") {
                         Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(onClick = { onReviewClick(item) }) {
-                            Text("Review Request")
-                        }
+                        OutlinedButton(onClick = { onReviewClick(item) }) { Text("Review Request") }
                     }
                 }
             }
@@ -610,6 +617,7 @@ fun SessionAttendanceModal(
     var statusMap by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var facultyStatus by remember { mutableStateOf("PRESENT") }
     var selectedAltFaculty by remember { mutableStateOf<Int?>(null) }
+    var rosterSearch by remember { mutableStateOf("") }
 
     LaunchedEffect(sessionId) {
         loading = true
@@ -617,9 +625,7 @@ fun SessionAttendanceModal(
         try {
             val resp = container.api.getSessionDetails(sessionId)
             details = resp
-            statusMap = resp.attendance.mapNotNull { row ->
-                row.enrollmentModule?.let { it to row.status }
-            }.toMap()
+            statusMap = resp.attendance.mapNotNull { row -> row.enrollmentModule?.let { it to row.status } }.toMap()
             facultyStatus = resp.session.facultyStatus
             selectedAltFaculty = resp.session.alternateFaculty
         } catch (t: Throwable) {
@@ -635,7 +641,7 @@ fun SessionAttendanceModal(
             Text(details?.session?.topic?.ifBlank { details?.session?.moduleName ?: "Session Details" } ?: "Session Details")
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (loading) {
                     LoadingScreen("Loading session roster...")
                 } else if (errorMsg != null) {
@@ -643,6 +649,9 @@ fun SessionAttendanceModal(
                 } else if (details != null) {
                     val d = details!!
                     Text("${d.session.batchName} · ${d.session.date} (${d.session.startsAt.take(5)}–${d.session.endsAt.take(5)})", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    if (d.session.notes.isNotBlank() || d.session.remarks.isNotBlank()) {
+                        Text(listOfNotNull(d.session.notes.ifBlank { null }, d.session.remarks.ifBlank { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.ink)
+                    }
 
                     if (d.permissions.canMarkFaculty) {
                         Surface(
@@ -650,15 +659,11 @@ fun SessionAttendanceModal(
                             border = BorderStroke(1.dp, colors.line),
                             shape = MaterialTheme.shapes.small,
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Faculty Attendance", style = MaterialTheme.typography.labelLarge, color = colors.ink)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     listOf("PRESENT", "ABSENT").forEach { st ->
-                                        FilterChip(
-                                            selected = facultyStatus == st,
-                                            onClick = { facultyStatus = st },
-                                            label = { Text(st) },
-                                        )
+                                        FilterChip(selected = facultyStatus == st, onClick = { facultyStatus = st }, label = { Text(st) })
                                     }
                                     Spacer(modifier = Modifier.weight(1f))
                                     TextButton(
@@ -669,10 +674,7 @@ fun SessionAttendanceModal(
                                                 try {
                                                     val updated = container.api.markSessionFacultyAttendance(
                                                         sessionId,
-                                                        FacultyAttendanceRequest(
-                                                            facultyStatus = facultyStatus,
-                                                            alternateFaculty = if (facultyStatus == "ABSENT") selectedAltFaculty else null,
-                                                        ),
+                                                        FacultyAttendanceRequest(facultyStatus, if (facultyStatus == "ABSENT") selectedAltFaculty else null),
                                                     )
                                                     details = updated
                                                     onSaved("Faculty attendance updated.")
@@ -696,19 +698,25 @@ fun SessionAttendanceModal(
                         }
                     }
 
-                    Text("Student Roster (${d.attendance.size})", style = MaterialTheme.typography.labelLarge, color = colors.ink)
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(d.attendance, key = { it.id }) { row ->
+                    if (d.permissions.canMarkAllAttendance && statusMap.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Roster (${d.attendance.size})", style = MaterialTheme.typography.labelLarge, color = colors.ink, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { statusMap = statusMap.mapValues { "PRESENT" } }) { Text("All P") }
+                            TextButton(onClick = { statusMap = statusMap.mapValues { "ABSENT" } }) { Text("All A") }
+                        }
+                        MitSearchField(rosterSearch, { rosterSearch = it }, "Filter roster...")
+                    } else {
+                        Text("Student Roster (${d.attendance.size})", style = MaterialTheme.typography.labelLarge, color = colors.ink)
+                    }
+
+                    val q = rosterSearch.trim().lowercase()
+                    val visibleRows = d.attendance.filter { q.isEmpty() || it.studentName.lowercase().contains(q) }
+
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(visibleRows, key = { it.id }) { row ->
                             val emId = row.enrollmentModule
                             val curStatus = if (emId != null) statusMap[emId] ?: row.status else row.status
-                            Surface(
-                                color = colors.surface,
-                                border = BorderStroke(1.dp, colors.line),
-                                shape = MaterialTheme.shapes.small,
-                            ) {
+                            Surface(color = colors.surface, border = BorderStroke(1.dp, colors.line), shape = MaterialTheme.shapes.small) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -720,20 +728,39 @@ fun SessionAttendanceModal(
                                             listOf("PRESENT" to "P", "LATE" to "L", "LEAVE" to "LV", "ABSENT" to "A").forEach { (st, code) ->
                                                 val sel = curStatus == st
                                                 Surface(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .clickable {
-                                                            statusMap = statusMap.toMutableMap().apply { put(emId, st) }
-                                                        },
+                                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                                        statusMap = statusMap.toMutableMap().apply { put(emId, st) }
+                                                    },
                                                     color = if (sel) colors.brand else colors.surfaceMuted,
                                                 ) {
-                                                    Text(
-                                                        code,
-                                                        color = if (sel) colors.onBrand else colors.muted,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    )
+                                                    Text(code, color = if (sel) colors.onBrand else colors.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                                 }
+                                            }
+                                        }
+                                    } else if (row.canStudentEdit) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf("PRESENT" to "Present", "ABSENT" to "Absent").forEach { (st, lbl) ->
+                                                val active = curStatus == st
+                                                OutlinedButton(
+                                                    enabled = !saving && !active,
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(28.dp),
+                                                    onClick = {
+                                                        scope.launch {
+                                                            saving = true
+                                                            try {
+                                                                container.api.updateAttendance(row.id, buildJsonObject { put("status", st) })
+                                                                val updated = container.api.getSessionDetails(sessionId)
+                                                                details = updated
+                                                                onSaved("Marked your attendance as $st.")
+                                                            } catch (t: Throwable) {
+                                                                errorMsg = ApiErrorParser.parse(t)
+                                                            } finally {
+                                                                saving = false
+                                                            }
+                                                        }
+                                                    },
+                                                ) { Text(lbl, style = MaterialTheme.typography.labelSmall) }
                                             }
                                         }
                                     } else {
@@ -822,10 +849,7 @@ private fun ApplyLeaveDialog(
                 onClick = {
                     busy = true
                     err = null
-                    onSubmit(selectedBatch, startDate.trim(), endDate.trim(), reason.trim()) { e ->
-                        busy = false
-                        if (e != null) err = e
-                    }
+                    onSubmit(selectedBatch, startDate.trim(), endDate.trim(), reason.trim()) { e -> busy = false; if (e != null) err = e }
                 },
             ) { Text(if (busy) "Submitting..." else "Submit") }
         },
@@ -856,20 +880,8 @@ private fun ReviewLeaveDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = {
-                        busy = true
-                        onDecision("REJECTED", notes.trim()) { e -> busy = false; err = e }
-                    },
-                ) { Text("Reject") }
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        busy = true
-                        onDecision("APPROVED", notes.trim()) { e -> busy = false; err = e }
-                    },
-                ) { Text("Approve") }
+                OutlinedButton(enabled = !busy, onClick = { busy = true; onDecision("REJECTED", notes.trim()) { e -> busy = false; err = e } }) { Text("Reject") }
+                Button(enabled = !busy, onClick = { busy = true; onDecision("APPROVED", notes.trim()) { e -> busy = false; err = e } }) { Text("Approve") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

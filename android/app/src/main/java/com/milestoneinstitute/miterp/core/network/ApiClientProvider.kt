@@ -154,6 +154,15 @@ class ApiClientProvider(
             .create(MitErpApi::class.java)
     }
 
+    suspend fun resolveMediaUrl(relativeOrAbsolute: String): String {
+        val raw = relativeOrAbsolute.trim()
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+        val base = preferences.getServerUrl().trimEnd('/')
+        val path = if (raw.startsWith("/")) raw else "/$raw"
+        return "$base$path"
+    }
+
     suspend inline fun <reified T> fetchWithCache(
         cacheKey: String,
         crossinline fetcher: suspend () -> T,

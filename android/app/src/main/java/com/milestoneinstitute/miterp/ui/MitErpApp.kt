@@ -18,16 +18,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.milestoneinstitute.miterp.AppContainer
-import com.milestoneinstitute.miterp.core.network.dto.UserProfileDto
+import com.milestoneinstitute.miterp.core.network.dto.*
 import com.milestoneinstitute.miterp.core.theme.LocalMitColors
 import com.milestoneinstitute.miterp.core.theme.MitErpTheme
 import com.milestoneinstitute.miterp.ui.auth.AppLockOverlay
 import com.milestoneinstitute.miterp.ui.auth.AuthScreen
+import com.milestoneinstitute.miterp.ui.components.AvatarCircle
 import com.milestoneinstitute.miterp.ui.components.LoadingScreen
 import com.milestoneinstitute.miterp.ui.components.MitSearchField
 import com.milestoneinstitute.miterp.ui.components.RoleBadge
 import com.milestoneinstitute.miterp.ui.navigation.ErpSection
 import com.milestoneinstitute.miterp.ui.screens.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,6 +105,11 @@ private fun AuthenticatedShell(
     var currentSection by remember { mutableStateOf(ErpSection.OVERVIEW) }
     var showCommandPalette by remember { mutableStateOf(false) }
 
+    var avatarUrl by remember(user.profilePicture, appState.serverUrl) { mutableStateOf("") }
+    LaunchedEffect(user.profilePicture, appState.serverUrl) {
+        avatarUrl = container.apiClient.resolveMediaUrl(user.profilePicture)
+    }
+
     LaunchedEffect(allowedSections) {
         if (currentSection !in allowedSections) {
             currentSection = ErpSection.OVERVIEW
@@ -121,7 +128,6 @@ private fun AuthenticatedShell(
                         .fillMaxSize()
                         .padding(vertical = 16.dp),
                 ) {
-                    // Sidebar Header
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -147,10 +153,19 @@ private fun AuthenticatedShell(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                            .clickable {
+                                currentSection = ErpSection.PROFILE
+                                scope.launch { drawerState.close() }
+                            },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        AvatarCircle(
+                            name = user.displayName.ifBlank { user.username },
+                            imageUrl = avatarUrl,
+                            size = 36.dp,
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.displayName.ifBlank { user.username }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("@${user.username}", style = MaterialTheme.typography.labelSmall, color = colors.sidebarMuted)
@@ -282,6 +297,7 @@ private fun AuthenticatedShell(
                         onTestConnection = vm::testServerConnection,
                         onSetQuickPin = vm::setQuickPin,
                         onSetBiometric = vm::setBiometricEnabled,
+                        onLockNow = vm::lockNow,
                         onSignOut = vm::signOut,
                     )
                 }
@@ -291,9 +307,11 @@ private fun AuthenticatedShell(
 
     if (showCommandPalette) {
         CommandPaletteDialog(
+            container = container,
+            role = user.role,
             sections = allowedSections,
             onDismiss = { showCommandPalette = false },
-            onSelect = { sec ->
+            onSelectSection = { sec ->
                 currentSection = sec
                 showCommandPalette = false
             },
@@ -303,13 +321,35 @@ private fun AuthenticatedShell(
 
 @Composable
 private fun CommandPaletteDialog(
+    container: AppContainer,
+    role: String,
     sections: List<ErpSection>,
     onDismiss: () -> Unit,
-    onSelect: (ErpSection) -> Unit,
+    onSelectSection: (ErpSection) -> Unit,
 ) {
     val colors = LocalMitColors.current
     var query by remember { mutableStateOf("") }
-    val matches = remember(query, sections) {
+    var studentHits by remember { mutableStateOf<List<StudentDto>>(emptyList()) }
+    var batchHits by remember { mutableStateOf<List<BatchDto>>(emptyList()) }
+    var courseHits by remember { mutableStateOf<List<CourseDto>>(emptyList()) }
+
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            studentHits = emptyList()
+            batchHits = emptyList()
+            courseHits = emptyList()
+            return@LaunchedEffect
+        }
+        delay(220)
+        if (role.uppercase() != "STUDENT") {
+            runCatching { studentHits = container.api.getStudents(pageSize = 6, search = trimmed).results }
+        }
+        runCatching { batchHits = container.api.getBatches(pageSize = 6, search = trimmed).results }
+        runCatching { courseHits = container.api.getCourses(pageSize = 6, search = trimmed).results }
+    }
+
+    val matchingSections = remember(query, sections) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) sections else sections.filter {
             it.label.lowercase().contains(q) || it.group.lowercase().contains(q)
@@ -323,32 +363,82 @@ private fun CommandPaletteDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
+                    .heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MitSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "Jump to Attendance, Fees, Students...",
+                    placeholder = "Search sections, students, batches, courses...",
                 )
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(matches, key = { it.route }) { sec ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { onSelect(sec) },
-                            color = colors.surfaceAlt,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (matchingSections.isNotEmpty()) {
+                        item {
+                            Text("SECTIONS", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                        }
+                        items(matchingSections, key = { "sec-${it.route}" }) { sec ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onSelectSection(sec) },
+                                color = colors.surfaceAlt,
                             ) {
-                                Icon(sec.icon, contentDescription = null, tint = colors.brand, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(sec.label, style = MaterialTheme.typography.titleSmall, color = colors.ink)
-                                    Text(sec.group, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(sec.icon, contentDescription = null, tint = colors.brand, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(sec.label, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                        Text(sec.group, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (studentHits.isNotEmpty() && ErpSection.STUDENTS in sections) {
+                        item { Text("STUDENTS", style = MaterialTheme.typography.labelSmall, color = colors.muted) }
+                        items(studentHits, key = { "stu-${it.id}" }) { s ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { onSelectSection(ErpSection.STUDENTS) },
+                                color = colors.surfaceAlt,
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(s.name, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                    Text("${s.admissionNumber} · ${s.departmentName}", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                }
+                            }
+                        }
+                    }
+
+                    if (batchHits.isNotEmpty()) {
+                        item { Text("BATCHES", style = MaterialTheme.typography.labelSmall, color = colors.muted) }
+                        items(batchHits, key = { "bat-${it.id}" }) { b ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { onSelectSection(ErpSection.BATCHES_SESSIONS) },
+                                color = colors.surfaceAlt,
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(b.name, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                    Text("${b.courseName} · ${b.moduleName}", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                }
+                            }
+                        }
+                    }
+
+                    if (courseHits.isNotEmpty()) {
+                        item { Text("COURSES", style = MaterialTheme.typography.labelSmall, color = colors.muted) }
+                        items(courseHits, key = { "crs-${it.id}" }) { c ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { onSelectSection(ErpSection.COURSES) },
+                                color = colors.surfaceAlt,
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(c.name, style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                                    Text(c.departmentName, style = MaterialTheme.typography.labelSmall, color = colors.muted)
                                 }
                             }
                         }
