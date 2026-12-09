@@ -242,7 +242,10 @@ fun ProfileScreen(
     var name by remember(user) { mutableStateOf(user.displayName.ifBlank { user.username }) }
     var email by remember(user) { mutableStateOf(user.email) }
     var mobile by remember(user) { mutableStateOf(user.mobile) }
-    var serverUrlInput by remember(appState.serverUrl) { mutableStateOf(appState.serverUrl) }
+    var serverUrlInput by remember { mutableStateOf(appState.serverUrl) }
+    LaunchedEffect(appState.serverUrl) {
+        if (serverUrlInput.isBlank()) serverUrlInput = appState.serverUrl
+    }
     var feedback by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -461,12 +464,14 @@ fun ProfileScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = serverUrlInput,
-                    onValueChange = {
-                        serverUrlInput = it
-                        onServerUrlChange(it)
-                    },
+                    onValueChange = { serverUrlInput = it },
                     label = { Text("Django API Base URL") },
                     singleLine = true,
+                    trailingIcon = {
+                        TextButton(onClick = { onServerUrlChange(serverUrlInput) }) {
+                            Text("Apply")
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -474,7 +479,10 @@ fun ProfileScreen(
                     AssistChip(onClick = { serverUrlInput = AppPreferences.DEFAULT_EMULATOR_URL; onServerUrlChange(AppPreferences.DEFAULT_EMULATOR_URL) }, label = { Text("10.0.2.2") })
                     AssistChip(onClick = { serverUrlInput = AppPreferences.DEFAULT_USB_ADB_URL; onServerUrlChange(AppPreferences.DEFAULT_USB_ADB_URL) }, label = { Text("127.0.0.1") })
                     Spacer(modifier = Modifier.weight(1f))
-                    TextButton(onClick = onTestConnection) { Text("Test") }
+                    TextButton(onClick = {
+                        onServerUrlChange(serverUrlInput)
+                        onTestConnection()
+                    }) { Text("Test") }
                 }
                 if (!appState.healthMessage.isNullOrBlank()) {
                     Text(appState.healthMessage, style = MaterialTheme.typography.bodySmall, color = colors.muted)

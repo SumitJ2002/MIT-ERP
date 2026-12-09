@@ -44,6 +44,10 @@ fun AuthScreen(
     var showPassword by remember { mutableStateOf(false) }
     var showServerSheet by remember { mutableStateOf(false) }
     var showForgotDialog by remember { mutableStateOf(false) }
+    var editableUrl by remember { mutableStateOf(serverUrl) }
+    LaunchedEffect(serverUrl) {
+        if (editableUrl.isBlank()) editableUrl = serverUrl
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -174,15 +178,16 @@ fun AuthScreen(
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("Backend Server", style = MaterialTheme.typography.labelLarge, color = colors.ink)
                             Spacer(modifier = Modifier.height(6.dp))
-                            var editableUrl by remember(serverUrl) { mutableStateOf(serverUrl) }
                             OutlinedTextField(
                                 value = editableUrl,
-                                onValueChange = {
-                                    editableUrl = it
-                                    onServerUrlChange(it)
-                                },
+                                onValueChange = { editableUrl = it },
                                 singleLine = true,
-                                placeholder = { Text("http://10.0.2.2:8000") },
+                                placeholder = { Text("http://127.0.0.1:8000") },
+                                trailingIcon = {
+                                    TextButton(onClick = { onServerUrlChange(editableUrl) }) {
+                                        Text("Apply")
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -202,12 +207,15 @@ fun AuthScreen(
                                         editableUrl = AppPreferences.DEFAULT_USB_ADB_URL
                                         onServerUrlChange(AppPreferences.DEFAULT_USB_ADB_URL)
                                     },
-                                    label = { Text("USB ADB 127.0.0.1") },
+                                    label = { Text("ADB / Local 127.0.0.1") },
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             OutlinedButton(
-                                onClick = onTestConnection,
+                                onClick = {
+                                    onServerUrlChange(editableUrl)
+                                    onTestConnection()
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Icon(Icons.Outlined.WifiFind, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -229,7 +237,10 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Button(
-                    onClick = { onSignIn(username.trim(), password) },
+                    onClick = {
+                        onServerUrlChange(editableUrl)
+                        onSignIn(username.trim(), password)
+                    },
                     enabled = !isSigningIn && username.isNotBlank() && password.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
